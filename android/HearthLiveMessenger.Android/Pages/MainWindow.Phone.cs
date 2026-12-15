@@ -39,18 +39,6 @@ namespace HearthLiveMessenger.App
             // takes the sign-in page's pale wash or the list's white.
             PhoneChrome.SetTopFill(this, HeaderTopEdge());
 
-            // Wider than the art (sideways, or a wide phone), the header goes on with the art's own
-            // last column stretched out. The gradient that stood there did not match the art and
-            // left a seam where the art ended (round 15, landscape).
-            HeaderStretch.Fill = new VisualBrush
-            {
-                Visual = HeaderArt,
-                SourceRect = new RelativeRect(293, 0, 1, 127, RelativeUnit.Absolute),
-                DestinationRect = new RelativeRect(0, 0, 1, 1, RelativeUnit.Relative),
-                Stretch = Stretch.Fill,
-                TileMode = TileMode.None,
-            };
-
             // The footer only speaks up when something is wrong: "Connected." is the normal state.
             SignedInState.GetObservable(TextBlock.TextProperty).Subscribe(new Watcher<string>(text =>
                 SignedInState.IsVisible = !string.IsNullOrEmpty(text) && text != "Connected." && text != "Signed in."));
