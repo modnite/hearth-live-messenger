@@ -25,7 +25,7 @@
       <Setter Property="Template">
         <ControlTemplate>
           <Grid Width="13" Height="13" Background="Transparent">
-            <Image Source="/Assets/checkbox-unchecked.png" Width="13" Height="13" Stretch="None" />
+            <Image Source="{ui:Art checkbox-unchecked.png}" Width="13" Height="13" Stretch="None" />
             <Path Name="Check" Data="M 2.5,6.5 L 5,9 L 9.5,3.5" Stroke="#1F5C93" StrokeThickness="1.4" IsVisible="False" />
           </Grid>
         </ControlTemplate>
@@ -39,7 +39,7 @@
     <Style Selector="Button.signin">
       <Setter Property="Template">
         <ControlTemplate>
-          <Image Source="/Assets/button-signin.png" Width="72" Height="23" Stretch="None" />
+          <Image Source="{ui:Art button-signin.png}" Width="72" Height="23" Stretch="None" />
         </ControlTemplate>
       </Setter>
     </Style>
@@ -61,17 +61,17 @@
     <Canvas x:Name="SignInView" Width="294" Height="661" ClipToBounds="True" Background="White"
             HorizontalAlignment="Left" VerticalAlignment="Top">
       <Image Canvas.Left="0" Canvas.Top="0" Width="294" Height="661" Stretch="None"
-             Source="/Assets/signin-plate.png" />
+             Source="{ui:Art signin-plate.png}" />
 
       <ui:WlmText Canvas.Left="117" Canvas.Top="164" Text="Sign in" FontSize="19" Foreground="#355A88" />
       <ui:WlmText Canvas.Left="24" Canvas.Top="191" Text="Sign in with your Hearth username. Don't have" />
       <ui:WlmText Canvas.Left="24" Canvas.Top="206" Text="one?" />
       <ui:WlmText x:Name="SignUpLink" Classes="link" Canvas.Left="52" Canvas.Top="206" Text="Sign up." Foreground="#0066CC" />
 
-      <Image Canvas.Left="29" Canvas.Top="238" Width="236" Height="210" Stretch="None" Source="/Assets/card.png" />
+      <Image Canvas.Left="29" Canvas.Top="238" Width="236" Height="210" Stretch="None" Source="{ui:Art card.png}" />
 
       <!-- Username field: the client's ring art with a bare input on top. -->
-      <Image Canvas.Left="35" Canvas.Top="244" Width="224" Height="24" Stretch="None" Source="/Assets/field-username.png" />
+      <Image Canvas.Left="35" Canvas.Top="244" Width="224" Height="24" Stretch="None" Source="{ui:Art field-username.png}" />
       <!-- Hearth signs in with a username, not an email address, so the cue is
            drawn live in the password cue's style rather than the baked
            "Example555@hotmail.com" art. -->
@@ -83,15 +83,16 @@
       <Rectangle Canvas.Left="249" Canvas.Top="257" Width="1" Height="1" Fill="#333333" />
 
       <!-- Password field -->
-      <Image Canvas.Left="35" Canvas.Top="278" Width="224" Height="24" Stretch="None" Source="/Assets/field-password.png" />
-      <Image x:Name="PasswordCue" Canvas.Left="40" Canvas.Top="284" Width="101" Height="12" Stretch="None"
-             Source="/Assets/placeholder-password.png" IsHitTestVisible="False" />
+      <Image Canvas.Left="35" Canvas.Top="278" Width="224" Height="24" Stretch="None" Source="{ui:Art field-password.png}" />
+      <!-- Cues are drawn live (ink placed where the client's baked text was), so they stay sharp. -->
+      <ui:WlmText x:Name="PasswordCue" Canvas.Left="40" Canvas.Top="285" Text="Enter your password"
+                  FontSize="12" IsItalic="True" Foreground="#6D6D6D" IsHitTestVisible="False" />
       <TextBox x:Name="Password" Classes="bare" Canvas.Left="39" Canvas.Top="279" Width="216" Height="22"
                FontSize="11" PasswordChar="●" />
 
       <!-- "Sign in as:" -->
       <ui:WlmText Canvas.Left="36" Canvas.Top="318" Text="Sign in as:" />
-      <Image Canvas.Left="95" Canvas.Top="317" Width="14" Height="14" Stretch="None" Source="/Assets/badge-online.png" />
+      <Image Canvas.Left="95" Canvas.Top="317" Width="14" Height="14" Stretch="None" Source="{ui:Art badge-online.png}" />
       <ui:WlmText Canvas.Left="113" Canvas.Top="318" Text="Available" />
       <Rectangle Canvas.Left="168" Canvas.Top="322" Width="5" Height="1" Fill="#333333" />
       <Rectangle Canvas.Left="169" Canvas.Top="323" Width="3" Height="1" Fill="#333333" />
@@ -120,7 +121,7 @@
     <Grid x:Name="SignedInView" Background="White" IsVisible="False" RowDefinitions="127,*,22">
       <Grid Grid.Row="0" ColumnDefinitions="294,*">
         <Canvas Grid.Column="0" ClipToBounds="True">
-          <Image Canvas.Left="0" Canvas.Top="0" Width="294" Height="127" Stretch="None" Source="/Assets/contact-header.png" />
+          <Image Canvas.Left="0" Canvas.Top="0" Width="294" Height="127" Stretch="None" Source="{ui:Art contact-header.png}" />
 
           <Border x:Name="MyAvatarClip" Canvas.Left="20" Canvas.Top="15" Width="48" Height="48"
                   CornerRadius="2" ClipToBounds="True" IsVisible="False">
@@ -140,8 +141,8 @@
                      ToolTip.Tip="Share a quick message" />
 
           <!-- Word wheel: ring and magnifier are part of the header art. -->
-          <Image x:Name="SearchCue" Canvas.Left="27" Canvas.Top="94" Width="130" Height="14" Stretch="None"
-                 Source="/Assets/placeholder-search.png" IsHitTestVisible="False" />
+          <ui:WlmText x:Name="SearchCue" Canvas.Left="28" Canvas.Top="96" Text="Search contacts or the ..."
+                      FontSize="12" Foreground="#89A1C2" IsHitTestVisible="False" />
           <TextBox x:Name="Search" Classes="bare" Canvas.Left="26" Canvas.Top="90" Width="142" Height="22" FontSize="12" />
 
           <Rectangle x:Name="StatusMenuHit" Classes="hit" Canvas.Left="84" Canvas.Top="14" Width="182" Height="24" />
@@ -153,8 +154,23 @@
 
         <Rectangle Grid.Column="1" Height="127" VerticalAlignment="Top">
           <Rectangle.Fill>
-            <ImageBrush Source="/Assets/contact-header-mid.png" TileMode="Tile" Stretch="None"
-                        DestinationRect="0,0,1,127" AlignmentX="Left" AlignmentY="Top" />
+            <!-- The header's sky as a gradient (stops are HEADER_SKY in tools/svgart/plates.py),
+                 so the stretch beside the header art is sharp at any scale. -->
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+              <GradientStop Offset="0" Color="#3193c1" />
+              <GradientStop Offset="0.024" Color="#38a9de" />
+              <GradientStop Offset="0.047" Color="#3bb2ea" />
+              <GradientStop Offset="0.071" Color="#3bb2ea" />
+              <GradientStop Offset="0.094" Color="#48b7eb" />
+              <GradientStop Offset="0.213" Color="#63c1ed" />
+              <GradientStop Offset="0.307" Color="#7fcbef" />
+              <GradientStop Offset="0.425" Color="#a8daf2" />
+              <GradientStop Offset="0.52" Color="#c8e6f4" />
+              <GradientStop Offset="0.614" Color="#dfeff6" />
+              <GradientStop Offset="0.709" Color="#e5f2f7" />
+              <GradientStop Offset="0.85" Color="#ecf5f9" />
+              <GradientStop Offset="1" Color="#f2f8fb" />
+            </LinearGradientBrush>
           </Rectangle.Fill>
         </Rectangle>
       </Grid>
@@ -173,8 +189,8 @@
         <!-- Server news bar, in the band the reference uses for its promo bar. -->
         <Canvas x:Name="InfoBar" Grid.Row="0" Margin="7,2,0,4" Width="280" Height="36"
                 HorizontalAlignment="Left" IsVisible="False">
-          <Image Canvas.Left="0" Canvas.Top="0" Width="280" Height="36" Stretch="None" Source="/Assets/info-bar.png" />
-          <Image Canvas.Left="2" Canvas.Top="2" Width="14" Height="14" Stretch="None" Source="/Assets/info-icon.png" />
+          <Image Canvas.Left="0" Canvas.Top="0" Width="280" Height="36" Stretch="None" Source="{ui:Art info-bar.png}" />
+          <Image Canvas.Left="2" Canvas.Top="2" Width="14" Height="14" Stretch="None" Source="{ui:Art info-icon.png}" />
           <ui:WlmText x:Name="InfoLine1" Canvas.Left="22" Canvas.Top="5" FontSize="12" MaxInkWidth="232" />
           <ui:WlmText x:Name="InfoLine2" Canvas.Left="22" Canvas.Top="21" FontSize="12" MaxInkWidth="250" />
           <Path Canvas.Left="263" Canvas.Top="4" Data="M 0.5,0.5 L 6.5,6.5 M 6.5,0.5 L 0.5,6.5"

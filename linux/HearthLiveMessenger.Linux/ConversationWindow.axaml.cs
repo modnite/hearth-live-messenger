@@ -383,6 +383,14 @@ namespace HearthLiveMessenger.App
             if (width <= 0 || width == _bandWidth) return;
             _bandWidth = width;
 
+            // The vector sky stretches cleanly on its own (Stretch="Fill" in the XAML);
+            // only the PNG needs resampling to the new width.
+            if (AppImages.HasSvg("Assets/im-band-right.png"))
+            {
+                PositionStatus();
+                return;
+            }
+
             if (_picturesHidden)
             {
                 var compact = ArtScaling.ScaleWidth(_compactSource, width);

@@ -94,20 +94,14 @@ namespace HearthLiveMessenger.App
             menu.Open(BandCanvas);
         }
 
-        /// <summary>The presence square, cut from the status menu plate (rows: online, busy, away, offline).</summary>
+        /// <summary>The presence square for a member's status.</summary>
         private static Control StatusIcon(string status)
         {
-            var plate = Rendering.AppImages.Load("Assets/status-menu.png");
-            if (plate == null) return null;
-            var row = status == Core.PresenceStatus.Online ? 0
-                : status == Core.PresenceStatus.Busy ? 1
-                : status == Core.PresenceStatus.Away ? 2 : 3;
-            return new Image
-            {
-                Source = new Avalonia.Media.Imaging.CroppedBitmap(plate, new PixelRect(7, 6 + row * 18, 12, 12)),
-                Width = 12,
-                Height = 12,
-            };
+            var gem = status == Core.PresenceStatus.Online ? "online"
+                : status == Core.PresenceStatus.Busy ? "busy"
+                : status == Core.PresenceStatus.Away ? "away" : "offline";
+            var source = Rendering.AppImages.Load("Assets/gem-" + gem + ".png");
+            return source == null ? null : new Image { Source = source, Width = 12, Height = 12 };
         }
 
         private sealed class BoundsWatcher : System.IObserver<Rect>

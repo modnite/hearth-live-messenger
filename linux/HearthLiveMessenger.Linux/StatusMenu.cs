@@ -29,24 +29,19 @@ namespace HearthLiveMessenger.App
 
         /// <summary>
         /// On a phone the 282x108 plate is far too small to tap (rows under 20 dp): the same
-        /// choices go in a touch-sized menu, each with its icon cut from the plate.
+        /// choices go in a touch-sized menu, each with its status gem.
         /// </summary>
-        private void BuildTouchMenu(Avalonia.Media.Imaging.Bitmap plate)
+        private static readonly string[] Gems = { "online", "busy", "away", "offline" };
+
+        private void BuildTouchMenu()
         {
             _menu = new ContextMenu();
             for (var i = 0; i < Labels.Length; i++)
             {
                 var index = i;
                 var item = new MenuItem { Header = Labels[i] };
-                if (plate != null)
-                {
-                    item.Icon = new Image
-                    {
-                        Source = new Avalonia.Media.Imaging.CroppedBitmap(plate, new PixelRect(7, 6 + i * 18, 12, 12)),
-                        Width = 12,
-                        Height = 12,
-                    };
-                }
+                var gem = AppImages.Load("Assets/gem-" + Gems[i] + ".png");
+                if (gem != null) item.Icon = new Image { Source = gem, Width = 12, Height = 12 };
                 item.Click += (s, e) => PresenceChosen?.Invoke(Statuses[index]);
                 _menu.Items.Add(item);
             }
@@ -62,7 +57,7 @@ namespace HearthLiveMessenger.App
             var canvas = new Canvas { Width = 282, Height = 108, Background = Brushes.White };
             var plate = AppImages.Load("Assets/status-menu.png");
 #if ANDROID
-            BuildTouchMenu(plate as Avalonia.Media.Imaging.Bitmap);
+            BuildTouchMenu();
 #endif
             if (plate != null)
             {

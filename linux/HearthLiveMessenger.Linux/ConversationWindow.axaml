@@ -41,17 +41,31 @@
          instead of splitting in two when the window is wider than 469. -->
     <Grid Grid.Row="0" ColumnDefinitions="400,*,69">
       <Canvas Grid.Column="0" Width="400" Height="30" ClipToBounds="True">
-        <Image Width="410" Height="30" Stretch="None" Source="/Assets/im-strip-left.png" />
+        <Image Width="410" Height="30" Stretch="None" Source="{ui:Art im-strip-left.png}" />
       </Canvas>
       <Rectangle Grid.Column="1" Height="30">
         <Rectangle.Fill>
-          <ImageBrush Source="/Assets/im-strip-mid.png" TileMode="Tile" Stretch="None"
-                      DestinationRect="0,0,1,30" AlignmentX="Left" AlignmentY="Top" />
+          <!-- STRIP stops from tools/svgart/chat.py -->
+          <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#c3e7f9" />
+            <GradientStop Offset="0.034" Color="#8dd2f3" />
+            <GradientStop Offset="0.067" Color="#84cff2" />
+            <GradientStop Offset="0.1" Color="#76c9f0" />
+            <GradientStop Offset="0.134" Color="#68c4ef" />
+            <GradientStop Offset="0.2" Color="#61c1ee" />
+            <GradientStop Offset="0.34" Color="#52bbec" />
+            <GradientStop Offset="0.5" Color="#45b6eb" />
+            <GradientStop Offset="0.533" Color="#43b5eb" />
+            <GradientStop Offset="0.534" Color="#39abe1" />
+            <GradientStop Offset="0.7" Color="#3aade4" />
+            <GradientStop Offset="0.9" Color="#3cb2e9" />
+            <GradientStop Offset="1" Color="#3cb2ea" />
+          </LinearGradientBrush>
         </Rectangle.Fill>
       </Rectangle>
       <Canvas Grid.Column="2" Width="69" Height="30" ClipToBounds="True">
-        <Image Canvas.Left="-400" Width="410" Height="30" Stretch="None" Source="/Assets/im-strip-left.png" />
-        <Image Canvas.Left="10" Width="59" Height="30" Stretch="None" Source="/Assets/im-strip-tail.png" />
+        <Image Canvas.Left="-400" Width="410" Height="30" Stretch="None" Source="{ui:Art im-strip-left.png}" />
+        <Image Canvas.Left="10" Width="59" Height="30" Stretch="None" Source="{ui:Art im-strip-tail.png}" />
       </Canvas>
       <Rectangle x:Name="CallHit" Classes="tool" Grid.Column="0" Width="40" Height="28"
                  HorizontalAlignment="Left" Margin="166,1,0,0" ToolTip.Tip="Start a call" />
@@ -60,22 +74,22 @@
     <!-- Header band: picture and name stay put, the sky plate scales with the window. -->
     <Grid x:Name="BandCanvas" Grid.Row="1" ClipToBounds="True">
       <Image x:Name="BandImage" Stretch="Fill" RenderOptions.BitmapInterpolationMode="HighQuality"
-             Source="/Assets/im-band-right.png" />
+             Source="{ui:Art im-band-right.png}" />
       <Image x:Name="CompactImage" Stretch="Fill" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"
-             Source="/Assets/im-band-compact.png" />
+             Source="{ui:Art im-band-compact.png}" />
 
       <Border x:Name="BandAvatarClip" Width="94" Height="94" HorizontalAlignment="Left" VerticalAlignment="Top"
               Margin="47,29,0,0" ClipToBounds="True">
         <Image x:Name="BandAvatar" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"
-               Source="/Assets/im-avatar-default.png" />
+               Source="{ui:Art im-avatar-default.png}" />
       </Border>
       <Image x:Name="PeerFrameLarge" Width="146" Height="134" HorizontalAlignment="Left" VerticalAlignment="Top"
-             Margin="20,9,0,0" Stretch="None" Source="/Assets/im-peer-frame.png" />
+             Margin="20,9,0,0" Stretch="None" Source="{ui:Art im-peer-frame.png}" />
       <Image x:Name="PeerFrameSmall" Width="56" Height="58" HorizontalAlignment="Left" VerticalAlignment="Top"
              Margin="37,20,0,0" Stretch="None" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"
-             Source="/Assets/im-peer-frame-small.png" />
+             Source="{ui:Art im-peer-frame-small.png}" />
       <Image x:Name="PeerChevronSmall" Width="24" Height="26" HorizontalAlignment="Left" VerticalAlignment="Top"
-             Margin="8,22,0,0" Stretch="None" Source="/Assets/im-peer-chevron.png" />
+             Margin="8,22,0,0" Stretch="None" Source="{ui:Art im-peer-chevron.png}" />
 
       <ui:WlmText x:Name="PeerName" HorizontalAlignment="Left" VerticalAlignment="Top"
                   Margin="182,21,0,0" FontSize="15" Foreground="#1B3C5A" />
@@ -111,12 +125,27 @@
       </Border>
       <Rectangle x:Name="ToolbarBack" Margin="452,31,18,0" Height="28" VerticalAlignment="Top">
         <Rectangle.Fill>
-          <ImageBrush Source="/Assets/im-toolbar-bg.png" Stretch="Fill" />
+          <!-- TOOLBAR_BG stops from tools/svgart/chat.py -->
+          <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#ffffff" />
+            <GradientStop Offset="0.036" Color="#fcfeff" />
+            <GradientStop Offset="0.07" Color="#f3fcff" />
+            <GradientStop Offset="0.25" Color="#edfaff" />
+            <GradientStop Offset="0.33" Color="#e9f9ff" />
+            <GradientStop Offset="0.5" Color="#e2f4fb" />
+            <GradientStop Offset="0.501" Color="#d8eaf1" />
+            <GradientStop Offset="0.89" Color="#d8eaf1" />
+            <GradientStop Offset="0.9" Color="#dbedf4" />
+            <GradientStop Offset="0.93" Color="#e9f9ff" />
+            <GradientStop Offset="0.96" Color="#e9f9ff" />
+            <GradientStop Offset="0.965" Color="#bdd5df" />
+            <GradientStop Offset="1" Color="#bdd5df" />
+          </LinearGradientBrush>
         </Rectangle.Fill>
       </Rectangle>
       <Image x:Name="ToolbarImage" Width="275" Height="28" Margin="177,31,0,0"
              HorizontalAlignment="Left" VerticalAlignment="Top" Stretch="None"
-             Source="/Assets/im-toolbar.png" />
+             Source="{ui:Art im-toolbar.png}" />
       <Canvas>
         <Rectangle x:Name="EmoticonHit" Classes="tool" Canvas.Left="180" Canvas.Top="34" Width="44" Height="23" ToolTip.Tip="Emoticons" />
         <Rectangle x:Name="NudgeHit" Classes="tool" Canvas.Left="250" Canvas.Top="34" Width="32" Height="23" ToolTip.Tip="Send a nudge" />
@@ -146,9 +175,9 @@
       <Border x:Name="MyAvatarClip" Width="94" Height="94" HorizontalAlignment="Left" VerticalAlignment="Top"
               Margin="25,17,0,0" ClipToBounds="True">
         <Image x:Name="MyAvatar" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"
-               Source="/Assets/im-avatar-default-mine.png" />
+               Source="{ui:Art im-avatar-default-mine.png}" />
       </Border>
-      <Image x:Name="MyFrame" Width="146" Height="132" Stretch="None" Source="/Assets/im-my-tile.png" />
+      <Image x:Name="MyFrame" Width="146" Height="132" Stretch="None" Source="{ui:Art im-my-tile.png}" />
     </Grid>
 
     <Rectangle Grid.Row="2" Height="1" VerticalAlignment="Top" Fill="White" IsHitTestVisible="False" />
@@ -156,7 +185,7 @@
     <!-- My-picture dropdown: anchored to the bottom so it follows the tile on resize. -->
     <Grid Grid.RowSpan="4" x:Name="MyChrome" Width="24" Height="24" HorizontalAlignment="Left"
           VerticalAlignment="Bottom" Margin="8,0,0,99">
-      <Image x:Name="MyChevron" Width="24" Height="24" Stretch="None" Source="/Assets/im-my-chevron.png" />
+      <Image x:Name="MyChevron" Width="24" Height="24" Stretch="None" Source="{ui:Art im-my-chevron.png}" />
       <Rectangle x:Name="MyChevronHit" Classes="hit" ToolTip.Tip="Options" />
     </Grid>
 
