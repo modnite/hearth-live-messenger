@@ -246,6 +246,20 @@ Rules that matter:
 2. **Android: UI breaks in places.** Layouts break on some pages on che's Galaxy S23. Also
    being fixed in that separate session.
 
+### Fixed since the handoff zip was made
+
+The zip on che's desktop was built before these landed; pull `main` for them.
+
+- **Android round 16 to 18** ([PR #2](https://github.com/modnite/hearth-live-messenger/pull/2)):
+  redrawn avatar frames and figure, landscape fixes, file attach on Android, diagnostics for
+  the reconnect bar and calls, and shared `call.js` changes. The PR lists toolbar buttons that
+  are dead in the original Windows client too: they are unimplemented, not broken.
+- **"Reconnecting to the server..." every 75 s when idle** (all clients): `HearthRealtime` in
+  Core now sends an app-level ping. The server half is hearth-server 1.2.4
+  ([hearth-server PR #3](https://github.com/modnite/hearth-server/pull/3)), which has to be live
+  on cdsrv for the fix to work.
+- The Android camera failure is still open (see above).
+
 ### Open work and limits
 
 - SVG redraws need a fidelity pass (section 3).
