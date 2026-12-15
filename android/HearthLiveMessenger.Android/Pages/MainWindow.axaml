@@ -165,9 +165,10 @@
           <Rectangle x:Name="MainMenuHit" Classes="hit" Canvas.Left="254" Canvas.Top="86" Width="38" Height="30" />
         </Canvas>
 
-        <Rectangle Grid.Column="1" Height="127" VerticalAlignment="Top">
+        <Rectangle x:Name="HeaderStretch" Grid.Column="1" Height="127" VerticalAlignment="Top">
           <Rectangle.Fill>
-            <!-- the header sky, as a gradient so it stays smooth at any scale -->
+            <!-- the header sky, as a gradient so it stays smooth at any scale (the phone code
+                 replaces it with the art's own last column, so there is no seam) -->
             <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
               <GradientStop Offset="0" Color="#3193c1" />
               <GradientStop Offset="0.024" Color="#38a9de" />

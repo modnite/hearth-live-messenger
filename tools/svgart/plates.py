@@ -113,8 +113,10 @@ def header(kind):
     def draw(w, h):
         d = []
         sky = lin(HEADER_SKY, 0, 0, 0, 127, units='userSpaceOnUse')
-        glow = rad([(0, '#ffffff', .5), (1, '#ffffff', 0)], cx=175, cy=30, r=120, units='userSpaceOnUse',
-                   transform='translate(175 30) scale(1 .42) translate(-175 -30)')
+        # the light in the sky peaks round x 185 and is gone by x 260, so the art's last column
+        # matches contact-header-mid and the header can be stretched without a seam
+        glow = rad([(0, '#ffffff', .6), (.55, '#ffffff', .28), (1, '#ffffff', 0)], cx=185, cy=16, r=78, units='userSpaceOnUse',
+                   transform='translate(185 16) scale(1 .62) translate(-185 -16)')
         line = lin([(0, '#ffffff', 0), (.06, '#ffffff'), (.9, '#ffffff'), (1, '#ffffff', 0)], 0, 0, 1, 0)
         shade = lin([(0, '#b8cbda', 0), (.06, '#b8cbda'), (.9, '#b8cbda'), (1, '#b8cbda', 0)], 0, 0, 1, 0)
         field = lin([(0, '#e2e8eb'), (.2, '#f2f8fb'), (1, '#f6fafc')])
@@ -137,7 +139,7 @@ def header(kind):
         b += layout_icon(d, 237, 94)
         b += menu_icon(d, 258.5, 92.5) + menu_arrow(280, 100)
         b += mail_icon(d, 253, 43)
-        fg, (px, py, pw, ph) = frame(d, 13, 8, 58, 58, 4, kind, r=5, glow_px=4, bulge=.6)
+        fg, (px, py, pw, ph) = frame(d, 13, 8, 58, 58, 4, kind, r=6.5, glow_px=4, bulge=0, style='header')
         b += fg + picture(d, px, py, pw, ph, 'deep')
         return svg(w, h, d, b)
     return draw

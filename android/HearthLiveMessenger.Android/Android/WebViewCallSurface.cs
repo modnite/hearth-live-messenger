@@ -42,6 +42,8 @@ namespace HearthLiveMessenger.App.Droid
             settings.MediaPlaybackRequiresUserGesture = false;
             settings.AllowFileAccess = false;
             settings.AllowContentAccess = false;
+            // A local test server speaks plain http, so its LiveKit is ws://: let only that case through.
+            if (Platform.CallServerInsecure) settings.MixedContentMode = MixedContentHandling.AlwaysAllow;
             _web.SetWebViewClient(new Client(this));
             _web.SetWebChromeClient(new Chrome());
             _web.AddJavascriptInterface(new JsBridge(this), "HearthHost");
@@ -151,7 +153,12 @@ namespace HearthLiveMessenger.App.Droid
             // The page's console (call.js logs every camera and microphone step) goes to logcat, tag HLMCALL.
             public override bool OnConsoleMessage(ConsoleMessage consoleMessage)
             {
-                try { Android.Util.Log.Info("HLMCALL", consoleMessage.Message() + " (" + consoleMessage.InvokeMessageLevel() + ")"); }
+                // Chromium's own messages can quote the LiveKit address with its access token: never log the token.
+                try
+                {
+                    var text = System.Text.RegularExpressions.Regex.Replace(consoleMessage.Message() ?? string.Empty, "access_token=[^&'\\s]+", "access_token=<redacted>");
+                    Android.Util.Log.Info("HLMCALL", text + " (" + consoleMessage.InvokeMessageLevel() + ")");
+                }
                 catch (Exception) { }
                 return true;
             }
