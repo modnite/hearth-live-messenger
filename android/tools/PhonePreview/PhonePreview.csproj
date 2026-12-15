@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Lays out the Android client's pages off the phone, at a phone's size, and
+       saves screenshots: the same page code and layouts, with stub platform
+       services and Avalonia's headless platform drawing through Skia. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>HearthLiveMessenger.App</RootNamespace>
+    <AssemblyName>hearth-live-messenger</AssemblyName>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS0618;CS0108</NoWarn>
+    <PhoneApp>../../HearthLiveMessenger.Android</PhoneApp>
+    <LinuxApp>../../../linux/HearthLiveMessenger.Linux</LinuxApp>
+    <WinApp>../../../src/HearthLiveMessenger.App</WinApp>
+    <AvaloniaVersion>11.3.23</AvaloniaVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../linux/HearthLiveMessenger.Core.Linux/HearthLiveMessenger.Core.Linux.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="$(PhoneApp)/Mobile/*.cs" Link="Phone/Mobile/%(Filename)%(Extension)" />
+    <Compile Include="$(PhoneApp)/Pages/*.cs" Link="Phone/Pages/%(Filename)%(Extension)" />
+    <Compile Include="$(PhoneApp)/Infrastructure/*.cs" Link="Phone/Infrastructure/%(Filename)%(Extension)" />
+    <Compile Include="$(LinuxApp)/MainWindow.axaml.cs" Link="Shared/MainWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/ConversationWindow.axaml.cs" Link="Shared/ConversationWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/AddContactWindow.axaml.cs" Link="Shared/AddContactWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/NewGroupWindow.axaml.cs" Link="Shared/NewGroupWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/OptionsWindow.axaml.cs" Link="Shared/OptionsWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/Dialogs.cs" Link="Shared/Dialogs.cs" />
+    <Compile Include="$(LinuxApp)/EmoticonPicker.cs" Link="Shared/EmoticonPicker.cs" />
+    <Compile Include="$(LinuxApp)/StatusMenu.cs" Link="Shared/StatusMenu.cs" />
+    <Compile Include="$(LinuxApp)/ContactList/*.cs" Link="Shared/ContactList/%(Filename)%(Extension)" />
+    <Compile Include="$(LinuxApp)/Infrastructure/AvatarCache.cs" Link="Shared/AvatarCache.cs" />
+    <Compile Include="$(LinuxApp)/Rendering/*.cs" Link="Shared/Rendering/%(Filename)%(Extension)" />
+    <Compile Include="$(WinApp)/Rendering/EmoticonTable.cs" Link="Shared/EmoticonTable.cs" />
+    <Compile Include="$(WinApp)/Infrastructure/AppOptions.cs" Link="Shared/AppOptions.cs" />
+    <Compile Include="$(WinApp)/Infrastructure/LocalSettings.cs" Link="Shared/LocalSettings.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaXaml Include="$(LinuxApp)/App.axaml" Link="App.axaml" />
+    <AvaloniaXaml Include="$(PhoneApp)/Pages/*.axaml" Link="Pages/%(Filename)%(Extension)" />
+    <AvaloniaXaml Include="$(PhoneApp)/Mobile/*.axaml" Link="Mobile/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(WinApp)/Assets/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(WinApp)/Assets/emoticons/*.png" Link="Assets/emoticons/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(LinuxApp)/Assets/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../../HearthLiveMessenger.Android/Art/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(LinuxApp)/Assets/fonts/*.ttf" Link="Assets/fonts/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

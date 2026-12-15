@@ -1,0 +1,9 @@
+#!/bin/sh
+# AppImage entry point. The app is a self-contained .NET 8 build in usr/lib.
+HERE="$(dirname "$(readlink -f "$0")")"
+# .NET needs ICU for culture-aware sorting; fall back to invariant mode on
+# minimal systems that do not ship it rather than refusing to start.
+if ! ldconfig -p 2>/dev/null | grep -q 'libicuuc\.so'; then
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+fi
+exec "$HERE/usr/lib/hearth-live-messenger/hearth-live-messenger" "$@"

@@ -1,0 +1,46 @@
+# Build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Local secrets / runtime config (never commit)
+secrets.json
+local.settings.json
+*.local.json
+.session/
+cookies.txt
+
+# Extracted proprietary Windows Live Messenger assets (read-only source, never redistributed)
+assets/
+*.dll.resources.txt
+
+# Cached WLM content packs / analysis dumps
+captures/
+analysis/
+*.uib
+*.wma
+!src/HearthLiveMessenger.App/Assets/*.wma
+*.mct
+*.thm
+
+# The app's own skin art lives in src/HearthLiveMessenger.App/Assets and IS tracked:
+# the Windows, Linux and Android clients all build from it. Repo is private.
+
+# Android signing key and its password: kept outside git (copy into android/signing/ to build)
+android/signing/
+*.keystore
+*.jks
+PASSWORD.txt
+
+# Build outputs
+android/dist/
+linux/dist/
+*.apk
+*.aab
+*.AppImage
+*.pkg.tar.zst
+*.tar.gz
+*.tgz
+TestResults/

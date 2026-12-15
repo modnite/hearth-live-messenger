@@ -1,0 +1,121 @@
+<app:Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:HearthLiveMessenger.App"
+        xmlns:m="using:HearthLiveMessenger.App.Mobile"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        x:Class="HearthLiveMessenger.App.CallWindow"
+        Title="Call" m:PhoneChrome.ShowCaption="True" Background="#EAF4FA">
+  <!-- A call on the phone: the Windows call sheet's header and colours, the shared
+       LiveKit call page (Assets/call) in Android's WebView for sound and video,
+       and the client's buttons under it. Not scaled: the WebView is a native view. -->
+  <app:Window.Styles>
+    <Style Selector="Button.round">
+      <Setter Property="Width" Value="64" />
+      <Setter Property="Height" Value="64" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid>
+            <Ellipse Name="disc" Width="60" Height="60" Stroke="#6F8FB3" StrokeThickness="1">
+              <Ellipse.Fill>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                  <GradientStop Color="#FFFFFF" Offset="0" />
+                  <GradientStop Color="#D6E7F5" Offset="1" />
+                </LinearGradientBrush>
+              </Ellipse.Fill>
+            </Ellipse>
+            <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.round.on /template/ Ellipse#disc">
+      <Setter Property="Fill" Value="#3C7FB1" />
+    </Style>
+    <Style Selector="Button.round.red /template/ Ellipse#disc">
+      <Setter Property="Fill" Value="#D2413A" />
+      <Setter Property="Stroke" Value="#9E2A24" />
+    </Style>
+    <Style Selector="Button.round.green /template/ Ellipse#disc">
+      <Setter Property="Fill" Value="#3FAE49" />
+      <Setter Property="Stroke" Value="#2A7F32" />
+    </Style>
+    <Style Selector="Button.round:pressed /template/ Ellipse#disc">
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="TextBlock.cap">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="#41586B" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="0,4,0,0" />
+    </Style>
+  </app:Window.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- Header: who, and how the call is going. -->
+    <StackPanel Grid.Row="0" Margin="18,14,18,12">
+      <ui:WlmText x:Name="CallTitle" FontSize="19" Foreground="#355A88" MaxInkWidth="320" />
+      <TextBlock x:Name="CallStatus" Margin="0,8,0,0" FontSize="13" Foreground="#333333" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <!-- Stage: the call page, or the people in the call when there is no picture. -->
+    <Border Grid.Row="1" Background="#0D1A24" BorderBrush="#9AB5D1" BorderThickness="0,1,0,1">
+      <Grid>
+        <ContentControl x:Name="StageHost" />
+        <StackPanel x:Name="Participants" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6" />
+      </Grid>
+    </Border>
+
+    <!-- Buttons -->
+    <Grid Grid.Row="2" Margin="0,16,0,22">
+      <StackPanel x:Name="RingPanel" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="56" IsVisible="False">
+        <StackPanel>
+          <Button x:Name="DeclineButton" Classes="round red">
+            <Path Data="M 0,6 C 8,-2 24,-2 32,6 L 28,12 L 21,9 L 21,5 C 18,4 14,4 11,5 L 11,9 L 4,12 Z" Fill="White" />
+          </Button>
+          <TextBlock Classes="cap" Text="Decline" />
+        </StackPanel>
+        <StackPanel>
+          <Button x:Name="AcceptButton" Classes="round green">
+            <Path Data="M 0,6 C 8,-2 24,-2 32,6 L 28,12 L 21,9 L 21,5 C 18,4 14,4 11,5 L 11,9 L 4,12 Z" Fill="White">
+              <Path.RenderTransform><RotateTransform Angle="-135" /></Path.RenderTransform>
+            </Path>
+          </Button>
+          <TextBlock Classes="cap" Text="Answer" />
+        </StackPanel>
+      </StackPanel>
+
+      <StackPanel x:Name="InCallPanel" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="18" IsVisible="False">
+        <StackPanel>
+          <Button x:Name="MicButton" Classes="round">
+            <Path x:Name="MicGlyph" Data="M 7,0 C 4,0 3,2 3,4 L 3,11 C 3,13 4,15 7,15 C 10,15 11,13 11,11 L 11,4 C 11,2 10,0 7,0 Z M 0,10 C 0,15 3,18 7,18 C 11,18 14,15 14,10 M 7,18 L 7,22 M 3,22 L 11,22"
+                  Stroke="#1E395B" StrokeThickness="1.6" />
+          </Button>
+          <TextBlock x:Name="MicCaption" Classes="cap" Text="Mute" />
+        </StackPanel>
+        <StackPanel>
+          <Button x:Name="CameraButton" Classes="round">
+            <Path Data="M 0,3 L 15,3 L 15,15 L 0,15 Z M 15,7 L 22,3 L 22,15 L 15,11" Stroke="#1E395B" StrokeThickness="1.6" />
+          </Button>
+          <TextBlock x:Name="CameraCaption" Classes="cap" Text="Video" />
+        </StackPanel>
+        <StackPanel>
+          <Button x:Name="SpeakerButton" Classes="round">
+            <Path Data="M 0,6 L 5,6 L 11,1 L 11,19 L 5,14 L 0,14 Z M 14,6 C 16,8 16,12 14,14 M 17,3 C 21,7 21,13 17,17" Stroke="#1E395B" StrokeThickness="1.6" />
+          </Button>
+          <TextBlock Classes="cap" Text="Speaker" />
+        </StackPanel>
+        <StackPanel>
+          <Button x:Name="HangUpButton" Classes="round red">
+            <Path Data="M 0,6 C 8,-2 24,-2 32,6 L 28,12 L 21,9 L 21,5 C 18,4 14,4 11,5 L 11,9 L 4,12 Z" Fill="White" />
+          </Button>
+          <TextBlock Classes="cap" Text="End" />
+        </StackPanel>
+      </StackPanel>
+
+      <StackPanel x:Name="PreJoinPanel" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" IsVisible="False">
+        <Button x:Name="JoinButton" Classes="default" Content="Join the call" Height="32" Padding="16,0" />
+        <Button x:Name="CancelButton" Content="Close" Height="32" Padding="16,0" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</app:Window>

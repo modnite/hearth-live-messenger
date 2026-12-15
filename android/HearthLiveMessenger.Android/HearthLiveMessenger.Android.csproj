@@ -1,0 +1,80 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Native Android client: Avalonia over the shared Core, with the Linux client's
+       window code compiled as-is. On Android "Window" resolves to Mobile/Window.cs,
+       a page on the phone's single screen, so the same MainWindow, conversation,
+       options and dialog code drives both clients. Only the layouts (phone-sized
+       .axaml files here) and the platform services differ. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <RootNamespace>HearthLiveMessenger.App</RootNamespace>
+    <!-- The art is addressed as avares://hearth-live-messenger/..., like on Linux. -->
+    <AssemblyName>hearth-live-messenger</AssemblyName>
+    <ApplicationId>org.hearth.livemessenger</ApplicationId>
+    <ApplicationTitle>Hearth Live Messenger</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <RuntimeIdentifiers>android-arm64;android-arm;android-x64</RuntimeIdentifiers>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
+    <NoWarn>$(NoWarn);CS0618;CA1416;CA1422;XA4218</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <AvaloniaVersion>11.3.23</AvaloniaVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Xamarin.AndroidX.Core" Version="1.13.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaXaml Include="$(LinuxApp)/App.axaml" Link="App.axaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../linux/HearthLiveMessenger.Core.Linux/HearthLiveMessenger.Core.Linux.csproj" />
+  </ItemGroup>
+
+  <!-- The Linux client's code, shared unchanged. -->
+  <PropertyGroup>
+    <LinuxApp>../../linux/HearthLiveMessenger.Linux</LinuxApp>
+    <WinApp>../../src/HearthLiveMessenger.App</WinApp>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(LinuxApp)/MainWindow.axaml.cs" Link="Shared/MainWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/ConversationWindow.axaml.cs" Link="Shared/ConversationWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/AddContactWindow.axaml.cs" Link="Shared/AddContactWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/NewGroupWindow.axaml.cs" Link="Shared/NewGroupWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/OptionsWindow.axaml.cs" Link="Shared/OptionsWindow.axaml.cs" />
+    <Compile Include="$(LinuxApp)/Dialogs.cs" Link="Shared/Dialogs.cs" />
+    <Compile Include="$(LinuxApp)/EmoticonPicker.cs" Link="Shared/EmoticonPicker.cs" />
+    <Compile Include="$(LinuxApp)/StatusMenu.cs" Link="Shared/StatusMenu.cs" />
+    <Compile Include="$(LinuxApp)/ContactList/*.cs" Link="Shared/ContactList/%(Filename)%(Extension)" />
+    <Compile Include="$(LinuxApp)/Infrastructure/AvatarCache.cs" Link="Shared/AvatarCache.cs" />
+    <Compile Include="$(LinuxApp)/Rendering/*.cs" Link="Shared/Rendering/%(Filename)%(Extension)" />
+    <Compile Include="$(WinApp)/Rendering/EmoticonTable.cs" Link="Shared/EmoticonTable.cs" />
+    <Compile Include="$(WinApp)/Infrastructure/AppOptions.cs" Link="Shared/AppOptions.cs" />
+    <Compile Include="$(WinApp)/Infrastructure/LocalSettings.cs" Link="Shared/LocalSettings.cs" />
+  </ItemGroup>
+
+  <!-- The Windows client's art, emoticons and fonts at the same paths. -->
+  <ItemGroup>
+    <AvaloniaResource Include="$(WinApp)/Assets/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(WinApp)/Assets/emoticons/*.png" Link="Assets/emoticons/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(LinuxApp)/Assets/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <!-- Phone-only art (Art/), served at the same Assets/ paths. -->
+    <AvaloniaResource Include="Art/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="$(LinuxApp)/Assets/fonts/*.ttf" Link="Assets/fonts/%(Filename)%(Extension)" />
+    <!-- Sounds and the call page are read by Android itself, so they are Android assets. -->
+    <AndroidAsset Include="$(LinuxApp)/Assets/sounds/*.wav" Link="Assets/sounds/%(Filename)%(Extension)" />
+    <AndroidAsset Include="$(WinApp)/Assets/call/*" Link="Assets/call/%(Filename)%(Extension)" />
+    <AndroidAsset Include="$(LinuxApp)/Assets/fonts/selawk.ttf" Link="Assets/fonts/selawk.ttf" />
+  </ItemGroup>
+</Project>

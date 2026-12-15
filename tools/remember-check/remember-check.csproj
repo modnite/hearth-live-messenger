@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>HearthLiveMessenger.RememberCheck</RootNamespace>
+    <AssemblyName>remember-check</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\HearthLiveMessenger.Core\HearthLiveMessenger.Core.csproj" />
+  </ItemGroup>
+</Project>

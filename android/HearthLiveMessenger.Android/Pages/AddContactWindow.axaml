@@ -1,0 +1,26 @@
+<app:Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="using:HearthLiveMessenger.App.Mobile"
+        xmlns:app="using:HearthLiveMessenger.App"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        x:Class="HearthLiveMessenger.App.AddContactWindow"
+        Title="Hearth Live Messenger" DesignWidth="300" Background="#EAF4FA">
+  <!-- Phone sheet of the Linux "Add a contact" dialog: same wording and names, stacked to fit. -->
+  <Grid RowDefinitions="*,Auto">
+    <StackPanel Grid.Row="0" Margin="16,14,16,14">
+      <ui:WlmText Text="Add a contact" FontSize="19" Foreground="#355A88" />
+      <TextBlock Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12"
+                 Text="Invite someone to your Hearth contact list. They become part of your network once they accept." />
+      <ui:WlmText Margin="0,16,0,4" Text="Hearth username or friend code:" />
+      <m:NativeTextBox x:Name="Address" Kind="Username" Classes="wlm" Height="28" />
+      <ui:WlmText Margin="0,6,0,0" FontSize="11" Foreground="#6D6D6D" Text="Example: b or TEH-ZXG" />
+      <ui:WlmText x:Name="StatusText" Margin="0,12,0,0" Foreground="#C03535" MaxInkWidth="268" />
+    </StackPanel>
+    <Border Grid.Row="1" Background="White" BorderBrush="#DFDFDF" BorderThickness="0,1,0,0" Padding="0,7,12,7">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+        <Button x:Name="AddButton" Classes="default" Content="Add" Width="76" Height="32" Padding="0" IsDefault="True" />
+        <Button x:Name="CancelButton" Content="Cancel" Width="76" Height="32" Padding="0" IsCancel="True" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</app:Window>

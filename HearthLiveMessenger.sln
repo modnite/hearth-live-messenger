@@ -1,0 +1,54 @@
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HearthLiveMessenger.Core", "src\HearthLiveMessenger.Core\HearthLiveMessenger.Core.csproj", "{A1B2C3D4-0001-4A01-9C01-000000000001}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HearthLiveMessenger.App", "src\HearthLiveMessenger.App\HearthLiveMessenger.App.csproj", "{A1B2C3D4-0002-4A02-9C02-000000000002}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{AAC60AF5-EC45-4B3B-958E-686D18982101}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HearthLiveMessenger.Tests", "tests\HearthLiveMessenger.Tests\HearthLiveMessenger.Tests.csproj", "{864D346A-9626-4693-A3B2-951072B17519}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{773453AC-C069-48AE-B976-E618BD6A04F6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "remember-check", "tools\remember-check\remember-check.csproj", "{883DA1A7-AF87-45C5-9677-DBA32CAB032D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "call-check", "tools\call-check\call-check.csproj", "{0B4C2B30-546A-4938-959F-B04B7D47C667}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A1B2C3D4-0001-4A01-9C01-000000000001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1B2C3D4-0001-4A01-9C01-000000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1B2C3D4-0001-4A01-9C01-000000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1B2C3D4-0001-4A01-9C01-000000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A1B2C3D4-0002-4A02-9C02-000000000002}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1B2C3D4-0002-4A02-9C02-000000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1B2C3D4-0002-4A02-9C02-000000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1B2C3D4-0002-4A02-9C02-000000000002}.Release|Any CPU.Build.0 = Release|Any CPU
+		{864D346A-9626-4693-A3B2-951072B17519}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{864D346A-9626-4693-A3B2-951072B17519}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{864D346A-9626-4693-A3B2-951072B17519}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{864D346A-9626-4693-A3B2-951072B17519}.Release|Any CPU.Build.0 = Release|Any CPU
+		{883DA1A7-AF87-45C5-9677-DBA32CAB032D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{883DA1A7-AF87-45C5-9677-DBA32CAB032D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{883DA1A7-AF87-45C5-9677-DBA32CAB032D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{883DA1A7-AF87-45C5-9677-DBA32CAB032D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0B4C2B30-546A-4938-959F-B04B7D47C667}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0B4C2B30-546A-4938-959F-B04B7D47C667}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0B4C2B30-546A-4938-959F-B04B7D47C667}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0B4C2B30-546A-4938-959F-B04B7D47C667}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{864D346A-9626-4693-A3B2-951072B17519} = {AAC60AF5-EC45-4B3B-958E-686D18982101}
+		{883DA1A7-AF87-45C5-9677-DBA32CAB032D} = {773453AC-C069-48AE-B976-E618BD6A04F6}
+		{0B4C2B30-546A-4938-959F-B04B7D47C667} = {773453AC-C069-48AE-B976-E618BD6A04F6}
+	EndGlobalSection
+EndGlobal

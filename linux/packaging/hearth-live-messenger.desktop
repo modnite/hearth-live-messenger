@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Hearth Live Messenger
+GenericName=Instant Messenger
+Comment=Chat, nudge and call your Hearth contacts
+Exec=hearth-live-messenger %U
+Icon=hearth-live-messenger
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=messenger;chat;hearth;wlm;
+StartupWMClass=hearth-live-messenger
+StartupNotify=true

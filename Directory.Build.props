@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Product>Hearth Live Messenger</Product>
+    <Company>local</Company>
+    <Copyright>private build</Copyright>
+    <!-- net48 WPF on a machine without the 4.8 targeting pack is supplied by this package. -->
+    <NetFrameworkReferenceAssemblies>1.0.3</NetFrameworkReferenceAssemblies>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="$(NetFrameworkReferenceAssemblies)" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

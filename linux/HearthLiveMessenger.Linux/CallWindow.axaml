@@ -1,0 +1,43 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        x:Class="HearthLiveMessenger.App.CallWindow"
+        Title="Call" Icon="/Assets/app.ico"
+        Width="420" Height="320" MinWidth="360" MinHeight="260"
+        WindowStartupLocation="CenterScreen" Background="#EAF4FA">
+  <!-- The Windows build's call sheet in its participant-list form (the same
+       one it uses on Windows 7). Sound and video run in the browser page. -->
+  <Grid Margin="10" RowDefinitions="Auto,*,Auto">
+    <StackPanel Grid.Row="0" Margin="2,0,2,8">
+      <ui:WlmText x:Name="CallTitle" FontSize="19" Foreground="#355A88" Margin="0,4,0,0" MaxInkWidth="380" />
+      <TextBlock x:Name="CallStatus" Margin="0,8,0,0" FontSize="12" Foreground="#333333" />
+    </StackPanel>
+
+    <Border Grid.Row="1" Background="White" BorderBrush="#9AC3DE" BorderThickness="1">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="Participants" Margin="8" />
+      </ScrollViewer>
+    </Border>
+
+    <StackPanel Grid.Row="2" Margin="2,8,2,0">
+      <TextBlock x:Name="BrowserLink" FontSize="12" Foreground="#0066CC" Cursor="Hand"
+                 TextDecorations="Underline" Margin="0,0,0,4"
+                 Text="Open the call in your browser for sound and video" />
+      <TextBlock FontSize="11" Foreground="#6D6D6D" TextWrapping="Wrap" Margin="0,0,0,6"
+                 Text="The call keeps running here; this window shows who is in it." />
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel x:Name="PreJoinPanel" Grid.Column="0" Orientation="Horizontal">
+          <Button x:Name="JoinButton" Classes="default" Content="Join call" Width="92" Height="26" IsDefault="True" />
+          <Button x:Name="CancelButton" Content="Cancel" Width="78" Height="26" Margin="8,0,0,0" />
+        </StackPanel>
+        <StackPanel x:Name="InCallPanel" Grid.Column="0" Orientation="Horizontal" IsVisible="False">
+          <Button x:Name="HangUpButton" Content="Leave" Width="78" Height="26" />
+        </StackPanel>
+        <StackPanel x:Name="RingPanel" Grid.Column="2" Orientation="Horizontal" IsVisible="False">
+          <Button x:Name="AcceptButton" Classes="default" Content="Answer" Width="78" Height="26" />
+          <Button x:Name="DeclineButton" Content="Decline" Width="78" Height="26" Margin="8,0,0,0" />
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </Grid>
+</Window>

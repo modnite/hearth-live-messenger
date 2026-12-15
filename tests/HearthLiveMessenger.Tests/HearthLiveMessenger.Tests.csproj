@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>HearthLiveMessenger.Tests</RootNamespace>
+    <AssemblyName>HearthLiveMessenger.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <!--
+    The workspace lives on an SMB share (V: is \\192.168.1.155\config). .NET refuses to load
+    assemblies from a network location (HRESULT 0x80131515), so the test adapter cannot be
+    discovered there. Build the test output somewhere local:
+
+        dotnet test tests\HearthLiveMessenger.Tests\HearthLiveMessenger.Tests.csproj ^
+            /p:HLM_LOCAL_OUTPUT=%TEMP%\hlm-test\
+
+    tools\test.ps1 does this for you. Without the property, normal bin\ output is used.
+  -->
+  <PropertyGroup Condition="'$(HLM_LOCAL_OUTPUT)' != ''">
+    <OutputPath>$(HLM_LOCAL_OUTPUT)</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.6.4" />
+    <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\HearthLiveMessenger.Core\HearthLiveMessenger.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,209 @@
+<app:Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="using:HearthLiveMessenger.App.Mobile"
+        xmlns:app="using:HearthLiveMessenger.App"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        x:Class="HearthLiveMessenger.App.MainWindow"
+        Title="Hearth Live Messenger"
+        DesignWidth="294"
+        Background="White"
+        UseLayoutRounding="True">
+  <!--
+    Phone layout of the Linux main window: the same 294 px plates and names, which
+    the shared MainWindow code drives, scaled so 294 px fill the phone's width.
+    The sign-in plate scrolls when the keyboard is up; the server line under it
+    is phone-only (MainWindow.Phone.cs), because a phone has no command line.
+  -->
+  <app:Window.Styles>
+    <Style Selector="ui|WlmText.link">
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <!-- The client's 13 x 13 check box: baked face, crisp tick drawn on top. -->
+    <Style Selector="CheckBox.wlm">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid Width="13" Height="13" Background="Transparent">
+            <Image Source="/Assets/checkbox-unchecked.png" Width="13" Height="13" Stretch="None" />
+            <Path Name="Check" Data="M 2.5,6.5 L 5,9 L 9.5,3.5" Stroke="#1F5C93" StrokeThickness="1.4" IsVisible="False" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="CheckBox.wlm:checked /template/ Path#Check">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+
+    <!-- Sign-in push button: the client's bitmap skin, label drawn as a sibling. -->
+    <Style Selector="Button.signin">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Image Source="/Assets/button-signin.png" Width="72" Height="23" Stretch="None" />
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.signin:pointerover">
+      <Setter Property="Opacity" Value="0.92" />
+    </Style>
+    <Style Selector="Button.signin:pressed">
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+
+    <Style Selector="Rectangle.hit">
+      <Setter Property="Fill" Value="Transparent" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+  </app:Window.Styles>
+
+  <Grid RenderOptions.BitmapInterpolationMode="HighQuality" RenderOptions.TextRenderingMode="SubpixelAntialias">
+    <!-- ============================================================ sign-in -->
+    <ScrollViewer x:Name="SignInScroll" IsVisible="{Binding #SignInView.IsVisible}" x:CompileBindings="False"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" Background="White">
+    <Canvas x:Name="SignInView" Width="294" Height="661" ClipToBounds="True" Background="White"
+            HorizontalAlignment="Left" VerticalAlignment="Top">
+      <Image Canvas.Left="0" Canvas.Top="0" Width="294" Height="661" Stretch="None"
+             Source="/Assets/signin-plate.png" />
+
+      <ui:WlmText Canvas.Left="117" Canvas.Top="164" Text="Sign in" FontSize="19" Foreground="#355A88" />
+      <ui:WlmText Canvas.Left="24" Canvas.Top="191" Text="Sign in with your Hearth username. Don't have" />
+      <ui:WlmText Canvas.Left="24" Canvas.Top="206" Text="one?" />
+      <ui:WlmText x:Name="SignUpLink" Classes="link" Canvas.Left="52" Canvas.Top="206" Text="Sign up." Foreground="#0066CC" />
+
+      <Image Canvas.Left="29" Canvas.Top="238" Width="236" Height="210" Stretch="None" Source="/Assets/card.png" />
+
+      <!-- Username field: the client's ring art with a bare input on top. -->
+      <Image Canvas.Left="35" Canvas.Top="244" Width="224" Height="24" Stretch="None" Source="/Assets/field-username.png" />
+      <!-- Hearth signs in with a username, not an email address (as on Linux). -->
+      <ui:WlmText x:Name="UsernameCue" Canvas.Left="41" Canvas.Top="250" Text="Hearth username"
+                  FontSize="12" IsItalic="True" Foreground="#6D6D6D" IsHitTestVisible="False" />
+      <m:NativeTextBox x:Name="Username" Kind="Username" Cue="{Binding #UsernameCue}" Classes="bare" Canvas.Left="39" Canvas.Top="245" Width="206" Height="22" FontSize="12" />
+      <Rectangle Canvas.Left="247" Canvas.Top="255" Width="5" Height="1" Fill="#333333" />
+      <Rectangle Canvas.Left="248" Canvas.Top="256" Width="3" Height="1" Fill="#333333" />
+      <Rectangle Canvas.Left="249" Canvas.Top="257" Width="1" Height="1" Fill="#333333" />
+
+      <!-- Password field -->
+      <Image Canvas.Left="35" Canvas.Top="278" Width="224" Height="24" Stretch="None" Source="/Assets/field-password.png" />
+      <!-- Drawn as text, not the Windows client's baked bitmap, so it stays sharp at phone scale. -->
+      <ui:WlmText x:Name="PasswordCue" Canvas.Left="41" Canvas.Top="284" Text="Enter your password"
+                  FontSize="12" IsItalic="True" Foreground="#6D6D6D" IsHitTestVisible="False" />
+      <m:NativeTextBox x:Name="Password" Kind="Password" Cue="{Binding #PasswordCue}" Classes="bare" Canvas.Left="39" Canvas.Top="279" Width="216" Height="22"
+               FontSize="12" PasswordChar="●" />
+
+      <!-- "Sign in as:" -->
+      <ui:WlmText Canvas.Left="36" Canvas.Top="318" Text="Sign in as:" />
+      <Image Canvas.Left="95" Canvas.Top="317" Width="14" Height="14" Stretch="None" Source="/Assets/badge-online.png" />
+      <ui:WlmText Canvas.Left="113" Canvas.Top="318" Text="Available" />
+      <Rectangle Canvas.Left="168" Canvas.Top="322" Width="5" Height="1" Fill="#333333" />
+      <Rectangle Canvas.Left="169" Canvas.Top="323" Width="3" Height="1" Fill="#333333" />
+      <Rectangle Canvas.Left="170" Canvas.Top="324" Width="1" Height="1" Fill="#333333" />
+
+      <CheckBox x:Name="RememberMe" Classes="wlm" Canvas.Left="38" Canvas.Top="348" />
+      <ui:WlmText x:Name="RememberMeLabel" Canvas.Left="56" Canvas.Top="350" Text="Remember me" />
+      <CheckBox x:Name="RememberPassword" Classes="wlm" Canvas.Left="38" Canvas.Top="374" />
+      <ui:WlmText x:Name="RememberPasswordLabel" Canvas.Left="56" Canvas.Top="376" Text="Remember my password" />
+      <CheckBox x:Name="SignInAutomatically" Classes="wlm" Canvas.Left="38" Canvas.Top="403" />
+      <ui:WlmText x:Name="SignInAutomaticallyLabel" Canvas.Left="56" Canvas.Top="405" Text="Sign me in automatically" />
+
+      <!-- Finger-sized tap areas over each checkbox row and the Sign in button: the 13 px
+           box and the label's glyphs alone are too small to hit on a phone. -->
+      <Rectangle x:Name="RememberMeRow" Classes="hit" Canvas.Left="30" Canvas.Top="342" Width="230" Height="25" />
+      <Rectangle x:Name="RememberPasswordRow" Classes="hit" Canvas.Left="30" Canvas.Top="368" Width="230" Height="26" />
+      <Rectangle x:Name="SignInAutomaticallyRow" Classes="hit" Canvas.Left="30" Canvas.Top="397" Width="230" Height="26" />
+
+      <ui:WlmText x:Name="ForgotLink" Classes="link" Canvas.Left="38" Canvas.Top="429" Text="Forgot your password?" Foreground="#0066CC" />
+
+      <Button x:Name="SignInButton" Classes="signin" Canvas.Left="111" Canvas.Top="466" IsDefault="True" />
+      <ui:WlmText Canvas.Left="129" Canvas.Top="473" Text="Sign in" IsHitTestVisible="False" />
+      <Rectangle x:Name="SignInHit" Classes="hit" Canvas.Left="99" Canvas.Top="458" Width="96" Height="39" />
+
+      <ui:WlmText x:Name="PrivacyLink" Classes="link" Canvas.Left="12" Canvas.Top="637" Text="Privacy statement" Foreground="#0066CC" />
+      <ui:WlmText x:Name="ServerStatusLink" Classes="link" Canvas.Left="126" Canvas.Top="637" Text="Server status" Foreground="#0066CC" />
+
+      <TextBlock x:Name="SignInStatus" Canvas.Left="24" Canvas.Top="508" Width="246"
+                 FontSize="12" Foreground="#C03535" TextWrapping="Wrap" IsVisible="False" />
+
+      <!-- Phone only: which Hearth server this signs in to. -->
+      <ui:WlmText x:Name="ServerLine" Canvas.Left="24" Canvas.Top="548" FontSize="11" Foreground="#6D6D6D" MaxInkWidth="200" />
+      <ui:WlmText x:Name="ServerChangeLink" Classes="link" Canvas.Left="230" Canvas.Top="548" FontSize="11" Text="Change" Foreground="#0066CC" />
+    </Canvas>
+    </ScrollViewer>
+
+    <!-- ============================================================ contact list -->
+    <Grid x:Name="SignedInView" Background="White" IsVisible="False" RowDefinitions="127,*,Auto">
+      <Grid Grid.Row="0" ColumnDefinitions="294,*">
+        <Canvas Grid.Column="0" ClipToBounds="True">
+          <Image x:Name="HeaderArt" Canvas.Left="0" Canvas.Top="0" Width="294" Height="127" Stretch="None" Source="/Assets/contact-header.png" />
+
+          <Border x:Name="MyAvatarClip" Canvas.Left="20" Canvas.Top="15" Width="48" Height="48"
+                  CornerRadius="2" ClipToBounds="True" IsVisible="False">
+            <Image x:Name="MyAvatar" Width="48" Height="48" Stretch="UniformToFill"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+          </Border>
+
+          <ui:WlmText x:Name="MyName" Canvas.Left="87" Canvas.Top="17" FontSize="19" MaxInkWidth="150" />
+          <ui:WlmText x:Name="MyStatus" Canvas.Left="115" Canvas.Top="22" FontSize="12" />
+          <Path x:Name="MyStatusChevron" Canvas.Left="250" Canvas.Top="21" Fill="#333333" Data="M 0,0 L 7,0 L 3.5,4 Z" />
+
+          <ui:WlmText x:Name="MyPersonalMessage" Canvas.Left="86" Canvas.Top="43" FontSize="12" MaxInkWidth="122" />
+          <Rectangle Canvas.Left="213" Canvas.Top="45" Width="5" Height="1" Fill="#333333" />
+          <Rectangle Canvas.Left="214" Canvas.Top="46" Width="3" Height="1" Fill="#333333" />
+          <Rectangle Canvas.Left="215" Canvas.Top="47" Width="1" Height="1" Fill="#333333" />
+          <Rectangle x:Name="PersonalMessageHit" Classes="hit" Canvas.Left="84" Canvas.Top="40" Width="136" Height="18"
+                     ToolTip.Tip="Share a quick message" />
+
+          <!-- Word wheel: ring and magnifier are part of the header art. -->
+          <ui:WlmText x:Name="SearchCue" Canvas.Left="28" Canvas.Top="94" Text="Search contacts"
+                      FontSize="12" Foreground="#8EA4BD" IsHitTestVisible="False" />
+          <m:NativeTextBox x:Name="Search" Kind="Search" Cue="{Binding #SearchCue}" Classes="bare" Canvas.Left="26" Canvas.Top="90" Width="142" Height="22" FontSize="12" />
+
+          <Rectangle x:Name="StatusMenuHit" Classes="hit" Canvas.Left="84" Canvas.Top="14" Width="182" Height="24" />
+          <Rectangle x:Name="AddContactHit" Classes="hit" Canvas.Left="201" Canvas.Top="88" Width="26" Height="26"
+                     ToolTip.Tip="Add a contact" />
+          <Rectangle x:Name="NewGroupHit" Classes="hit" Canvas.Left="228" Canvas.Top="88" Width="24" Height="26"
+                     ToolTip.Tip="Start a group conversation" />
+          <!-- Phone only: the third header icon is the main menu (Options, Sign out). -->
+          <Rectangle x:Name="MainMenuHit" Classes="hit" Canvas.Left="254" Canvas.Top="86" Width="38" Height="30" />
+        </Canvas>
+
+        <Rectangle Grid.Column="1" Height="127" VerticalAlignment="Top">
+          <Rectangle.Fill>
+            <ImageBrush Source="/Assets/contact-header-mid.png" TileMode="Tile" Stretch="None"
+                        DestinationRect="0,0,1,127" AlignmentX="Left" AlignmentY="Top" />
+          </Rectangle.Fill>
+        </Rectangle>
+      </Grid>
+
+      <Grid Grid.Row="1" RowDefinitions="Auto,*">
+        <!-- The header wash fades into the list instead of a hard edge. -->
+        <Rectangle Grid.Row="0" Grid.RowSpan="2" Height="20" VerticalAlignment="Top">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+              <GradientStop Color="#F2F8FB" Offset="0" />
+              <GradientStop Color="#FFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+
+        <!-- Server news bar, in the band the reference uses for its promo bar. -->
+        <Canvas x:Name="InfoBar" Grid.Row="0" Margin="7,2,0,4" Width="280" Height="36"
+                HorizontalAlignment="Left" IsVisible="False">
+          <Image Canvas.Left="0" Canvas.Top="0" Width="280" Height="36" Stretch="None" Source="/Assets/info-bar.png" />
+          <Image Canvas.Left="2" Canvas.Top="2" Width="14" Height="14" Stretch="None" Source="/Assets/info-icon.png" />
+          <ui:WlmText x:Name="InfoLine1" Canvas.Left="22" Canvas.Top="5" FontSize="12" MaxInkWidth="232" />
+          <ui:WlmText x:Name="InfoLine2" Canvas.Left="22" Canvas.Top="21" FontSize="12" MaxInkWidth="250" />
+          <Path Canvas.Left="263" Canvas.Top="4" Data="M 0.5,0.5 L 6.5,6.5 M 6.5,0.5 L 0.5,6.5"
+                Stroke="#A9BDD4" StrokeThickness="1.5" StrokeLineCap="Square" />
+          <Rectangle x:Name="InfoBarClose" Classes="hit" Canvas.Left="256" Canvas.Top="0" Width="22" Height="22" />
+        </Canvas>
+
+        <ScrollViewer x:Name="ContactScroll" Grid.Row="1" Margin="0,7,0,0"
+                      VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="ContactRows" Background="White" Margin="0,0,0,6" />
+        </ScrollViewer>
+      </Grid>
+
+      <TextBlock x:Name="SignedInState" Grid.Row="2" Margin="8,0,8,0" FontSize="10"
+                 Foreground="#8A8A8A" VerticalAlignment="Center" />
+    </Grid>
+  </Grid>
+</app:Window>

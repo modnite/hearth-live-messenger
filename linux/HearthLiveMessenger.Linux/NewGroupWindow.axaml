@@ -1,0 +1,27 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        x:Class="HearthLiveMessenger.App.NewGroupWindow"
+        Title="Start a group conversation" Icon="/Assets/app.ico"
+        Width="414" Height="377" CanResize="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Background="#EAF4FA">
+  <Canvas Width="414" Height="377" ClipToBounds="True" Background="#EAF4FA">
+    <ui:WlmText Canvas.Left="20" Canvas.Top="16" Text="Start a group conversation" FontSize="19" Foreground="#355A88" />
+    <ui:WlmText Canvas.Left="20" Canvas.Top="52" Text="Group name" />
+    <TextBox x:Name="GroupName" Classes="wlm" Canvas.Left="20" Canvas.Top="68" Width="374" Height="24" />
+    <ui:WlmText Canvas.Left="20" Canvas.Top="102" Text="Invite contacts" />
+    <Border Canvas.Left="20" Canvas.Top="118" Width="374" Height="182" Background="White"
+            BorderBrush="#9AC3DE" BorderThickness="1">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="People" Margin="6" />
+      </ScrollViewer>
+    </Border>
+    <ui:WlmText x:Name="StatusText" Canvas.Left="20" Canvas.Top="306" Foreground="#C03535" MaxInkWidth="374" />
+    <Rectangle Canvas.Left="0" Canvas.Top="341" Width="414" Height="36" Fill="White" />
+    <Rectangle Canvas.Left="0" Canvas.Top="341" Width="414" Height="1" Fill="#DFDFDF" />
+    <Button x:Name="CreateButton" Classes="default" Content="Create" Width="64" Height="23" Padding="0"
+            Canvas.Left="258" Canvas.Top="347" IsDefault="True" />
+    <Button x:Name="CancelButton" Content="Cancel" Width="58" Height="23" Padding="0"
+            Canvas.Left="330" Canvas.Top="347" IsCancel="True" />
+  </Canvas>
+</Window>

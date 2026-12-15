@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Native Linux client: Avalonia UI over the shared Core, using the same art
+       plates as the Windows client (linked from src/HearthLiveMessenger.App/Assets). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>HearthLiveMessenger.App</RootNamespace>
+    <AssemblyName>hearth-live-messenger</AssemblyName>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationIcon>../../src/HearthLiveMessenger.App/Assets/app.ico</ApplicationIcon>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <!-- The pre-11.3 clipboard/drag APIs still work and keep the code readable. -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <AvaloniaVersion>11.3.23</AvaloniaVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../HearthLiveMessenger.Core.Linux/HearthLiveMessenger.Core.Linux.csproj" />
+  </ItemGroup>
+
+  <!-- Platform-neutral helpers shared with the Windows client, compiled as-is. -->
+  <ItemGroup>
+    <Compile Include="../../src/HearthLiveMessenger.App/Rendering/EmoticonTable.cs" Link="Shared/EmoticonTable.cs" />
+    <Compile Include="../../src/HearthLiveMessenger.App/Infrastructure/AppOptions.cs" Link="Shared/AppOptions.cs" />
+    <Compile Include="../../src/HearthLiveMessenger.App/Infrastructure/LocalSettings.cs" Link="Shared/LocalSettings.cs" />
+  </ItemGroup>
+
+  <!-- The Windows client's art, emoticons and icon, embedded at the same paths. -->
+  <ItemGroup>
+    <AvaloniaResource Include="../../src/HearthLiveMessenger.App/Assets/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../../src/HearthLiveMessenger.App/Assets/emoticons/*.png" Link="Assets/emoticons/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../../src/HearthLiveMessenger.App/Assets/app.ico" Link="Assets/app.ico" />
+    <AvaloniaResource Include="Assets/fonts/*.ttf" />
+    <AvaloniaResource Include="Assets/*.png" />
+    <!-- Sounds are played by the desktop's sound server from disk. -->
+    <Content Include="Assets/sounds/*.wav" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets/fonts/OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

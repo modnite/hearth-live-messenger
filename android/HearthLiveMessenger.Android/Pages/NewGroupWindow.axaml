@@ -1,0 +1,29 @@
+<app:Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="using:HearthLiveMessenger.App.Mobile"
+        xmlns:app="using:HearthLiveMessenger.App"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        x:Class="HearthLiveMessenger.App.NewGroupWindow"
+        Title="Start a group conversation" DesignWidth="300" Background="#EAF4FA">
+  <!-- Phone sheet of the Linux "Start a group conversation" dialog. -->
+  <Grid RowDefinitions="*,Auto">
+    <StackPanel Grid.Row="0" Margin="16,14,16,14">
+      <ui:WlmText Text="Start a group conversation" FontSize="19" Foreground="#355A88" MaxInkWidth="268" />
+      <ui:WlmText Margin="0,16,0,4" Text="Group name" />
+      <m:NativeTextBox x:Name="GroupName" Kind="Name" Classes="wlm" Height="28" />
+      <ui:WlmText Margin="0,12,0,4" Text="Invite contacts" />
+      <Border Height="200" Background="White" BorderBrush="#9AC3DE" BorderThickness="1">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel x:Name="People" Margin="6" />
+        </ScrollViewer>
+      </Border>
+      <ui:WlmText x:Name="StatusText" Margin="0,10,0,0" Foreground="#C03535" MaxInkWidth="268" />
+    </StackPanel>
+    <Border Grid.Row="1" Background="White" BorderBrush="#DFDFDF" BorderThickness="0,1,0,0" Padding="0,7,12,7">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+        <Button x:Name="CreateButton" Classes="default" Content="Create" Width="76" Height="32" Padding="0" IsDefault="True" />
+        <Button x:Name="CancelButton" Content="Cancel" Width="76" Height="32" Padding="0" IsCancel="True" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</app:Window>

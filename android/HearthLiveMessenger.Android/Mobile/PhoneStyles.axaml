@@ -1,0 +1,18 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:HearthLiveMessenger.App"
+        xmlns:ui="using:HearthLiveMessenger.App.Rendering">
+  <!-- The Linux App.axaml styles "Window"; on the phone every page is an app:Window. -->
+  <Style Selector="app|Window">
+    <Setter Property="FontFamily" Value="{x:Static ui:WlmFonts.Family}"/>
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="#333333" />
+  </Style>
+  <!-- Fingers need more room than a mouse: menus get taller rows. -->
+  <Style Selector="MenuItem">
+    <Setter Property="MinHeight" Value="34" />
+  </Style>
+  <Style Selector="ContextMenu">
+    <Setter Property="MinWidth" Value="200" />
+  </Style>
+</Styles>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The same Core sources as the Windows client, compiled for .NET 8.
+       Only the saved sign-in store differs: DPAPI does not exist on Linux. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>HearthLiveMessenger.Core</RootNamespace>
+    <AssemblyName>HearthLiveMessenger.Core</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);SYSLIB0014;CS0618</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/HearthLiveMessenger.Core/*.cs" Exclude="../../src/HearthLiveMessenger.Core/SavedSignIn.cs" />
+    <Compile Include="SavedSignIn.Linux.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>

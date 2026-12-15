@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>HearthLiveMessenger.Core</RootNamespace>
+    <AssemblyName>HearthLiveMessenger.Core</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- net48: HttpClient lives in System.Net.Http.dll; ClientWebSocket is in System.dll. -->
+    <Reference Include="System.Net.Http" />
+    <!-- DPAPI (ProtectedData) for the remember-device secret. -->
+    <Reference Include="System.Security" />
+  </ItemGroup>
+</Project>
+
