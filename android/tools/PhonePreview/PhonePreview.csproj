@@ -21,6 +21,8 @@
     <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Simple" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Avalonia.Svg.Skia" Version="11.3.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.116.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../linux/HearthLiveMessenger.Core.Linux/HearthLiveMessenger.Core.Linux.csproj" />
@@ -53,6 +55,8 @@
     <AvaloniaResource Include="$(WinApp)/Assets/emoticons/*.png" Link="Assets/emoticons/%(Filename)%(Extension)" />
     <AvaloniaResource Include="$(LinuxApp)/Assets/*.png" Link="Assets/%(Filename)%(Extension)" />
     <AvaloniaResource Include="../../HearthLiveMessenger.Android/Art/*.png" Link="Assets/%(Filename)%(Extension)" />
+    <!-- The vector redraws of the art (shared with the desktop clients). -->
+    <AvaloniaResource Include="$(WinApp)/Assets/svg/**/*.svg" Link="Assets/svg/%(RecursiveDir)%(Filename)%(Extension)" />
     <AvaloniaResource Include="$(LinuxApp)/Assets/fonts/*.ttf" Link="Assets/fonts/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

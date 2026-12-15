@@ -12,7 +12,7 @@ namespace HearthLiveMessenger.App
     {
         public static readonly string[] Files = BuildFiles();
 
-        public static Bitmap Image(string file)
+        public static IImage Image(string file)
         {
             return AppImages.Load("Assets/emoticons/" + file);
         }

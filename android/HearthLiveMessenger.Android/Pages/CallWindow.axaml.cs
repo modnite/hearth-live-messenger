@@ -260,7 +260,9 @@ namespace HearthLiveMessenger.App
                     ShowParticipants(message["list"] as JArray);
                     break;
                 case "error":
-                    if ((bool?)message["fatal"] != false || !_mediaJoined)
+                    Log.Write("call page error: " + (string)message["message"]);
+                    // A camera that won't start must be said, not swallowed: the person pressed Video and nothing happened.
+                    if ((bool?)message["fatal"] != false || !_mediaJoined || ((string)message["message"] ?? "").StartsWith("Camera", StringComparison.Ordinal))
                         CallStatus.Text = (string)message["message"] ?? "The call ran into a problem.";
                     break;
                 case "left":

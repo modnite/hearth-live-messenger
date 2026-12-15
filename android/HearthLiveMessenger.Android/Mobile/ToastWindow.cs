@@ -45,18 +45,20 @@ namespace HearthLiveMessenger.App
             _closed = true;
         }
 
-        private static Avalonia.Media.Imaging.Bitmap _plate;
+        private static Avalonia.Media.IImage _plate;
 
         /// <summary>
         /// The plate as the desktop draws it, minus the black it was captured on:
         /// the black that touches the edges becomes transparent, so the rounded
         /// corners sit on whatever the phone shows.
         /// </summary>
-        private static Avalonia.Media.Imaging.Bitmap Plate()
+        private static Avalonia.Media.IImage Plate()
         {
             if (_plate != null) return _plate;
+            // The vector plate is drawn with transparent corners already.
+            if (AppImages.HasSvg("Assets/toast-plate-blank.png")) return _plate = AppImages.Load("Assets/toast-plate-blank.png");
             var source = ArtScaling.Load("Assets/toast-plate-blank.png");
-            if (source == null) return _plate = AppImages.Load("Assets/toast-plate-blank.png");
+            if (source == null) return _plate = AppImages.LoadBitmap("Assets/toast-plate-blank.png");
             var bitmap = source.Copy(SkiaSharp.SKColorType.Bgra8888);
             int w = bitmap.Width, h = bitmap.Height;
             var seen = new bool[w * h];

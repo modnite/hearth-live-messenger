@@ -145,6 +145,15 @@ namespace HearthLiveMessenger.App.Droid
                     request.Grant(request.GetResources());
                 else
                     request.Deny();
+                Android.Util.Log.Info("HLMCALL", "page asked for " + string.Join(",", request.GetResources() ?? new string[0]) + " from " + request.Origin);
+            }
+
+            // The page's console (call.js logs every camera and microphone step) goes to logcat, tag HLMCALL.
+            public override bool OnConsoleMessage(ConsoleMessage consoleMessage)
+            {
+                try { Android.Util.Log.Info("HLMCALL", consoleMessage.Message() + " (" + consoleMessage.InvokeMessageLevel() + ")"); }
+                catch (Exception) { }
+                return true;
             }
         }
 
