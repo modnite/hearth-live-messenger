@@ -241,6 +241,9 @@ namespace HearthLiveMessenger.App
             if (Account != null)
             {
                 Account.Session.ConnectionChanged += OnConnectionChanged;
+#if ANDROID
+                Account.Session.Faulted += OnSessionFaulted;
+#endif
                 Account.Session.Ready += OnSessionReady;
                 Account.Session.PresenceChanged += OnPresenceChanged;
                 Account.Session.ContactsChanged += OnContactsChanged;
@@ -695,8 +698,19 @@ namespace HearthLiveMessenger.App
 
         private void OnConnectionChanged(RealtimeState state)
         {
+#if ANDROID
+            // Evidence for the "Reconnecting to the server..." bar: when and why the socket dropped.
+            Mobile.Diag.Write("realtime: " + state);
+#endif
             Dispatcher.UIThread.Post(UpdateSessionState);
         }
+
+#if ANDROID
+        private static void OnSessionFaulted(Exception ex)
+        {
+            Mobile.Diag.Write("realtime fault: " + ex?.GetType().Name + ": " + ex?.Message);
+        }
+#endif
 
         private void UpdateSessionState()
         {
@@ -908,6 +922,9 @@ namespace HearthLiveMessenger.App
             try
             {
                 Account.Session.ConnectionChanged -= OnConnectionChanged;
+#if ANDROID
+                Account.Session.Faulted -= OnSessionFaulted;
+#endif
                 Account.Session.Ready -= OnSessionReady;
                 Account.Session.PresenceChanged -= OnPresenceChanged;
                 Account.Session.ContactsChanged -= OnContactsChanged;

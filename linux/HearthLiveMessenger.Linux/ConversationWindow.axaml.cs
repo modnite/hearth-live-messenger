@@ -339,7 +339,33 @@ namespace HearthLiveMessenger.App
                 FileTypeFilter = filters,
             });
             if (files == null || files.Count == 0) return null;
-            return files[0].TryGetLocalPath();
+            var local = files[0].TryGetLocalPath();
+#if ANDROID
+            // Android's picker hands back content:// documents, which have no local path, so the
+            // file was silently dropped (round 15: "nothing appeared after the picker"). Copy it
+            // into the app's cache under its own name and send that.
+            if (local == null)
+            {
+                try
+                {
+                    var name = string.Join("_", (files[0].Name ?? "file").Split(Path.GetInvalidFileNameChars()));
+                    if (string.IsNullOrWhiteSpace(name)) name = "file";
+                    var dir = Path.Combine(Path.GetTempPath(), "picked", Guid.NewGuid().ToString("N").Substring(0, 8));
+                    Directory.CreateDirectory(dir);
+                    local = Path.Combine(dir, name);
+                    await using (var source = await files[0].OpenReadAsync())
+                    await using (var target = File.Create(local))
+                        await source.CopyToAsync(target);
+                    Mobile.Diag.Write("picked " + files[0].Path + " -> " + local + " (" + new FileInfo(local).Length + " bytes)");
+                }
+                catch (Exception ex)
+                {
+                    Mobile.Diag.Write("picked file copy failed: " + ex);
+                    local = null;
+                }
+            }
+#endif
+            return local;
         }
 
         private async Task ChangeMyPictureAsync()
@@ -470,9 +496,10 @@ namespace HearthLiveMessenger.App
             PeerFrameSmall.IsVisible = _peerSmall;
             if (_peerSmall)
             {
-                BandAvatarClip.Width = 42;
-                BandAvatarClip.Height = 44;
-                BandAvatarClip.Margin = new Thickness(43, 27, 0, 0);
+                // fills the hole of im-peer-frame-small (frame at 37,20; picture 7,6 inside it, 46 square)
+                BandAvatarClip.Width = 46;
+                BandAvatarClip.Height = 46;
+                BandAvatarClip.Margin = new Thickness(44, 26, 0, 0);
             }
             else
             {
@@ -491,9 +518,10 @@ namespace HearthLiveMessenger.App
                 MyTileHost.Width = 80;
                 MyTileHost.Height = 70;
                 MyTileHost.Margin = new Thickness(22, 0, 0, 4);
-                MyAvatarClip.Width = 42;
-                MyAvatarClip.Height = 44;
-                MyAvatarClip.Margin = new Thickness(18, 15, 0, 0);
+                // fills the hole of im-my-tile-small (picture 19,14 inside the tile, 46 square)
+                MyAvatarClip.Width = 46;
+                MyAvatarClip.Height = 46;
+                MyAvatarClip.Margin = new Thickness(19, 14, 0, 0);
                 MyFrame.Width = 80;
                 MyFrame.Height = 70;
                 MyFrame.Source = AppImages.Load("Assets/im-my-tile-small.png");

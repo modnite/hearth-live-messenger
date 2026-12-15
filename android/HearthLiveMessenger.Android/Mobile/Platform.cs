@@ -60,6 +60,10 @@ namespace HearthLiveMessenger.App.Mobile
         /// <summary>Creates the call surface (Android WebView); null where there is none.</summary>
         public static Func<ICallSurface> CreateCallSurface = () => null;
 
+        /// <summary>True only for a plain-http Hearth server (a local test server): its LiveKit is ws://,
+        /// which the https call page may then reach. Never set for an https server.</summary>
+        public static bool CallServerInsecure;
+
         /// <summary>
         /// Creates a native text field (Android EditText) for a NativeTextBox; null where there
         /// is none, and the field stays an ordinary Avalonia TextBox (the desktop preview).

@@ -271,7 +271,8 @@
   }
 
   function postLocal() {
-    if (!room) return;
+    // Between rooms (connecting, rejoining) say what the person asked for, so the host's buttons don't go stale.
+    if (!room) { post({ type: 'local', mic: want.mic, cam: want.cam, micLive: false, wantMic: want.mic, wantCam: want.cam }); return; }
     post({ type: 'local', mic: room.localParticipant.isMicrophoneEnabled, cam: camOn(room), micLive: micLive(room), wantMic: want.mic, wantCam: want.cam });
   }
 
@@ -497,6 +498,8 @@
       reassertMic(r, 'reconnected');
       refresh();
       postLocal();
+      // Video asked for while the connection was down: start it now that the room is back.
+      if (want.cam && !camOn(r)) startCallCamera(r);
     });
 
     r.on(E.Disconnected, function (reason) {
@@ -632,6 +635,9 @@
     want.cam = !!on;
     if (!room) { postLocal(); return Promise.resolve(); }
     var r = room;
+    // Still connecting: publishing now fails with "room disconnected before publication" and the camera is shut
+    // again. The connect step starts the camera itself once the room is up (startCallCamera), so just remember it.
+    if (on && LK.ConnectionState && r.state !== LK.ConnectionState.Connected) { log('camera wanted while ' + r.state + '; starting it once connected'); postLocal(); return Promise.resolve(); }
     var p = on ? enableCamera(r) : r.localParticipant.setCameraEnabled(false);
     return Promise.resolve(p).catch(function (e) {
       post({ type: 'error', message: 'Camera unavailable: ' + e.message, fatal: false });

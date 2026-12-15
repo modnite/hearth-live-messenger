@@ -165,6 +165,7 @@ namespace HearthLiveMessenger.App
             Platform.CallActiveChanged(_title, true);
             Platform.SetSpeakerphone(_speakerOn);
 
+            Platform.CallServerInsecure = (_account.ServerUrl ?? string.Empty).StartsWith("http://", StringComparison.OrdinalIgnoreCase);
             _surface = Platform.CreateCallSurface();
             if (_surface == null)
             {

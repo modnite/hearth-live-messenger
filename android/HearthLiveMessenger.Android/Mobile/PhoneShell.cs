@@ -31,6 +31,13 @@ namespace HearthLiveMessenger.App.Mobile
         // strips carry the top page's colours there, so the bars blend into the page.
         private readonly Border _topFill = new Border { VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
         private readonly Border _bottomFill = new Border { VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+        // Sideways, the camera cutout (and on some phones the navigation bar) leaves a strip at the left
+        // or right edge. These strips repeat the page's own edge column there, so the header's blue runs
+        // on into the strip instead of stopping at a white bar.
+        private readonly Border _leftFill = new Border { HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
+        private readonly Border _rightFill = new Border { HorizontalAlignment = HorizontalAlignment.Right, IsHitTestVisible = false };
+        private Size _sideFillSize;
+        private Control _sideFillPage;
         private Thickness _safeArea;
         private double _keyboard;
         private readonly Grid _dialogs = new Grid { IsVisible = false };
@@ -53,6 +60,9 @@ namespace HearthLiveMessenger.App.Mobile
             var root = new Grid();
             root.Children.Add(_topFill);
             root.Children.Add(_bottomFill);
+            root.Children.Add(_leftFill);
+            root.Children.Add(_rightFill);
+            _pages.LayoutUpdated += (s, e) => UpdateSideFills(false);
             root.Children.Add(_pages);
             root.Children.Add(_dialogs);
             root.Children.Add(_toasts);
@@ -136,6 +146,9 @@ namespace HearthLiveMessenger.App.Mobile
             _toasts.Margin = new Thickness(0, _safeArea.Top, 0, 0);
             _topFill.Height = _safeArea.Top;
             _bottomFill.Height = _safeArea.Bottom;
+            _leftFill.Width = _safeArea.Left;
+            _rightFill.Width = _safeArea.Right;
+            _leftFill.Margin = _rightFill.Margin = new Thickness(0, _safeArea.Top, 0, bottom);
             RefreshChrome();
             Changed?.Invoke();
         }
@@ -153,13 +166,48 @@ namespace HearthLiveMessenger.App.Mobile
             }
             _topFill.Background = top ?? Brushes.White;
             _bottomFill.Background = bottom ?? Brushes.White;
+            // Sideways, the camera cutout leaves a strip at the left or right edge: give it the page's colour, not white.
+            Background = bottom ?? Brushes.White;
             Platform.SetSystemBarIcons(IsLight(_topFill.Background), IsLight(_bottomFill.Background));
+            UpdateSideFills(true);
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 var shown = _stack.Count > 0 ? _stack[_stack.Count - 1].Window : null;
                 Diag.Write("chrome: top fill " + _topFill.Bounds + " " + Describe(_topFill.Background) + ", bottom fill " + _bottomFill.Bounds
                     + ", page " + shown?.GetType().Name + " origin " + shown?.TranslatePoint(default, this) + ", pages margin " + _pages.Margin);
             }, Avalonia.Threading.DispatcherPriority.Background);
+        }
+
+        /// <summary>Points the side strips at the top page's outermost columns, stretched sideways.</summary>
+        private void UpdateSideFills(bool force)
+        {
+            if (_safeArea.Left <= 0 && _safeArea.Right <= 0)
+            {
+                if (_leftFill.Background != null || _rightFill.Background != null) _leftFill.Background = _rightFill.Background = null;
+                _sideFillPage = null;
+                return;
+            }
+            var page = _stack.Count > 0 ? _stack[_stack.Count - 1] : null;
+            var size = page?.Bounds.Size ?? default;
+            if (!force && page == _sideFillPage && size == _sideFillSize) return;
+            _sideFillPage = page;
+            _sideFillSize = size;
+            if (page == null || size.Width < 2 || size.Height < 1)
+            {
+                _leftFill.Background = _rightFill.Background = Background;
+                return;
+            }
+            VisualBrush Column(double x) => new VisualBrush
+            {
+                Visual = page,
+                SourceRect = new RelativeRect(x, 0, 1, size.Height, RelativeUnit.Absolute),
+                DestinationRect = new RelativeRect(0, 0, 1, 1, RelativeUnit.Relative),
+                Stretch = Stretch.Fill,
+                TileMode = TileMode.None,
+            };
+            _leftFill.Background = _safeArea.Left > 0 ? Column(0) : null;
+            _rightFill.Background = _safeArea.Right > 0 ? Column(size.Width - 1) : null;
+            Diag.Write("side fills: left " + _safeArea.Left + " right " + _safeArea.Right + " from " + page.Window?.GetType().Name + " " + size);
         }
 
         private static string Describe(IBrush brush) => brush is ISolidColorBrush solid ? solid.Color.ToString() : brush?.GetType().Name ?? "null";
@@ -337,6 +385,7 @@ namespace HearthLiveMessenger.App.Mobile
         {
             private readonly LayoutTransformControl _scaler;
             private readonly PhoneShell _shell;
+            private const double LandscapeRows = 360;
 
             public PageHost(Window window, PhoneShell shell)
             {
@@ -363,24 +412,38 @@ namespace HearthLiveMessenger.App.Mobile
 
             protected override Size MeasureOverride(Size availableSize)
             {
-                ApplyScale(availableSize.Width);
+                ApplyScale(availableSize.Width, availableSize.Height);
                 return base.MeasureOverride(availableSize);
             }
 
             protected override Size ArrangeOverride(Size finalSize)
             {
-                ApplyScale(finalSize.Width);
+                ApplyScale(finalSize.Width, finalSize.Height);
                 return base.ArrangeOverride(finalSize);
             }
 
-            private void ApplyScale(double width)
+            private void ApplyScale(double width, double height)
             {
+                // Decide from the size this page is given, not from the shell's bounds: while the
+                // phone turns, the shell can still report the old orientation when the page is
+                // measured, and the scale then stuck at the portrait value (round 17: the
+                // contact-list header back at 46% of the height in landscape).
                 var design = Window.DesignWidth;
-                var scale = design > 0 && width > 0 && !double.IsInfinity(width) ? width / design : 1.0;
+                var sized = width > 0 && !double.IsInfinity(width);
+                var scale = design > 0 && sized ? width / design : 1.0;
+                var sideways = sized && height > 0 && !double.IsInfinity(height) && width > height;
+                // Sideways the screen is short: at the width-based size the header alone filled
+                // it (round 14), and at the portrait size it still took half (round 15). Keep at
+                // least LandscapeRows design units of height in view, but never go below one
+                // design unit per dp.
+                if (sideways) scale = Math.Max(1.0, Math.Min(scale, height / LandscapeRows));
                 if (Platform.Has("noscale")) scale = 1.0;
                 var current = _scaler.LayoutTransform as ScaleTransform;
                 if (current == null || Math.Abs(current.ScaleX - scale) > 0.0001)
+                {
                     _scaler.LayoutTransform = new ScaleTransform(scale, scale);
+                    Diag.Write("page scale " + Window.GetType().Name + ": " + scale.ToString("0.###") + " for " + width.ToString("0.#") + "x" + height.ToString("0.#") + (sideways ? " sideways" : ""));
+                }
             }
 
             public void Detach()
@@ -465,6 +528,7 @@ namespace HearthLiveMessenger.App.Mobile
             {
                 var design = Window.DesignWidth > 0 ? Window.DesignWidth : (double.IsNaN(Window.Width) ? 300 : Window.Width);
                 var width = availableSize.Width;
+                if (!double.IsInfinity(availableSize.Height) && availableSize.Height > 0) width = Math.Min(width, availableSize.Height);
                 if (!double.IsInfinity(width) && width > 0)
                 {
                     // Fill most of a phone's width; on a tablet stop at a comfortable size.

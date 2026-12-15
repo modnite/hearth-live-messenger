@@ -237,10 +237,10 @@ def frame_around(defs, px, py, pw, ph, band, kind='online', **kw):
     g, _ = frame(defs, px - band - 2, py - band - 2, pw + 2 * band + 4, ph + 2 * band + 4, band, kind, **kw)
     return g
 
-art('im-peer-frame', 146, 134)(lambda w, h: (lambda d: svg(w, h, d, frame_around(d, 27, 20, 94, 94, 8, r=9, glow_px=4, bulge=1.4)))([]))
-art('im-my-tile', 146, 132)(lambda w, h: (lambda d: svg(w, h, d, frame_around(d, 25, 17, 94, 94, 8, r=9, glow_px=4, bulge=1.4)))([]))
-art('im-peer-frame-small', 56, 58)(lambda w, h: (lambda d: svg(w, h, d, frame_around(d, 6, 7, 42, 44, 3, r=4, glow_px=3, bulge=.6)))([]))
-art('im-my-tile-small', 80, 70)(lambda w, h: (lambda d: svg(w, h, d, frame_around(d, 18, 15, 42, 44, 3, r=4, glow_px=3, bulge=.6)))([]))
+art('im-peer-frame', 146, 134)(lambda w, h: (lambda d: svg(w, h, d, frame_around(d, 27, 20, 94, 94, 8, r=9, glow_px=4, bulge=1.4, unit=1)))([]))
+art('im-my-tile', 146, 132)(lambda w, h: (lambda d: svg(w, h, d, frame_around(d, 25, 17, 94, 94, 8, r=9, glow_px=4, bulge=1.4, unit=1)))([]))
+art('im-peer-frame-small', 56, 58)(lambda w, h: (lambda d: svg(w, h, d, frame(d, 1, 0, 58, 58, 4, 'online', r=6.5, bulge=.6)[0]))([]))
+art('im-my-tile-small', 80, 70)(lambda w, h: (lambda d: svg(w, h, d, frame(d, 13, 8, 58, 58, 4, 'online', r=6.5, bulge=.6)[0]))([]))
 
 @art('im-avatar-small', 32, 32)
 def avatar_small(w, h):

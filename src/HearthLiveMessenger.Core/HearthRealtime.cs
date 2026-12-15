@@ -19,7 +19,10 @@ namespace HearthLiveMessenger.Core
     /// The single /ws channel (docs/API.md section 5). One socket per device.
     ///
     /// Three server behaviours drive the design:
-    ///  * protocol-level ping every 25 s : ClientWebSocket answers automatically, no JSON keepalive;
+    ///  * protocol-level ping every 25 s : ClientWebSocket answers it inside the socket and never shows
+    ///    it to us, so on its own a quiet channel looks dead. We send {"t":"ping"} every 25 s; servers
+    ///    from 1.2.4 answer {"t":"pong"}, and only once a pong has been seen does 75 s of silence count
+    ///    as a dead channel (older servers: a failed ping send aborts the socket instead);
     ///  * nothing is queued while disconnected  : callers must backfill on Reopened;
     ///  * close 4001 means "this node is no longer main" : do not hammer it, surface Demoted.
     /// </summary>
@@ -27,6 +30,8 @@ namespace HearthLiveMessenger.Core
     {
         /// <summary>Server pings every 25 s; three missed pings means the TCP connection is dead.</summary>
         public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(75);
+        /// <summary>How often the app-level ping goes out while the channel is open.</summary>
+        public static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(25);
         public static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(15);
         public static readonly TimeSpan DefaultMinBackoff = TimeSpan.FromSeconds(1);
         public static readonly TimeSpan DefaultMaxBackoff = TimeSpan.FromSeconds(30);
@@ -249,7 +254,18 @@ namespace HearthLiveMessenger.Core
                     Raise(Opened);
                     if (attempt > 0) Raise(Reopened, attempt);
 
-                    demotion = await ReceiveUntilFailureAsync(socket, ct).ConfigureAwait(false);
+                    using (var pingStop = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        var pinger = PingLoopAsync(socket, pingStop.Token);
+                        try
+                        {
+                            demotion = await ReceiveUntilFailureAsync(socket, ct).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            pingStop.Cancel();
+                        }
+                    }
                     if (demotion == null)
                         failure = new WebSocketException("realtime channel closed by peer");
                 }
@@ -339,11 +355,44 @@ namespace HearthLiveMessenger.Core
             return socket;
         }
 
+        /// <summary>Sends {"t":"ping"} now and every PingInterval; a failed send means the connection is gone.</summary>
+        private async Task PingLoopAsync(ClientWebSocket socket, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await SendRawAsync("{\"t\":\"ping\"}", ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                    if (ct.IsCancellationRequested) return;
+                    // The socket can no longer send: make the receive loop fail now instead of hanging.
+                    try { socket.Abort(); } catch { }
+                    return;
+                }
+                try
+                {
+                    await Task.Delay(PingInterval, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
+
         /// <summary>Reads frames until failure. Returns a demotion reason, or null for a normal drop.</summary>
         private async Task<string> ReceiveUntilFailureAsync(ClientWebSocket socket, CancellationToken ct)
         {
             var buffer = new byte[32 * 1024];
             var text = new StringBuilder();
+            // Silence only counts once this server has shown it answers our pings (see the class notes).
+            var pongSeen = false;
 
             while (!ct.IsCancellationRequested)
             {
@@ -354,7 +403,7 @@ namespace HearthLiveMessenger.Core
                 {
                     using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
-                        cts.CancelAfter(IdleTimeout);
+                        if (pongSeen) cts.CancelAfter(IdleTimeout);
                         try
                         {
                             result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token).ConfigureAwait(false);
@@ -376,11 +425,24 @@ namespace HearthLiveMessenger.Core
                 }
                 while (!result.EndOfMessage);
 
-                var ev = RealtimeEvent.Parse(text.ToString());
+                var json = text.ToString();
+                if (IsPong(json))
+                {
+                    pongSeen = true;
+                    continue;
+                }
+                var ev = RealtimeEvent.Parse(json);
                 if (ev != null) Raise(EventReceived, ev);
             }
 
             return null;
+        }
+
+        private static bool IsPong(string json)
+        {
+            if (json == null || json.Length > 64) return false;
+            var compact = json.Replace(" ", string.Empty);
+            return compact == "{\"t\":\"pong\"}";
         }
 
         private static string DemotionFrom(ClientWebSocket socket)
