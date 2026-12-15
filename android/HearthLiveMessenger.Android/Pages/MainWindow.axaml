@@ -165,7 +165,9 @@
           <Rectangle x:Name="MainMenuHit" Classes="hit" Canvas.Left="254" Canvas.Top="86" Width="38" Height="30" />
         </Canvas>
 
-        <Rectangle x:Name="HeaderStretch" Grid.Column="1" Height="127" VerticalAlignment="Top">
+        <!-- One unit under the art's own last column: at fractional scales that column is blended
+             with the white page behind it and showed as a bright seam (round 17). -->
+        <Rectangle x:Name="HeaderStretch" Grid.Column="1" Height="127" VerticalAlignment="Top" Margin="-1,0,0,0">
           <Rectangle.Fill>
             <!-- the header art's last column (contact-header.svg, x 293), as a gradient: smooth at any scale, no seam -->
             <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">

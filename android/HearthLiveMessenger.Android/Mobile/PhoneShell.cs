@@ -424,23 +424,26 @@ namespace HearthLiveMessenger.App.Mobile
 
             private void ApplyScale(double width, double height)
             {
-                // Scale by the screen's short side, not its width: turned sideways, the width-based
-                // scale grew the page 2.2 times and the header alone filled the screen (round 14,
-                // chat in landscape). Landscape now keeps the portrait size and the page gets wider.
-                var full = _shell.Bounds;
-                var shortSide = Math.Min(full.Width, full.Height);
-                if (shortSide > 0 && shortSide < width) width = shortSide;
+                // Decide from the size this page is given, not from the shell's bounds: while the
+                // phone turns, the shell can still report the old orientation when the page is
+                // measured, and the scale then stuck at the portrait value (round 17: the
+                // contact-list header back at 46% of the height in landscape).
                 var design = Window.DesignWidth;
-                var scale = design > 0 && width > 0 && !double.IsInfinity(width) ? width / design : 1.0;
-                // Sideways the screen is short: at the portrait size the contact list's header alone
-                // took half the height (round 15, 565 of 1080 px). Keep at least LandscapeRows design
-                // units of height in view, but never go below one design unit per dp.
-                if (full.Width > full.Height && height > 0 && !double.IsInfinity(height))
-                    scale = Math.Max(1.0, Math.Min(scale, height / LandscapeRows));
+                var sized = width > 0 && !double.IsInfinity(width);
+                var scale = design > 0 && sized ? width / design : 1.0;
+                var sideways = sized && height > 0 && !double.IsInfinity(height) && width > height;
+                // Sideways the screen is short: at the width-based size the header alone filled
+                // it (round 14), and at the portrait size it still took half (round 15). Keep at
+                // least LandscapeRows design units of height in view, but never go below one
+                // design unit per dp.
+                if (sideways) scale = Math.Max(1.0, Math.Min(scale, height / LandscapeRows));
                 if (Platform.Has("noscale")) scale = 1.0;
                 var current = _scaler.LayoutTransform as ScaleTransform;
                 if (current == null || Math.Abs(current.ScaleX - scale) > 0.0001)
+                {
                     _scaler.LayoutTransform = new ScaleTransform(scale, scale);
+                    Diag.Write("page scale " + Window.GetType().Name + ": " + scale.ToString("0.###") + " for " + width.ToString("0.#") + "x" + height.ToString("0.#") + (sideways ? " sideways" : ""));
+                }
             }
 
             public void Detach()
