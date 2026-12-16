@@ -6,12 +6,17 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- X25519 and XChaCha20-Poly1305 for end-to-end encryption (managed code, so no native library has to ship with any client). -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <!-- SFTP backups. -->
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- net48: HttpClient lives in System.Net.Http.dll; ClientWebSocket is in System.dll. -->
     <Reference Include="System.Net.Http" />
     <!-- DPAPI (ProtectedData) for the remember-device secret. -->
     <Reference Include="System.Security" />
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 </Project>
 

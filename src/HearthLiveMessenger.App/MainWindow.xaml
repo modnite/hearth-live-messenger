@@ -148,6 +148,7 @@
       <RowDefinition Height="127" />
       <RowDefinition Height="20" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="26" />
       <RowDefinition Height="22" />
     </Grid.RowDefinitions>
 
@@ -257,7 +258,8 @@
 
     <!-- Footer: the same sky wash the sign-in plate ends in, with a presence dot
          and the connection state in the client's quiet blue. -->
-    <Border Grid.Row="3" BorderBrush="#D8E8F0" BorderThickness="0,1,0,0">
+    <UniformGrid x:Name="ModeStrip" Grid.Row="3" Rows="1" Background="#EEF6FB" />
+    <Border Grid.Row="4" BorderBrush="#D8E8F0" BorderThickness="0,1,0,0">
       <Border.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
           <GradientStop Color="#F4FAFD" Offset="0" />
@@ -268,7 +270,7 @@
         <Image x:Name="SignedInDot" Width="16" Height="16" Margin="0,0,5,0"
                Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
                Source="Assets/presence-online.png" />
-        <TextBlock x:Name="SignedInState" FontFamily="{StaticResource WlmFont}" FontSize="11"
+        <TextBlock x:Name="SignedInState" Cursor="Hand" MouseLeftButtonDown="OnConnectionLineClick" FontFamily="{StaticResource WlmFont}" FontSize="11"
                    Foreground="#355A88" VerticalAlignment="Center"
                    TextOptions.TextFormattingMode="Display" TextTrimming="CharacterEllipsis" />
       </StackPanel>

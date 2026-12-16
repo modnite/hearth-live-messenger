@@ -32,6 +32,60 @@ namespace HearthLiveMessenger.Core
         }
 
         public HearthApiClient Api { get { return _api; } }
+
+        /// <summary>End-to-end encryption for this device. Set by the client once a key store exists; null means no encryption support.</summary>
+        public E2ee E2ee { get; set; }
+
+        private Room FindRoom(string roomId)
+        {
+            lock (_gate) { return _rooms.Find(r => r.Id == roomId); }
+        }
+
+        /// <summary>Turns an encrypted body into readable text in place. A message this device cannot open yet says so instead of showing ciphertext.</summary>
+        private void Unseal(Message message)
+        {
+            if (message == null || E2ee == null) return;
+            if (message.ReplyTo != null && E2ee.IsEncrypted(message.ReplyTo.Body))
+                message.ReplyTo.Body = E2ee.DecryptText(message.RoomId, message.ReplyTo.Body) ?? LockedText;
+            if (!E2ee.IsEncrypted(message.Body)) return;
+            var text = E2ee.DecryptText(message.RoomId, message.Body);
+            message.Locked = text == null;
+            message.Body = text ?? LockedText;
+        }
+
+        /// <summary>Sends a file. In an encrypted chat the bytes are sealed first, so the server only stores ciphertext.</summary>
+        public async Task<Message> SendFileAsync(string roomId, System.IO.Stream content, string fileName, string mimeType,
+            string caption = null, CancellationToken ct = default(CancellationToken))
+        {
+            var room = FindRoom(roomId);
+            if (room == null || !room.Encrypted)
+                return await _api.UploadAttachmentAsync(roomId, content, fileName, mimeType, caption, false, null, ct).ConfigureAwait(false);
+            if (E2ee == null || !E2ee.Ready)
+                throw new InvalidOperationException("This chat is end-to-end encrypted and this computer does not have the key yet.");
+            var buffer = new System.IO.MemoryStream();
+            content.CopyTo(buffer);
+            string envelope;
+            var sealedBytes = E2ee.SealFile(roomId, buffer.ToArray(), mimeType, out envelope);
+            return await _api.UploadAttachmentAsync(roomId, new System.IO.MemoryStream(sealedBytes), fileName, "application/octet-stream",
+                caption, true, envelope, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Downloads an attachment and, when it is encrypted, opens it. Returns null when this computer has no key for it.</summary>
+        public async Task<byte[]> DownloadAttachmentAsync(string roomId, Attachment attachment, CancellationToken ct = default(CancellationToken))
+        {
+            var bytes = await _api.DownloadAttachmentAsync(attachment.Id, false, ct).ConfigureAwait(false);
+            if (!attachment.IsEncrypted) return bytes;
+            return E2ee == null ? null : E2ee.OpenFile(roomId, attachment.Envelope, bytes);
+        }
+
+        /// <summary>The words of a message body: decrypted when it is encrypted and this computer has the key, else the stored text (or the locked notice).</summary>
+        public string Readable(string roomId, string body)
+        {
+            if (E2ee == null || !E2ee.IsEncrypted(body)) return body;
+            return E2ee.DecryptText(roomId, body) ?? LockedText;
+        }
+
+        public const string LockedText = "Encrypted message. This computer cannot read it yet.";
         public string DeviceId { get; private set; }
         public HearthUser Me { get; private set; }
         public HearthRealtime Realtime { get { return _realtime; } }
@@ -184,16 +238,21 @@ namespace HearthLiveMessenger.Core
             var store = StoreFor(roomId);
             var oldest = store.OldestAt;
             var page = await _api.GetMessagesAsync(roomId, oldest, pageSize, ct).ConfigureAwait(false);
-            foreach (var message in page) store.AddOrUpdate(message);
+            foreach (var message in page) { Unseal(message); store.AddOrUpdate(message); }
             return page;
         }
 
         public async Task<Message> SendMessageAsync(string roomId, string body, string replyTo = null,
             CancellationToken ct = default(CancellationToken))
         {
-            var message = await _api.SendMessageAsync(roomId, body, replyTo, ct).ConfigureAwait(false);
+            var room = FindRoom(roomId);
+            var wire = room != null && room.Encrypted && E2ee != null && E2ee.Ready ? E2ee.EncryptText(roomId, body) : body;
+            if (room != null && room.Encrypted && wire == body)
+                throw new InvalidOperationException("This chat is end-to-end encrypted and this computer does not have the key yet.");
+            var message = await _api.SendMessageAsync(roomId, wire, replyTo, ct).ConfigureAwait(false);
             if (message != null)
             {
+                Unseal(message);
                 bool added = StoreFor(roomId).AddOrUpdate(message);
                 if (added) Raise(MessageAdded, message);
             }
@@ -246,6 +305,7 @@ namespace HearthLiveMessenger.Core
                 {
                     var message = ev.Message;
                     if (message == null) break;
+                    Unseal(message);
                     bool added = StoreFor(message.RoomId).AddOrUpdate(message);
                     if (added) Raise(MessageAdded, message);
                     break;
@@ -255,6 +315,7 @@ namespace HearthLiveMessenger.Core
                 {
                     var message = ev.Message;
                     if (message == null) break;
+                    Unseal(message);
                     StoreFor(message.RoomId).AddOrUpdate(message);
                     Raise(MessageUpdated, message);
                     break;
@@ -465,6 +526,7 @@ namespace HearthLiveMessenger.Core
             int added = 0;
             foreach (var message in messages)
             {
+                Unseal(message);
                 if (store.AddOrUpdate(message))
                 {
                     added++;

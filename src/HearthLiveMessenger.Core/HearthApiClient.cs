@@ -17,7 +17,7 @@ namespace HearthLiveMessenger.Core
     /// Owns the hearth_session cookie, so the same instance also supplies the credential
     /// for the /ws upgrade via <see cref="SessionCookieValue"/>.
     /// </summary>
-    public sealed class HearthApiClient : IDisposable
+    public sealed class HearthApiClient : IDisposable, IE2eeApi
     {
         public static readonly TimeSpan JsonTimeout = TimeSpan.FromSeconds(100);
         public static readonly TimeSpan UploadTimeout = TimeSpan.FromMinutes(30);
@@ -305,6 +305,105 @@ namespace HearthLiveMessenger.Core
             return env.Room;
         }
 
+        /// <summary>Mute a chat until the given time (milliseconds since 1970), or pass null to unmute. Stored on the server for the signed-in person.</summary>
+        public async Task<Room> SetRoomMutedAsync(string roomId, long? untilMs, CancellationToken ct = default(CancellationToken))
+        {
+            var payload = new Dictionary<string, object> { { "until", untilMs } };
+            var env = await PostJsonAsync<RoomEnvelope>("api/rooms/" + Escape(roomId) + "/mute", payload, ct).ConfigureAwait(false);
+            return env.Room;
+        }
+
+        /// <summary>How much of a chat reaches me: "all", "mentions" or "none".</summary>
+        public async Task<Room> SetRoomNotifyLevelAsync(string roomId, string level, CancellationToken ct = default(CancellationToken))
+        {
+            var env = await PostJsonAsync<RoomEnvelope>("api/rooms/" + Escape(roomId) + "/notify", new { level = level }, ct).ConfigureAwait(false);
+            return env.Room;
+        }
+
+        /// <summary>Hand a group to another member. Only its maker may.</summary>
+        public async Task<Room> SetRoomOwnerAsync(string roomId, string userId, CancellationToken ct = default(CancellationToken))
+        {
+            var env = await PostJsonAsync<RoomEnvelope>("api/rooms/" + Escape(roomId) + "/owner", new { userId = userId }, ct).ConfigureAwait(false);
+            return env.Room;
+        }
+
+        /// <summary>A one-time invite code that lets a new person register on a server that asks for one.</summary>
+        public async Task<string> CreateInviteAsync(CancellationToken ct = default(CancellationToken))
+        {
+            var env = await PostJsonAsync<InviteEnvelope>("api/invites", new { }, ct).ConfigureAwait(false);
+            return env.Code;
+        }
+
+        /// <summary>Create an account. The invite is only needed when the server's registration is by invitation.</summary>
+        public async Task<HearthUser> RegisterAsync(string invite, string username, string displayName, string password, CancellationToken ct = default(CancellationToken))
+        {
+            var payload = new Dictionary<string, object> { { "username", username }, { "displayName", displayName }, { "password", password } };
+            if (!string.IsNullOrEmpty(invite)) payload["invite"] = invite;
+            var env = await PostJsonAsync<MeEnvelope>("api/auth/register", payload, ct).ConfigureAwait(false);
+            Me = env.User;
+            return env.User;
+        }
+
+        public Task<TwoStepStatus> GetTwoStepAsync(CancellationToken ct = default(CancellationToken))
+        {
+            return GetJsonAsync<TwoStepStatus>("api/auth/2fa", ct);
+        }
+
+        public Task<TwoStepSetup> TwoStepSetupAsync(CancellationToken ct = default(CancellationToken))
+        {
+            return PostJsonAsync<TwoStepSetup>("api/auth/2fa/setup", new { }, ct);
+        }
+
+        public Task<TwoStepRecovery> TwoStepEnableAsync(string code, CancellationToken ct = default(CancellationToken))
+        {
+            return PostJsonAsync<TwoStepRecovery>("api/auth/2fa/enable", new { code = code }, ct);
+        }
+
+        public Task TwoStepDisableAsync(string password, string code, CancellationToken ct = default(CancellationToken))
+        {
+            return PostJsonAsync<object>("api/auth/2fa/disable", new { password = password, code = code }, ct);
+        }
+
+        /// <summary>The page card for a link in a message, or null when the server found nothing to show.</summary>
+        public async Task<LinkPreview> GetLinkPreviewAsync(string url, CancellationToken ct = default(CancellationToken))
+        {
+            var env = await PostJsonAsync<PreviewEnvelope>("api/preview", new { url = url }, ct).ConfigureAwait(false);
+            return env == null ? null : env.Preview;
+        }
+
+        /// <summary>One crash report for the server's Crashes page. Sent only when the person has switched crash reports on.</summary>
+        public Task SendCrashReportAsync(object report, CancellationToken ct = default(CancellationToken))
+        {
+            return PostJsonAsync<object>("api/crash-reports", report, ct);
+        }
+
+        // ---- end-to-end encryption: this device's key, the other devices, and the group key wrapped to each of them
+        public Task<DeviceRegistration> E2eeRegisterDeviceAsync(string deviceId, string publicKey, CancellationToken ct = default(CancellationToken))
+        {
+            return PostJsonAsync<DeviceRegistration>("api/e2ee/device", new { deviceId = deviceId, publicKey = publicKey }, ct);
+        }
+
+        public async Task<List<E2eeDevice>> GetE2eeDevicesAsync(CancellationToken ct = default(CancellationToken))
+        {
+            var env = await GetJsonAsync<E2eeDevicesEnvelope>("api/e2ee/devices", ct).ConfigureAwait(false);
+            return env == null || env.Devices == null ? new List<E2eeDevice>() : env.Devices;
+        }
+
+        public Task E2eeWrapAsync(string senderDevice, string recipientDevice, string keyId, WrapDto wrapped, CancellationToken ct = default(CancellationToken))
+        {
+            var payload = new
+            {
+                senderDevice = senderDevice, recipientDevice = recipientDevice, keyId = keyId,
+                wrapped = new { eph = wrapped.Eph, n = wrapped.N, ct = wrapped.Ct },
+            };
+            return PostJsonAsync<object>("api/e2ee/wrap", payload, ct);
+        }
+
+        public Task<BackupKeyDto> GetBackupKeyAsync(CancellationToken ct = default(CancellationToken))
+        {
+            return GetJsonAsync<BackupKeyDto>("api/backup/key", ct);
+        }
+
         public Task LeaveRoomAsync(string roomId, CancellationToken ct = default(CancellationToken))
         {
             return PostJsonAsync<object>("api/rooms/" + Escape(roomId) + "/leave", new { }, ct);
@@ -463,6 +562,41 @@ namespace HearthLiveMessenger.Core
                     return await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                 }
             }
+        }
+
+        // ---------------------------------------------------------------- backups kept on the server
+
+        /// <summary>The files in this person's backup folder on the server, and how much room is left.</summary>
+        public async Task<ServerBackupList> ListServerBackupsAsync(CancellationToken ct = default(CancellationToken))
+        {
+            return await GetJsonAsync<ServerBackupList>("api/backup/files", ct).ConfigureAwait(false) ?? new ServerBackupList();
+        }
+
+        public async Task PutServerBackupAsync(string name, System.IO.Stream content, CancellationToken ct = default(CancellationToken))
+        {
+            var request = new HttpRequestMessage(HttpMethod.Put, BuildUri("api/backup/files/" + Escape(name)));
+            request.Content = new StreamContent(content, 81920);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using (request)
+            using (var resp = await _http.SendAsync(request, ct).ConfigureAwait(false))
+            {
+                if (!resp.IsSuccessStatusCode) throw await BuildExceptionAsync(resp).ConfigureAwait(false);
+            }
+        }
+
+        public async Task GetServerBackupAsync(string name, System.IO.Stream to, CancellationToken ct = default(CancellationToken))
+        {
+            using (var request = new HttpRequestMessage(HttpMethod.Get, BuildUri("api/backup/files/" + Escape(name))))
+            using (var resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            {
+                if (!resp.IsSuccessStatusCode) throw await BuildExceptionAsync(resp).ConfigureAwait(false);
+                await (await resp.Content.ReadAsStreamAsync().ConfigureAwait(false)).CopyToAsync(to).ConfigureAwait(false);
+            }
+        }
+
+        public Task DeleteServerBackupAsync(string name, CancellationToken ct = default(CancellationToken))
+        {
+            return SendAsync<object>(new HttpRequestMessage(HttpMethod.Delete, BuildUri("api/backup/files/" + Escape(name))), null, ct);
         }
 
         // ---------------------------------------------------------------- transport

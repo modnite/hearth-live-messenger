@@ -36,6 +36,22 @@ namespace HearthLiveMessenger.App.ContactList
         private bool _loaded;
         private readonly HashSet<string> _expanded = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _unread = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly List<HearthUser> _incoming = new List<HearthUser>();
+        private readonly List<HearthUser> _outgoing = new List<HearthUser>();
+        private readonly List<Room> _archived = new List<Room>();
+        private readonly List<Room> _everyRoom = new List<Room>();
+        private FrameworkElement _requestsSection;
+
+        /// <summary>Which list the bottom bar shows: Contacts, Rooms, Calls or Archive.</summary>
+        public string Mode { get; private set; } = "Contacts";
+
+        public void SetMode(string mode) { Mode = mode; if (_loaded) Render(); }
+
+        /// <summary>Raised when something in the list changed the server's contacts or rooms, so other parts of the window can refresh.</summary>
+        public event Action Changed;
+
+        /// <summary>Raised when the person asks to join a call that is running in a room.</summary>
+        public event Action<string> JoinCallRequested;
 
         public ContactListPresenter(Panel host, HearthAccount account)
         {
@@ -71,15 +87,12 @@ namespace HearthLiveMessenger.App.ContactList
                 if (map.TryGetValue(id, out user)) _contacts.Add(new Contact(user));
             }
 
-            // Incoming requests are contacts-to-be; the client lists them as well.
-            if (list.Incoming != null)
-            {
-                foreach (var user in list.Incoming)
-                {
-                    if (!_contacts.Any(c => c.User.Id == user.Id)) _contacts.Add(new Contact(user));
-                }
-            }
+            // Requests have their own section (and a banner), so a request is not a contact until it is accepted.
+            _incoming.Clear(); _incoming.AddRange(list.Incoming ?? new List<HearthUser>());
+            _outgoing.Clear(); _outgoing.AddRange(list.Outgoing ?? new List<HearthUser>());
 
+            _everyRoom.Clear(); _everyRoom.AddRange(rooms);
+            _archived.Clear(); _archived.AddRange(rooms.Where(r => r.Archived));
             _rooms.Clear();
             _rooms.AddRange(rooms.Where(r => !r.Archived && !r.IsDirect));
 
@@ -164,13 +177,23 @@ namespace HearthLiveMessenger.App.ContactList
                 .OrderBy(c => c.User.DisplayName ?? c.User.Username, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
 
+            _requestsSection = null;
+            if (_filterText.Length == 0 && Mode != "Contacts")
+            {
+                RenderOtherMode();
+                return;
+            }
+
             if (_filterText.Length == 0)
             {
-                AddSection("Favorites (0/0)", -1, "Assets/glyph-favorite.png");
-                AddHint("Drag your favorite contacts here, or add them", 0, 46);
-                AddHint("from your contact list.", 0, 46);
+                if (_incoming.Count > 0) AddBanner();
 
-                if (rooms.Count > 0)
+                var settings = Infrastructure.LocalSettings.Current;
+                var favs = visible.Where(c => settings.IsFavorite(c.User.Id)).ToList();
+                AddSection("Favorites", -1, "Assets/glyph-favorite.png", favs.Count(c => c.Status == PresenceStatus.Online) + "/" + favs.Count);
+                AddRows(favs);
+
+                if (rooms.Count > 0 || _archived.Count > 0)
                 {
                     AddSection("Groups", rooms.Count, "Assets/glyph-group2.png");
                     foreach (var room in rooms)
@@ -178,6 +201,7 @@ namespace HearthLiveMessenger.App.ContactList
                         _host.Children.Add(BuildRoomRow(room));
                         if (_expanded.Contains(room.Id)) AddMemberRows(room);
                     }
+                    if (_archived.Count > 0) _host.Children.Add(BuildArchiveRow());
                 }
 
                 AddSection("Available", visible.Count(c => c.Status == PresenceStatus.Online));
@@ -196,7 +220,9 @@ namespace HearthLiveMessenger.App.ContactList
                                            c.Status != PresenceStatus.Busy &&
                                            c.Status != PresenceStatus.Away));
 
-                if (visible.Count == 0 && rooms.Count == 0)
+                if (_incoming.Count + _outgoing.Count > 0) AddRequests();
+
+                if (visible.Count == 0 && rooms.Count == 0 && _incoming.Count + _outgoing.Count == 0)
                 {
                     AddHint("No contacts or groups yet.", 12);
                     AddHint("Use the add-contact button to invite someone.", 30);
@@ -246,10 +272,12 @@ namespace HearthLiveMessenger.App.ContactList
             return (value ?? string.Empty).IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) >= 0;
         }
 
-        private void AddSection(string title, int count, string icon = null)
+        private void AddSection(string title, int count, string icon = null, string countText = null)
         {
-            if (count >= 0) title = title + " (" + count + ")";
+            if (countText != null) title = title + " (" + countText + ")";
+            else if (count >= 0) title = title + " (" + count + ")";
             var row = new Grid { Height = 18, Margin = new Thickness(0, 5, 0, 0) };
+            if (title.StartsWith("Requests")) _requestsSection = row;
 
             if (icon != null)
             {
@@ -343,7 +371,15 @@ namespace HearthLiveMessenger.App.ContactList
             int unread;
             _unread.TryGetValue(room.Id, out unread);
             var label = string.IsNullOrWhiteSpace(room.Name) ? "Group conversation" : Displayable(room.Name);
-            if (unread > 0) label += " (" + unread + ")";
+            var info = unread > 0 ? unread + " new" : room.Encrypted ? "locked · e2e" : room.IsMuted(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) ? "muted" : null;
+            if (info != null)
+            {
+                row.Children.Add(new GdiText
+                {
+                    Text = info, FontSize = 10.67, Foreground = Color.FromRgb(0x77, 0x77, 0x77), Background = Colors.White,
+                    Margin = new Thickness(0, 0, 10, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
 
             row.Children.Add(new GdiText
             {
@@ -499,6 +535,175 @@ namespace HearthLiveMessenger.App.ContactList
                 if (contact.User.Id != _selectedId) row.Background = Brushes.Transparent;
             };
 
+            return row;
+        }
+
+        // ------------------------------------------------------------------ requests, archive and the other lists
+
+        /// <summary>"2 contact requests are waiting. Review": the yellow strip of the design.</summary>
+        private void AddBanner()
+        {
+            var n = _incoming.Count;
+            var text = new GdiText
+            {
+                Text = n + (n == 1 ? " contact request is waiting. " : " contact requests are waiting. "), FontSize = 10.67,
+                Foreground = Color.FromRgb(0x33, 0x33, 0x33), Background = Color.FromRgb(0xFF, 0xFB, 0xC6), VerticalAlignment = VerticalAlignment.Center,
+            };
+            var review = new GdiText { Text = "Review", FontSize = 10.67, Foreground = Color.FromRgb(0x00, 0x66, 0xCC), Background = Color.FromRgb(0xFF, 0xFB, 0xC6), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+            review.MouseLeftButtonDown += (s, e) => { if (_requestsSection != null) _requestsSection.BringIntoView(); };
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(text); line.Children.Add(review);
+            _host.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xFB, 0xC6)), BorderBrush = new SolidColorBrush(Color.FromRgb(0xE8, 0xD8, 0x8A)), BorderThickness = new Thickness(1),
+                Margin = new Thickness(7, 4, 7, 2), Padding = new Thickness(9, 5, 9, 5), Child = line,
+            });
+        }
+
+        private void AddRequests()
+        {
+            AddSection("Requests", -1, null, _incoming.Count + " in · " + _outgoing.Count + " sent");
+            foreach (var u in _incoming)
+            {
+                var user = u;
+                var row = RequestRow(user);
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 10, 0) };
+                actions.Children.Add(Link("Accept", () => Respond(user, true)));
+                actions.Children.Add(new GdiText { Text = " · ", FontSize = 10.67, Foreground = Color.FromRgb(0x77, 0x77, 0x77), Background = Colors.White });
+                actions.Children.Add(Link("Ignore", () => Respond(user, false)));
+                row.Children.Add(actions);
+                _host.Children.Add(row);
+            }
+            foreach (var u in _outgoing)
+            {
+                var user = u;
+                var row = RequestRow(user);
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 10, 0) };
+                actions.Children.Add(new GdiText { Text = "sent · ", FontSize = 10.67, Foreground = Color.FromRgb(0x77, 0x77, 0x77), Background = Colors.White });
+                actions.Children.Add(Link("Cancel", () => Respond(user, false)));
+                row.Children.Add(actions);
+                _host.Children.Add(row);
+            }
+        }
+
+        private Grid RequestRow(HearthUser user)
+        {
+            var row = new Grid { Height = 20 };
+            row.Children.Add(new System.Windows.Controls.Image
+            {
+                Source = HearthLiveMessenger.App.Rendering.AppImages.Load("Assets/presence-offline.png"), Width = 12, Height = 12,
+                Margin = new Thickness(20, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            });
+            row.Children.Add(new GdiText
+            {
+                Text = Displayable(string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName), FontSize = 12, Foreground = NameColor, Background = Colors.White,
+                Margin = new Thickness(36, 0, 4, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            });
+            return row;
+        }
+
+        private static GdiText Link(string text, Action click)
+        {
+            var link = new GdiText { Text = text, FontSize = 10.67, Foreground = Color.FromRgb(0x00, 0x66, 0xCC), Background = Colors.White, Cursor = Cursors.Hand };
+            link.MouseLeftButtonDown += (s, e) => { e.Handled = true; click(); };
+            return link;
+        }
+
+        private async void Respond(HearthUser user, bool accept)
+        {
+            try
+            {
+                var api = _account.Session.Api;
+                if (accept) await api.AcceptContactAsync(user.Id).ConfigureAwait(true);
+                else await api.RemoveContactAsync(user.Id).ConfigureAwait(true);
+                await LoadAsync().ConfigureAwait(true);
+                var changed = Changed; if (changed != null) changed();
+            }
+            catch (Exception) { }
+        }
+
+        private FrameworkElement BuildArchiveRow()
+        {
+            var row = new Grid { Height = 20, Cursor = Cursors.Hand };
+            row.Children.Add(new GdiText
+            {
+                Text = "Archive", FontSize = 12, Foreground = NameColor, Background = Colors.White,
+                Margin = new Thickness(34, 0, 4, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            });
+            row.Children.Add(new GdiText
+            {
+                Text = _archived.Count.ToString(), FontSize = 10.67, Foreground = Color.FromRgb(0x77, 0x77, 0x77), Background = Colors.White,
+                Margin = new Thickness(0, 0, 10, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            });
+            row.MouseLeftButtonDown += (s, e) => SetMode("Archive");
+            return row;
+        }
+
+        /// <summary>The Rooms, Calls and Archive views of the bottom bar.</summary>
+        private void RenderOtherMode()
+        {
+            var me = _account.Me == null ? null : _account.Me.Id;
+            if (Mode == "Rooms")
+            {
+                var all = _everyRoom.Where(r => !r.Archived).ToList();
+                AddSection("Rooms", all.Count, "Assets/glyph-group2.png");
+                foreach (var room in all.OrderBy(r => RoomTitle(r, me), StringComparer.CurrentCultureIgnoreCase)) _host.Children.Add(BuildRoomLine(room, me, false));
+                if (all.Count == 0) AddHint("You are not in any rooms yet.", 6);
+            }
+            else if (Mode == "Calls")
+            {
+                var calls = _account.Session.ActiveCalls ?? new List<CallState>();
+                AddSection("Calls", calls.Count);
+                foreach (var call in calls)
+                {
+                    var room = _everyRoom.FirstOrDefault(r => r.Id == call.RoomId);
+                    var row = new Grid { Height = 20 };
+                    row.Children.Add(new GdiText
+                    {
+                        Text = room == null ? "A call" : RoomTitle(room, me), FontSize = 12, Foreground = NameColor, Background = Colors.White,
+                        Margin = new Thickness(20, 0, 4, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                    });
+                    var roomId = call.RoomId;
+                    var join = Link("in a call · join", () => { var h = JoinCallRequested; if (h != null) h(roomId); });
+                    join.HorizontalAlignment = HorizontalAlignment.Right; join.Margin = new Thickness(0, 0, 10, 0); join.VerticalAlignment = VerticalAlignment.Center;
+                    row.Children.Add(join);
+                    _host.Children.Add(row);
+                }
+                if (calls.Count == 0) AddHint("No calls are running right now.", 6);
+            }
+            else
+            {
+                AddSection("Archive", _archived.Count);
+                foreach (var room in _archived) _host.Children.Add(BuildRoomLine(room, me, true));
+                if (_archived.Count == 0) AddHint("Nothing is archived.", 6);
+            }
+        }
+
+        private static string RoomTitle(Room room, string me)
+        {
+            if (!string.IsNullOrWhiteSpace(room.Name)) return Displayable(room.Name);
+            var other = room.Members == null ? null : room.Members.FirstOrDefault(m => m.Id != me);
+            return other == null ? "Conversation" : Displayable(string.IsNullOrWhiteSpace(other.DisplayName) ? other.Username : other.DisplayName);
+        }
+
+        /// <summary>A plain row for the Rooms and Archive views: double-click opens, and an archived room has a Restore link.</summary>
+        private FrameworkElement BuildRoomLine(Room room, string me, bool archived)
+        {
+            var row = new Grid { Height = 20, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            row.Children.Add(new GdiText
+            {
+                Text = RoomTitle(room, me), FontSize = 12, Foreground = NameColor, Background = Colors.White,
+                Margin = new Thickness(20, 0, 4, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            });
+            var tail = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 10, 0) };
+            if (room.Encrypted) tail.Children.Add(new GdiText { Text = "locked · e2e  ", FontSize = 10.67, Foreground = Color.FromRgb(0x77, 0x77, 0x77), Background = Colors.White });
+            if (archived)
+                tail.Children.Add(Link("Restore", async () =>
+                {
+                    try { await _account.Session.Api.ArchiveRoomAsync(room.Id, false).ConfigureAwait(true); await LoadAsync().ConfigureAwait(true); var h = Changed; if (h != null) h(); } catch (Exception) { }
+                }));
+            row.Children.Add(tail);
+            row.MouseLeftButtonDown += (s, e) => { if (e.ClickCount >= 2) { var h = RoomActivated; if (h != null) h(room); } };
             return row;
         }
 
