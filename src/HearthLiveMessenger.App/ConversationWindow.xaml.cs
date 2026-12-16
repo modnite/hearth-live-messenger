@@ -900,6 +900,7 @@ namespace HearthLiveMessenger.App
         /// <summary>The client shakes the conversation window on a nudge.</summary>
         private void Shake()
         {
+            if (!LocalSettings.Current.ShakeOnNudge) return;
             var animation = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames();
             var xs = new double[] { 0, -14, 14, -10, 10, -6, 6, -3, 3, 0 };
             for (var i = 0; i < xs.Length; i++)
@@ -983,7 +984,7 @@ namespace HearthLiveMessenger.App
             {
                 using (var stream = System.IO.File.OpenRead(path))
                 {
-                    var message = await _account.Session.Api.UploadAttachmentAsync(
+                    var message = await _account.Session.SendFileAsync(
                         _room.Id, stream, name, MimeFor(path)).ConfigureAwait(true);
                     if (message != null) StatusLine.Text = string.Empty;
                 }
@@ -1037,7 +1038,7 @@ namespace HearthLiveMessenger.App
         {
             try
             {
-                var bytes = await _account.Session.Api.DownloadAttachmentAsync(attachment.Id)
+                var bytes = await _account.Session.DownloadAttachmentAsync(_room.Id, attachment)
                     .ConfigureAwait(true);
                 if (bytes == null || bytes.Length == 0) return;
 
@@ -1167,7 +1168,7 @@ namespace HearthLiveMessenger.App
                     stream.Position = 0;
                     StatusLine.Text = "Sending image...";
                     Log("clipboard image " + image.PixelWidth + "x" + image.PixelHeight);
-                    var message = await _account.Session.Api.UploadAttachmentAsync(
+                    var message = await _account.Session.SendFileAsync(
                         _room.Id, stream, "clipboard.png", "image/png").ConfigureAwait(true);
                     if (message != null) StatusLine.Text = string.Empty;
                 }
@@ -1377,6 +1378,7 @@ namespace HearthLiveMessenger.App
             }
 
             var typing = Composer.Text.Length > 0;
+            if (!LocalSettings.Current.SendTyping) return;
             try
             {
                 await _account.Session.Realtime.SetTypingAsync(_room.Id, typing);

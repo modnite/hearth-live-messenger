@@ -96,9 +96,15 @@ namespace HearthLiveMessenger.Core
         [JsonProperty("envelope")] public string Envelope { get; set; }
 
         public bool IsEncrypted { get { return Encrypted == 1; } }
+        /// <summary>The real type: an encrypted file travels as opaque bytes, and its envelope says what it was.</summary>
+        public string RealMime
+        {
+            get { return IsEncrypted && !string.IsNullOrEmpty(Envelope) ? (E2ee.MimeOf(Envelope) ?? Mime) : Mime; }
+        }
+
         public bool IsImage
         {
-            get { return Mime != null && Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase); }
+            get { var m = RealMime; return m != null && m.StartsWith("image/", StringComparison.OrdinalIgnoreCase); }
         }
     }
 
@@ -133,6 +139,9 @@ namespace HearthLiveMessenger.Core
         [JsonProperty("reactions")] public List<Reaction> Reactions { get; set; }
         [JsonProperty("user")] public HearthUser User { get; set; }
 
+        /// <summary>Set on this device when the text is encrypted and no key here can open it yet.</summary>
+        [JsonIgnore] public bool Locked { get; set; }
+
         public bool HasAttachments { get { return Attachments != null && Attachments.Count > 0; } }
         public bool IsEdited { get { return EditedAt.HasValue; } }
         public bool IsSystemText { get { return string.IsNullOrEmpty(UserId) || User == null; } }
@@ -160,6 +169,13 @@ namespace HearthLiveMessenger.Core
         [JsonProperty("archived")] public bool Archived { get; set; }
         [JsonProperty("reads")] public List<ReadState> Reads { get; set; }
         [JsonProperty("pinned")] public List<Message> Pinned { get; set; }
+        /// <summary>Milliseconds since 1970 until which this chat is muted for the signed-in person, or null. Kept on the server so every device agrees.</summary>
+        [JsonProperty("mutedUntil")] public long? MutedUntil { get; set; }
+        /// <summary>How much of this chat reaches the signed-in person: "all", "mentions" or "none". Also kept on the server.</summary>
+        [JsonProperty("notifyLevel")] public string NotifyLevel { get; set; }
+
+        public bool IsMuted(long nowMs) { return MutedUntil.HasValue && (MutedUntil.Value == 0 || MutedUntil.Value > nowMs); }
+        public string EffectiveNotifyLevel { get { return string.IsNullOrEmpty(NotifyLevel) ? "all" : NotifyLevel; } }
 
         public bool IsDirect { get { return Kind == "dm"; } }
 
@@ -388,5 +404,98 @@ namespace HearthLiveMessenger.Core
     {
         [JsonProperty("id")] public string Id { get; set; }
         [JsonProperty("reason")] public string Reason { get; set; }
+    }
+
+    public sealed class TwoStepStatus
+    {
+        [JsonProperty("enabled")] public bool Enabled { get; set; }
+        [JsonProperty("recoveryLeft")] public int RecoveryLeft { get; set; }
+    }
+
+    public sealed class TwoStepSetup
+    {
+        [JsonProperty("secret")] public string Secret { get; set; }
+        [JsonProperty("uri")] public string Uri { get; set; }
+    }
+
+    public sealed class TwoStepRecovery
+    {
+        [JsonProperty("recovery")] public List<string> Recovery { get; set; }
+    }
+
+    public sealed class LinkPreview
+    {
+        [JsonProperty("url")] public string Url { get; set; }
+        [JsonProperty("title")] public string Title { get; set; }
+        [JsonProperty("description")] public string Description { get; set; }
+        [JsonProperty("image")] public string Image { get; set; }
+        [JsonProperty("siteName")] public string SiteName { get; set; }
+    }
+
+    public sealed class PreviewEnvelope
+    {
+        [JsonProperty("preview")] public LinkPreview Preview { get; set; }
+    }
+
+    public sealed class InviteEnvelope
+    {
+        [JsonProperty("code")] public string Code { get; set; }
+    }
+
+    /// <summary>The key that seals this account's backups; the server makes it the first time it is asked for.</summary>
+    public sealed class BackupKeyDto
+    {
+        [JsonProperty("key")] public string Key { get; set; }
+        [JsonProperty("id")] public string Id { get; set; }
+    }
+
+    public sealed class WrapDto
+    {
+        [JsonProperty("senderDevice")] public string SenderDevice { get; set; }
+        [JsonProperty("keyId")] public string KeyId { get; set; }
+        [JsonProperty("eph")] public string Eph { get; set; }
+        [JsonProperty("n")] public string N { get; set; }
+        [JsonProperty("ct")] public string Ct { get; set; }
+    }
+
+    public sealed class DeviceRegistration
+    {
+        [JsonProperty("wraps")] public List<WrapDto> Wraps { get; set; }
+        [JsonProperty("hasGroupKey")] public bool HasGroupKey { get; set; }
+    }
+
+    public sealed class E2eeDevice
+    {
+        [JsonProperty("id")] public string Id { get; set; }
+        [JsonProperty("userId")] public string UserId { get; set; }
+        [JsonProperty("displayName")] public string DisplayName { get; set; }
+        [JsonProperty("publicKey")] public string PublicKey { get; set; }
+        [JsonProperty("createdAt")] public long CreatedAt { get; set; }
+        [JsonProperty("keyIds")] public List<string> KeyIds { get; set; }
+    }
+
+    public sealed class E2eeDevicesEnvelope
+    {
+        [JsonProperty("devices")] public List<E2eeDevice> Devices { get; set; }
+    }
+
+    public sealed class ServerBackupFile
+    {
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("size")] public long Size { get; set; }
+        [JsonProperty("modifiedAt")] public long ModifiedAt { get; set; }
+    }
+
+    public sealed class ServerBackupQuota
+    {
+        [JsonProperty("used")] public long Used { get; set; }
+        [JsonProperty("limit")] public long Limit { get; set; }
+        [JsonProperty("maxFile")] public long MaxFile { get; set; }
+    }
+
+    public sealed class ServerBackupList
+    {
+        [JsonProperty("files")] public List<ServerBackupFile> Files { get; set; } = new List<ServerBackupFile>();
+        [JsonProperty("quota")] public ServerBackupQuota Quota { get; set; } = new ServerBackupQuota();
     }
 }

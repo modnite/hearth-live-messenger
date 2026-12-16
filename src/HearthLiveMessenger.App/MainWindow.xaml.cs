@@ -228,6 +228,50 @@ namespace HearthLiveMessenger.App
             }
         }
 
+        /// <summary>Gives the session this PC's encryption identity, then learns which keys the server has for it. Chats that cannot be read yet say so.</summary>
+        private System.Windows.Threading.DispatcherTimer _backupTimer;
+
+        /// <summary>Every ten minutes, runs the automatic backup when it is due: the chosen interval has passed since the last good one and the time of day has come.</summary>
+        private void StartBackupSchedule(BackupService backup)
+        {
+            if (_backupTimer != null) _backupTimer.Stop();
+            _backupTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
+            _backupTimer.Tick += async (s, e) =>
+            {
+                try
+                {
+                    var settings = backup.Settings;
+                    if (settings.Schedule == BackupSchedule.Off || settings.Destinations.Count == 0) return;
+                    var days = settings.Schedule == BackupSchedule.Daily ? 1 : settings.Schedule == BackupSchedule.Weekly ? 7 : 30;
+                    var last = settings.LastRuns.Values.Where(r => r.Ok).Select(r => r.At).DefaultIfEmpty(0).Max();
+                    var due = DateTimeOffset.FromUnixTimeMilliseconds(last).LocalDateTime.Date.AddDays(days).AddMinutes(settings.AtMinute);
+                    if (DateTime.Now >= due) await backup.RunNowAsync(false);
+                }
+                catch (Exception) { }
+            };
+            _backupTimer.Start();
+        }
+
+        private void StartEncryption()
+        {
+            try
+            {
+                var e2ee = new E2ee(Account.Session.Api, new Infrastructure.DpapiKeyStore(Infrastructure.DataPaths.Root, Account.ServerUrl));
+                Account.Session.E2ee = e2ee;
+                var settings = Infrastructure.LocalSettings.Current;
+                var backup = new BackupService(Account.Session,
+                    new BackupSettings(System.IO.Path.Combine(Infrastructure.DataPaths.Root, "backup.json"), SignInStore.Protect, SignInStore.Unprotect),
+                    () => Account.ServerUrl, () => settings.Dump(), values => settings.Restore(values));
+                Infrastructure.AppServices.Backup = backup;
+                StartBackupSchedule(backup);
+                _ = Task.Run(async () =>
+                {
+                    try { await e2ee.InitAsync(false).ConfigureAwait(false); } catch (Exception) { }
+                });
+            }
+            catch (Exception) { }
+        }
+
         private void ShowSignedIn(HearthUser user)
         {
             _signedIn = true;
@@ -237,6 +281,7 @@ namespace HearthLiveMessenger.App
 
             if (Account != null)
             {
+                StartEncryption();
                 Account.Session.ConnectionChanged += OnConnectionChanged;
                 Account.Session.Ready += OnSessionReady;
                 Account.Session.PresenceChanged += OnPresenceChanged;
@@ -257,6 +302,7 @@ namespace HearthLiveMessenger.App
             _contacts.ContactMenuRequested += OnContactMenuRequested;
             _contacts.RoomMenuRequested += OnRoomMenuRequested;
             _contacts.SetFilter(Search.Text);
+            BuildModeStrip();
             _ = LoadContactsAsync();
             _ = LoadServerNewsAsync();
             _ = LoadAvatarAsync(user);
@@ -690,6 +736,15 @@ namespace HearthLiveMessenger.App
             // group someone just added us to): fetch the rooms so the list shows it.
             if (FindRoom(message.RoomId) == null) _ = RefreshRoomsAsync();
 
+            if (!LocalSettings.Current.Toasts) return;
+            var toastRoom = FindRoom(message.RoomId);
+            if (toastRoom != null && message.UserId != Account.Me.Id)
+            {
+                var level = toastRoom.EffectiveNotifyLevel;
+                var mine = (Account.Me.Username ?? "");
+                if (toastRoom.IsMuted(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || level == "none") return;
+                if (level == "mentions" && (mine.Length == 0 || (message.Body ?? "").IndexOf("@" + mine, StringComparison.OrdinalIgnoreCase) < 0)) return;
+            }
             _toast?.Close();
             _toast = new ToastWindow();
             _toast.Opened += async () =>
@@ -832,7 +887,7 @@ namespace HearthLiveMessenger.App
         public void ShowOptions()
         {
             if (Account == null) return;
-            var dialog = new OptionsWindow(Account, Settings ?? LocalSettings.Load()) { Owner = this };
+            var dialog = new OptionsWindow(Account, Settings ?? LocalSettings.Load(), Environment.GetEnvironmentVariable("HLM_OPTIONS_PAGE")) { Owner = this };
             dialog.Saved += user =>
             {
                 if (user == null) return;
@@ -897,6 +952,47 @@ namespace HearthLiveMessenger.App
                 lines[lines.Count - 1] = last + "...";
             }
             return lines.ToArray();
+        }
+
+        /// <summary>Click the "Connected to…" line to clear it; Options › Appearance brings it back.</summary>
+        private void OnConnectionLineClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            Infrastructure.LocalSettings.Current.HideConnection = true;
+            UpdateSessionState();
+        }
+
+        /// <summary>The bottom strip of the design: Contacts, Rooms, Calls and Archive, the open one highlighted.</summary>
+        private void BuildModeStrip()
+        {
+            ModeStrip.Children.Clear();
+            foreach (var name in new[] { "Contacts", "Rooms", "Calls", "Archive" })
+            {
+                var label = name;
+                var tab = new Border { Cursor = System.Windows.Input.Cursors.Hand, BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xE8, 0xF0)), BorderThickness = new Thickness(0, 1, 0, 0) };
+                var text = new TextBlock { Text = label, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 12, FontWeight = FontWeights.SemiBold };
+                tab.Child = text;
+                Action paint = () =>
+                {
+                    var on = _contacts.Mode == label;
+                    tab.Background = on ? (Brush)new LinearGradientBrush(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90) : Brushes.Transparent;
+                    text.Foreground = new SolidColorBrush(on ? Color.FromRgb(0x0A, 0x4A, 0x6B) : Color.FromRgb(0x35, 0x5A, 0x88));
+                };
+                paint(); 
+                tab.MouseLeftButtonDown += (s, e) => { _contacts.SetMode(label); foreach (Border b in ModeStrip.Children) b.Tag = null; RepaintModeStrip(); };
+                ModeStrip.Children.Add(tab);
+            }
+        }
+
+        private void RepaintModeStrip()
+        {
+            var names = new[] { "Contacts", "Rooms", "Calls", "Archive" };
+            for (var i = 0; i < ModeStrip.Children.Count; i++)
+            {
+                var tab = (Border)ModeStrip.Children[i];
+                var on = _contacts.Mode == names[i];
+                tab.Background = on ? (Brush)new LinearGradientBrush(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90) : Brushes.Transparent;
+                ((TextBlock)tab.Child).Foreground = new SolidColorBrush(on ? Color.FromRgb(0x0A, 0x4A, 0x6B) : Color.FromRgb(0x35, 0x5A, 0x88));
+            }
         }
 
         private void ShowInfoBar(bool visible)
@@ -976,7 +1072,7 @@ namespace HearthLiveMessenger.App
                     text = "Signed in.";
                     break;
             }
-            SignedInState.Text = text;
+            SignedInState.Text = Infrastructure.LocalSettings.Current.HideConnection && state == RealtimeState.Open ? string.Empty : text;
             SignedInDot.Source = Rendering.AppImages.Load(state == RealtimeState.Open || state == RealtimeState.Idle
                 ? "Assets/presence-online.png"
                 : state == RealtimeState.Closed ? "Assets/presence-offline.png" : "Assets/presence-away.png");
