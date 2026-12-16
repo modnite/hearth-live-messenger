@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
@@ -296,6 +297,8 @@ namespace HearthLiveMessenger.App
                 Account.Session.RoomRemoved += OnRoomRemoved;
             }
 
+            if (LocalSettings.Current.AppearOffline) _ = SetPresenceAsync(PresenceStatus.Invisible, automatic: true);
+
             _contacts = new ContactListPresenter(ContactRows, Account);
             _contacts.ContactActivated += OnContactActivated;
             _contacts.RoomActivated += OnRoomActivated;
@@ -412,7 +415,7 @@ namespace HearthLiveMessenger.App
             if (_calls.TryGetValue(roomId, out window)) window.NotifyDeclined(userId);
         }
 
-        private void OpenCall(Room room, string title, bool incoming, string callerName)
+        private void OpenCall(Room room, string title, bool incoming, string callerName, bool camera = true)
         {
             CallWindow window;
             if (_calls.TryGetValue(room.Id, out window))
@@ -422,15 +425,15 @@ namespace HearthLiveMessenger.App
                 return;
             }
 
-            window = new CallWindow(Account, room, title, incoming, callerName) { Owner = this };
+            window = new CallWindow(Account, room, title, incoming, callerName, camera) { Owner = this };
             _calls[room.Id] = window;
             window.Closed += (s, e) => _calls.Remove(room.Id);
             window.Show();
         }
 
-        private void OnConversationStartedCall(Room room, string title)
+        private void OnConversationStartedCall(Room room, string title, bool camera)
         {
-            OpenCall(room, title, incoming: false, callerName: null);
+            OpenCall(room, title, incoming: false, callerName: null, camera: camera);
         }
 
         // ---------------------------------------------------------------- conversations
@@ -884,6 +887,8 @@ namespace HearthLiveMessenger.App
         public string AttachPath { get; set; }
 
         /// <summary>Opens the Options sheet (tray menu, status menu).</summary>
+        public async void SetPresenceFromTray(string status) { await SetPresenceAsync(status).ConfigureAwait(true); }
+
         public void ShowOptions()
         {
             if (Account == null) return;
@@ -1122,7 +1127,7 @@ namespace HearthLiveMessenger.App
             if (!_signedIn || Account == null) return;
             e.Handled = true;
             var anchor = sender as FrameworkElement;
-            var menu = new StatusMenuWindow();
+            var menu = new StatusMenuWindow(Account.Me == null ? null : Account.Me.Status);
             // The menu drops from the header's left edge, under the name line, wherever the
             // (moving) name arrow is. PointToScreen gives device pixels; Left/Top are DIPs.
             var header = anchor != null ? anchor.Parent as FrameworkElement : null;
@@ -1153,7 +1158,7 @@ namespace HearthLiveMessenger.App
             if (Account == null) return;
             e.Handled = true;
 
-            var dialog = new AddContactWindow(Account) { Owner = this };
+            var dialog = new AddWindow(Account) { Owner = this };
             dialog.Added += () => _ = LoadContactsAsync();
             dialog.ShowDialog();
         }
@@ -1256,7 +1261,7 @@ namespace HearthLiveMessenger.App
             if (Account == null) return;
             e.Handled = true;
 
-            var dialog = new NewGroupWindow(Account) { Owner = this };
+            var dialog = new AddWindow(Account) { Owner = this };
             dialog.Created += room =>
             {
                 _ = LoadContactsAsync();
@@ -1536,7 +1541,35 @@ namespace HearthLiveMessenger.App
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SetForegroundWindow(IntPtr handle);
 
-        private void OnSignUpClick(object sender, MouseButtonEventArgs e) { Open("https://signup.live.com/"); }
+        private async void OnSignUpClick(object sender, MouseButtonEventArgs e)
+        {
+            if (Account == null || _busy || _signedIn) return;
+            try
+            {
+                var info = await Account.Session.Api.GetServerInfoAsync().ConfigureAwait(true);
+                var mode = info == null ? "open" : (info.Registration ?? "open");
+                if (mode == "closed") { SetStatus("This server is not taking new accounts.", true); return; }
+                var items = new List<Prompt.Item>();
+                if (mode == "invite") items.Add(new Prompt.Item("Invite code", ""));
+                items.Add(new Prompt.Item("Username", Username.Text ?? ""));
+                items.Add(new Prompt.Item("Display name", ""));
+                items.Add(new Prompt.Item("Password (8 or more characters)", "", true));
+                items.Add(new Prompt.Item("Repeat password", "", true));
+                var a = Prompt.Show(this, "Sign up", null, items.ToArray());
+                if (a == null) return;
+                var at = mode == "invite" ? 1 : 0;
+                var invite = mode == "invite" ? a[0].Trim() : null;
+                var name = a[at].Trim(); var shown = a[at + 1].Trim(); var password = a[at + 2];
+                if (name.Length == 0 || password.Length < 8) { SetStatus("A username and a password of 8 or more characters are needed.", true); return; }
+                if (password != a[at + 3]) { SetStatus("The two passwords are not the same.", true); return; }
+                SetBusy(true, "Creating your account...");
+                try { await Account.Session.Api.RegisterAsync(invite, name, shown.Length == 0 ? name : shown, password).ConfigureAwait(true); }
+                finally { SetBusy(false, null); }
+                Username.Text = name;
+                await SignInWithPasswordAsync(name, password, null).ConfigureAwait(true);
+            }
+            catch (Exception ex) { SetStatus(Describe(ex), true); }
+        }
 
         private void OnForgotPasswordClick(object sender, MouseButtonEventArgs e) { Open("https://account.live.com/password/reset"); }
 

@@ -22,7 +22,7 @@ namespace HearthLiveMessenger.App
             };
             var panel = new StackPanel { Margin = new Thickness(16, 14, 16, 14) };
             panel.Children.Add(new TextBlock { Text = title, FontSize = 18, Foreground = (Brush)new BrushConverter().ConvertFromString("#355A88"), Margin = new Thickness(0, 0, 0, 6) });
-            panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), Foreground = (Brush)new BrushConverter().ConvertFromString("#333333") });
+            if (!string.IsNullOrEmpty(message)) panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), Foreground = (Brush)new BrushConverter().ConvertFromString("#333333") });
             var boxes = new Control[items.Length];
             for (var i = 0; i < items.Length; i++)
             {

@@ -40,6 +40,7 @@ namespace HearthLiveMessenger.App.Infrastructure
         public event Action RestoreRequested;
         public event Action ExitRequested;
         public event Action OptionsRequested;
+        public event Action<string> StatusRequested;
 
         private ContextMenuStrip BuildMenu()
         {
@@ -48,6 +49,19 @@ namespace HearthLiveMessenger.App.Infrastructure
             open.Font = new Font(open.Font, System.Drawing.FontStyle.Bold);
             open.Click += (s, e) => RestoreRequested?.Invoke();
             menu.Items.Add(open);
+            var status = new ToolStripMenuItem("Status");
+            foreach (var choice in new[] { Tuple.Create("Available", Core.PresenceStatus.Online), Tuple.Create("Busy", Core.PresenceStatus.Busy), Tuple.Create("Away", Core.PresenceStatus.Away), Tuple.Create("Appear offline", Core.PresenceStatus.Invisible) })
+            {
+                var value = choice.Item2;
+                var item = new ToolStripMenuItem(choice.Item1);
+                item.Click += (s, e) => StatusRequested?.Invoke(value);
+                status.DropDownItems.Add(item);
+            }
+            menu.Items.Add(status);
+            var mute = new ToolStripMenuItem("Mute sounds") { CheckOnClick = true };
+            mute.Checked = !LocalSettings.Current.SoundsEnabled;
+            mute.Click += (s, e) => LocalSettings.Current.SoundsEnabled = !mute.Checked;
+            menu.Items.Add(mute);
             menu.Items.Add(new ToolStripSeparator());
             var options = new ToolStripMenuItem("Options...");
             options.Click += (s, e) => OptionsRequested?.Invoke();

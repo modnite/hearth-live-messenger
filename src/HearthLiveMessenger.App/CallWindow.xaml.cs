@@ -41,13 +41,14 @@ namespace HearthLiveMessenger.App
         private System.Windows.Threading.DispatcherTimer _stateTimer;
         private Action<int> _onRealtimeReopened;
 
-        public CallWindow(HearthAccount account, Room room, string title, bool incoming, string callerName)
+        public CallWindow(HearthAccount account, Room room, string title, bool incoming, string callerName, bool camera = true)
         {
             if (account == null) throw new ArgumentNullException("account");
             if (room == null) throw new ArgumentNullException("room");
 
             InitializeComponent();
             _account = account;
+            _cameraOn = camera;
             _room = room;
             _title = string.IsNullOrWhiteSpace(title) ? "Call" : title;
             _incoming = incoming;
@@ -198,8 +199,8 @@ namespace HearthLiveMessenger.App
             // Buttons say what is really happening, not what was last clicked.
             _micOn = local.Mic;
             _cameraOn = local.Cam;
-            MicButton.Content = _micOn ? "Mic on" : "Mic off";
-            CameraButton.Content = _cameraOn ? "Camera on" : "Camera off";
+            MicButton.Content = _micOn ? "Mute" : "Unmute";
+            CameraButton.Content = _cameraOn ? "Camera" : "Camera off";
             if (_mediaJoined && local.Mic && !local.MicLive) AudioHint.Text = "Your microphone stopped; reconnecting it...";
             else if (AudioHint.Text.StartsWith("Your microphone stopped", StringComparison.Ordinal)) AudioHint.Text = string.Empty;
             SendCallState();
@@ -347,7 +348,7 @@ namespace HearthLiveMessenger.App
         private async void OnCamera(object sender, RoutedEventArgs e)
         {
             _cameraOn = !_cameraOn;
-            CameraButton.Content = _cameraOn ? "Camera on" : "Camera off";
+            CameraButton.Content = _cameraOn ? "Camera" : "Camera off";
             // The page answers with what really happened (a camera can be missing or busy).
             if (_media != null) await _media.SetCameraAsync(_cameraOn).ConfigureAwait(true);
         }
@@ -355,7 +356,7 @@ namespace HearthLiveMessenger.App
         private async void OnMic(object sender, RoutedEventArgs e)
         {
             _micOn = !_micOn;
-            MicButton.Content = _micOn ? "Mic on" : "Mic off";
+            MicButton.Content = _micOn ? "Mute" : "Unmute";
             if (_media != null) await _media.SetMicAsync(_micOn).ConfigureAwait(true);
             SendCallState();
         }
@@ -364,8 +365,39 @@ namespace HearthLiveMessenger.App
         {
             _focusLayout = !_focusLayout;
             LayoutButton.Content = _focusLayout ? "Focus" : "Tile";
+            FocusBox.Visibility = _focusLayout ? Visibility.Visible : Visibility.Collapsed;
             var focusId = _focusLayout ? SelectedId(FocusBox) : null;
             if (_media != null) await _media.SetLayoutAsync(_focusLayout ? "focus" : "tile", focusId).ConfigureAwait(true);
+        }
+
+        private bool _sharing;
+
+        private async void OnShare(object sender, RoutedEventArgs e)
+        {
+            _sharing = !_sharing;
+            ShareButton.Content = _sharing ? "Stop sharing" : "Share";
+            if (_media != null) await _media.SetScreenAsync(_sharing).ConfigureAwait(true);
+        }
+
+        private async void OnDevices(object sender, RoutedEventArgs e)
+        {
+            if (_media == null) return;
+            var list = await _media.DevicesAsync().ConfigureAwait(true);
+            if (list == null || list.Count == 0) return;
+            var menu = new ContextMenu { PlacementTarget = DevicesButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            foreach (var kind in new[] { Tuple.Create("audioinput", "Microphone"), Tuple.Create("videoinput", "Camera"), Tuple.Create("audiooutput", "Speakers") })
+            {
+                var group = new MenuItem { Header = kind.Item2 };
+                foreach (var device in list.Where(d => d.Kind == kind.Item1))
+                {
+                    var chosen = device;
+                    var item = new MenuItem { Header = string.IsNullOrEmpty(chosen.Label) ? "Default" : chosen.Label };
+                    item.Click += async (s, a) => await _media.UseDeviceAsync(chosen.Kind, chosen.Id).ConfigureAwait(true);
+                    group.Items.Add(item);
+                }
+                if (group.Items.Count > 0) menu.Items.Add(group);
+            }
+            menu.IsOpen = true;
         }
 
         private async void OnMuteParticipant(object sender, RoutedEventArgs e)

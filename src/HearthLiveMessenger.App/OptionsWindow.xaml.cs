@@ -209,8 +209,8 @@ namespace HearthLiveMessenger.App
         {
             return new Border
             {
-                Background = Brush(server ? "#E6F2F9" : "#FFF0D6"), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 1, 7, 1), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = text, FontSize = 10.5, Foreground = Brush(server ? "#355A88" : "#7A4B00") },
+                Background = Brush(server || text == "skin" ? "#E6F2F9" : "#FFF0D6"), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 1, 7, 1), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = text, FontSize = 10.5, Foreground = Brush(server || text == "skin" ? "#355A88" : "#7A4B00") },
             };
         }
 
@@ -546,16 +546,101 @@ namespace HearthLiveMessenger.App
 
         private void AppearancePage(StackPanel host)
         {
-            host.Children.Add(Group("Skin",
-                Note("Hearth is the approved sky look. More skins arrive with their own packs; the choice is kept per PC.")));
+            var picks = new WrapPanel();
+            Action paint = null;
+            var chosen = _settings.Skin;
+            Action<string> choose = name => { chosen = name; if (paint != null) paint(); };
+            Action build = () =>
+            {
+                picks.Children.Clear();
+                foreach (var pack in SkinPack.All())
+                {
+                    var p = pack;
+                    var swatch = new Border
+                    {
+                        Width = 128, Height = 58, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 12, 0), Cursor = Cursors.Hand,
+                        BorderThickness = new Thickness(2), BorderBrush = string.Equals(chosen, p.Name, StringComparison.OrdinalIgnoreCase) ? Brush("#3C7FB1") : Brushes.Transparent,
+                        Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(p.Sky(0), 0), new GradientStop(p.Sky(1), 0.5), new GradientStop(SkinPack.C(p.Window, "#FFFFFF"), 1) }, 90),
+                    };
+                    swatch.MouseLeftButtonUp += (s, e) => choose(p.Name);
+                    var cell = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+                    cell.Children.Add(swatch);
+                    cell.Children.Add(new TextBlock { Text = p.Name + (string.Equals(chosen, p.Name, StringComparison.OrdinalIgnoreCase) ? " (selected)" : ""), Margin = new Thickness(2, 3, 0, 0) });
+                    picks.Children.Add(cell);
+                }
+            };
+            paint = build; build();
+            _apply.Add(() => _settings.Skin = chosen);
+
+            var import = Btn("Import skin…", (s, e) =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Skin (*.json)|*.json" };
+                if (dialog.ShowDialog(this) != true) return;
+                try
+                {
+                    var text = System.IO.File.ReadAllText(dialog.FileName);
+                    var pack = Newtonsoft.Json.JsonConvert.DeserializeObject<SkinPack>(text);
+                    if (pack == null || string.IsNullOrWhiteSpace(pack.Name)) throw new InvalidOperationException("The file has no skin name.");
+                    _settings.AddSkinPack(text); chosen = pack.Name; build();
+                }
+                catch (Exception ex) { MessageDialog.Confirm(this, "That skin could not be read", ex.Message, "OK", "Close"); }
+            });
+            var export = Btn("Export skin…", (s, e) =>
+            {
+                var pack = SkinPack.All().Reverse().FirstOrDefault(p => string.Equals(p.Name, chosen, StringComparison.OrdinalIgnoreCase)) ?? SkinPack.Hearth;
+                var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Skin (*.json)|*.json", FileName = pack.Name + ".json" };
+                if (dialog.ShowDialog(this) == true) System.IO.File.WriteAllText(dialog.FileName, Newtonsoft.Json.JsonConvert.SerializeObject(pack, Newtonsoft.Json.Formatting.Indented));
+            });
+            host.Children.Add(Group("Skin", picks, Row(null, import, export)));
+
             var density = new ComboBox { Width = 150, Height = 22 };
             density.Items.Add("Comfortable (24 px)"); density.Items.Add("Compact (20 px)");
             density.SelectedIndex = _settings.CompactList ? 1 : 0;
             _apply.Add(() => _settings.CompactList = density.SelectedIndex == 1);
-            host.Children.Add(Group("Details",
+
+            var accent = Field(_settings.Accent ?? "", 90);
+            var accentSwatch = new Border { Width = 20, Height = 20, BorderBrush = Brush("#8FB6CC"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            Action showAccent = () =>
+            {
+                try { accentSwatch.Background = string.IsNullOrWhiteSpace(accent.Text) ? Brush("#349CCD") : Brush(accent.Text.Trim()); } catch (Exception) { }
+            };
+            accent.TextChanged += (s, e) => showAccent(); showAccent();
+            _apply.Add(() =>
+            {
+                var t = accent.Text.Trim();
+                try { if (t.Length > 0) Brush(t); _settings.Accent = t.Length == 0 ? null : t; } catch (Exception) { }
+            });
+
+            var wallpaper = new ComboBox { Width = 150, Height = 22 };
+            wallpaper.Items.Add("Sky wash"); wallpaper.Items.Add("Plain"); wallpaper.Items.Add("Picture");
+            var picture = _settings.Wallpaper != "sky" && _settings.Wallpaper != "none" ? _settings.Wallpaper : null;
+            wallpaper.SelectedIndex = _settings.Wallpaper == "sky" ? 0 : _settings.Wallpaper == "none" ? 1 : 2;
+            var chooseWall = Btn("Choose picture…", (s, e) =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp" };
+                if (dialog.ShowDialog(this) == true) { picture = dialog.FileName; wallpaper.SelectedIndex = 2; }
+            });
+            _apply.Add(() => _settings.Wallpaper = wallpaper.SelectedIndex == 0 ? "sky" : wallpaper.SelectedIndex == 1 ? "none" : (picture ?? "sky"));
+
+            var size = new ComboBox { Width = 150, Height = 22 };
+            foreach (var pct in new[] { 80, 90, 100, 110, 125, 150 }) size.Items.Add(pct + "%");
+            size.SelectedItem = _settings.TextScale + "%";
+            if (size.SelectedIndex < 0) size.SelectedItem = "100%";
+            _apply.Add(() => { int v; if (size.SelectedItem != null && int.TryParse(size.SelectedItem.ToString().TrimEnd('%'), out v)) _settings.TextScale = v; });
+
+            var reset = Btn("Follow the skin again", (s, e) => { accent.Text = ""; wallpaper.SelectedIndex = 0; });
+            reset.HorizontalAlignment = HorizontalAlignment.Left;
+
+            host.Children.Add(Group("Details (start from the skin; yours wins)",
+                Check("Chat bubbles", _settings.Bubbles, v => _settings.Bubbles = v, "skin"),
+                Check("\u201cname says:\u201d lines", _settings.SaysLines, v => _settings.SaysLines = v, "skin"),
+                Check("Framed picture tiles with presence ring", _settings.FramedTiles, v => _settings.FramedTiles = v, "skin"),
                 Check("Show the connection line at the bottom of the list", !_settings.HideConnection, v => _settings.HideConnection = !v, DeviceTag),
-                Row("List density", density, Tag(DeviceTag, false)),
-                Note("Compact fits more contacts in the list. It applies the next time the contact list is drawn.")));
+                Row("List density", density),
+                Row("Accent colour", accentSwatch, accent),
+                Row("Wallpaper", wallpaper, chooseWall),
+                Row("Text size", size),
+                reset));
         }
 
         // ------------------------------------------------------------------ 9. Server

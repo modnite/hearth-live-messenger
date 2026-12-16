@@ -3,119 +3,60 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
-using HearthLiveMessenger.App.Rendering;
 
 namespace HearthLiveMessenger.App
 {
-    /// <summary>
-    /// The client's status dropdown, on its baked plate. Only the rows this client
-    /// can act on are live: the four presence choices and "Sign out".
-    /// </summary>
+    /// <summary>The status dropdown of the design: four presence choices with their coloured squares, then Sign out.</summary>
     internal sealed class StatusMenuWindow : Window
     {
         private static readonly string[] Labels = { "Available", "Busy", "Away", "Appear offline" };
-        private static readonly string[] Statuses =
-        {
-            Core.PresenceStatus.Online,
-            Core.PresenceStatus.Busy,
-            Core.PresenceStatus.Away,
-            Core.PresenceStatus.Invisible,
-        };
-
-        // Ink tops measured from the capture; rows are 18-19 px apart.
-        private static readonly double[] InkTops = { 5, 23, 42, 59 };
+        private static readonly string[] Statuses = { Core.PresenceStatus.Online, Core.PresenceStatus.Busy, Core.PresenceStatus.Away, Core.PresenceStatus.Invisible };
+        private static readonly string[] Colours = { "#3FB53F", "#D33333", "#E9A31A", "#9A9A9A" };
 
         private bool _closed;
 
-        public StatusMenuWindow()
+        public StatusMenuWindow(string current = null)
         {
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             SizeToContent = SizeToContent.WidthAndHeight;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            AllowsTransparency = false;
             Background = Brushes.White;
+            FontFamily = new FontFamily("Segoe UI");
+            FontSize = 12;
 
-            var canvas = new Canvas { Width = 282, Height = 108 };
-            var plate = AppImages.Load("Assets/status-menu.png");
-            if (plate != null)
-            {
-                canvas.Children.Add(new Image
-                {
-                    Source = plate,
-                    Width = 282,
-                    Height = 108,
-                    Stretch = Stretch.None,
-                });
-            }
-
+            var list = new StackPanel { Width = 220, Margin = new Thickness(4) };
             for (var i = 0; i < Labels.Length; i++)
             {
-                var label = new GdiText
-                {
-                    Text = Labels[i],
-                    FontSize = 12,
-                    Foreground = Color.FromRgb(0x33, 0x33, 0x33),
-                    Background = Color.FromRgb(0xF2, 0xF4, 0xF6),
-                };
-                Canvas.SetLeft(label, 29);
-                Canvas.SetTop(label, InkTops[i]);
-                canvas.Children.Add(label);
+                var status = Statuses[i];
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Height = 24, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+                row.Children.Add(new System.Windows.Shapes.Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Margin = new Thickness(12, 0, 10, 0), Fill = (Brush)new BrushConverter().ConvertFromString(Colours[i]), VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new TextBlock { Text = Labels[i] + (status == current ? "  ✓" : ""), VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)) });
+                Hover(row);
+                row.MouseLeftButtonUp += (s, e) => { e.Handled = true; var h = PresenceChosen; if (h != null) h(status); CloseOnce(); };
+                list.Children.Add(row);
             }
+            list.Children.Add(new Separator { Margin = new Thickness(0, 3, 0, 3), Background = new SolidColorBrush(Color.FromRgb(0xD8, 0xE8, 0xF0)) });
+            var signOut = new StackPanel { Orientation = Orientation.Horizontal, Height = 24, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+            signOut.Children.Add(new TextBlock { Text = "Sign out from here", Margin = new Thickness(32, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)) });
+            Hover(signOut);
+            signOut.MouseLeftButtonUp += (s, e) => { e.Handled = true; var h = SignOutChosen; if (h != null) h(); CloseOnce(); };
+            list.Children.Add(signOut);
 
-            canvas.Children.Add(new GdiText
-            {
-                Text = "Sign out from here (" + Environment.MachineName + ")",
-                FontSize = 12,
-                Foreground = Color.FromRgb(0x33, 0x33, 0x33),
-                Background = Color.FromRgb(0xF2, 0xF4, 0xF6),
-            });
-            Canvas.SetLeft(canvas.Children[canvas.Children.Count - 1], 29);
-            Canvas.SetTop(canvas.Children[canvas.Children.Count - 1], 86);
-
-            // Hit areas, 18-20 px tall, over each row.
-            AddHit(canvas, 2, 22, 0);
-            AddHit(canvas, 2, 22, 1);
-            AddHit(canvas, 2, 22, 2);
-            AddHit(canvas, 2, 22, 3);
-            AddHit(canvas, 2, 26, 4);
-
-            Content = canvas;
+            Content = new Border { BorderBrush = new SolidColorBrush(Color.FromRgb(0x9B, 0xB7, 0xC7)), BorderThickness = new Thickness(1), Child = list };
             Deactivated += (s, e) => CloseOnce();
         }
 
         public event Action<string> PresenceChosen;
         public event Action SignOutChosen;
 
-        private void AddHit(Canvas canvas, double left, double top, int index)
+        private static void Hover(Panel row)
         {
-            var hit = new Rectangle
-            {
-                Width = 276,
-                Height = top,
-                Fill = Brushes.Transparent,
-                Cursor = Cursors.Hand,
-            };
-            hit.MouseLeftButtonUp += (s, e) =>
-            {
-                e.Handled = true;
-                if (index < Statuses.Length) PresenceChosen?.Invoke(Statuses[index]);
-                else SignOutChosen?.Invoke();
-                CloseOnce();
-            };
-
-            // Rows are laid out by stacking: the first four are 22 px apart from
-            // y=2, the sign-out row starts at 82.
-            var y = index < 4 ? 2 + index * 19.5 : 82.0;
-            Canvas.SetLeft(hit, left);
-            Canvas.SetTop(hit, y);
-            canvas.Children.Add(hit);
+            row.MouseEnter += (s, e) => row.Background = new LinearGradientBrush(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90);
+            row.MouseLeave += (s, e) => row.Background = Brushes.Transparent;
         }
 
-        /// <summary>Close once: the deactivate path and the row click race.</summary>
         private void CloseOnce()
         {
             if (_closed) return;

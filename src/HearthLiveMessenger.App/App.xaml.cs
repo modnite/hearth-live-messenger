@@ -37,6 +37,17 @@ namespace HearthLiveMessenger.App
                         DateTime.Now.ToString("s") + " unhandled: " + args.Exception + Environment.NewLine);
                 }
                 catch (Exception) { }
+                try
+                {
+                    if (LocalSettings.Current.CrashReports && _account != null && _account.IsAuthenticated)
+                        _ = _account.Session.Api.SendCrashReportAsync(new
+                        {
+                            source = "hlm", kind = "crash", appVersion = typeof(App).Assembly.GetName().Version.ToString(), platform = "windows " + Environment.OSVersion.Version,
+                            device = Environment.MachineName.Length > 0 ? "pc" : "pc", message = args.Exception.Message, stack = args.Exception.ToString(),
+                            at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        });
+                }
+                catch (Exception) { }
                 args.Handled = true;
             };
 
@@ -165,6 +176,7 @@ namespace HearthLiveMessenger.App
             tray.RestoreRequested += RestoreWindow;
             tray.ExitRequested += ExitApplication;
             tray.OptionsRequested += () => { RestoreWindow(); _window.ShowOptions(); };
+            tray.StatusRequested += status => _window.SetPresenceFromTray(status);
             return tray;
         }
 
@@ -184,6 +196,12 @@ namespace HearthLiveMessenger.App
             {
                 return null;
             }
+        }
+
+        internal void OpenOptionsFromToast()
+        {
+            RestoreWindow();
+            if (_window != null) _window.ShowOptions();
         }
 
         private void OnHiddenToTray()

@@ -60,6 +60,15 @@ namespace HearthLiveMessenger.App
             Opened?.Invoke();
         }
 
+        private void OnToastOptions(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            _timer.Stop();
+            Close();
+            var app = Application.Current as App;
+            if (app != null) app.OpenOptionsFromToast();
+        }
+
         private void OnClose(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             e.Handled = true;

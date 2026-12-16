@@ -644,6 +644,28 @@
     }).then(function () { syncTiles(); postLocal(); });
   }
 
+  function setScreen(on) {
+    if (!room) return Promise.resolve();
+    return Promise.resolve(room.localParticipant.setScreenShareEnabled(!!on)).catch(function (e) {
+      post({ type: 'error', message: 'Screen share unavailable: ' + e.message, fatal: false });
+    }).then(function () { syncTiles(); });
+  }
+
+  function devices() {
+    var md = navigator.mediaDevices;
+    if (!md || !md.enumerateDevices) { post({ type: 'devices', list: [] }); return; }
+    md.enumerateDevices().then(function (all) {
+      post({ type: 'devices', list: all.map(function (d) { return { kind: d.kind, id: d.deviceId, label: d.label }; }) });
+    }, function () { post({ type: 'devices', list: [] }); });
+  }
+
+  function useDevice(kind, id) {
+    if (!room) return Promise.resolve();
+    return Promise.resolve(room.switchActiveDevice(kind, id)).catch(function (e) {
+      post({ type: 'error', message: 'Could not switch device: ' + e.message, fatal: false });
+    });
+  }
+
   function setMuted(identity, on) {
     if (on) mutedForMe.add(identity); else mutedForMe.delete(identity);
     reconcileAudio();
@@ -683,6 +705,9 @@
     setCamera: setCamera,
     setMic: setMic,
     setMuted: setMuted,
+    setScreen: setScreen,
+    devices: devices,
+    useDevice: useDevice,
     setLayout: setLayout,
     resumeAudio: resumeAudio,
     leave: leave,

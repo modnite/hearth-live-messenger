@@ -29,6 +29,12 @@ namespace HearthLiveMessenger.App.Infrastructure
             [JsonProperty("crashReports")] public bool CrashReports { get; set; }
             [JsonProperty("cameraOffInCalls")] public bool CameraOffInCalls { get; set; }
             [JsonProperty("skin")] public string Skin { get; set; } = "Hearth";
+            [JsonProperty("skinPacks")] public System.Collections.Generic.List<string> SkinPacks { get; set; } = new System.Collections.Generic.List<string>();
+            [JsonProperty("bubbles")] public bool Bubbles { get; set; } = true;
+            [JsonProperty("saysLines")] public bool SaysLines { get; set; } = true;
+            [JsonProperty("framedTiles")] public bool FramedTiles { get; set; } = true;
+            [JsonProperty("accent")] public string Accent { get; set; }
+            [JsonProperty("wallpaper")] public string Wallpaper { get; set; } = "sky";
             [JsonProperty("favorites")] public System.Collections.Generic.List<string> Favorites { get; set; } = new System.Collections.Generic.List<string>();
         }
 
@@ -122,6 +128,14 @@ namespace HearthLiveMessenger.App.Infrastructure
             if (on) _state.Favorites.Add(userId);
             Save();
         }
+
+        public System.Collections.Generic.List<string> SkinPacks { get { return _state.SkinPacks ?? (_state.SkinPacks = new System.Collections.Generic.List<string>()); } }
+        public void AddSkinPack(string json) { SkinPacks.Add(json); Save(); }
+        public bool Bubbles { get { return _state.Bubbles; } set { _state.Bubbles = value; Save(); } }
+        public bool SaysLines { get { return _state.SaysLines; } set { _state.SaysLines = value; Save(); } }
+        public bool FramedTiles { get { return _state.FramedTiles; } set { _state.FramedTiles = value; Save(); } }
+        public string Accent { get { return _state.Accent; } set { _state.Accent = value; Save(); } }
+        public string Wallpaper { get { return _state.Wallpaper ?? "sky"; } set { _state.Wallpaper = value; Save(); } }
 
         public string Skin { get { return _state.Skin ?? "Hearth"; } set { _state.Skin = value; Save(); } }
 

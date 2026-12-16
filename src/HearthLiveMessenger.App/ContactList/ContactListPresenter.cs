@@ -22,6 +22,8 @@ namespace HearthLiveMessenger.App.ContactList
     /// </summary>
     internal sealed class ContactListPresenter
     {
+        private static double RowH { get { return Infrastructure.LocalSettings.Current.CompactList ? 20 : 24; } }
+
         private static readonly Color SectionColor = Color.FromRgb(0x35, 0x5A, 0x88);
         private static readonly Color NameColor = Color.FromRgb(0x33, 0x33, 0x33);
         private static readonly Color SelectionBorder = Color.FromRgb(0x9A, 0xDF, 0xFE);
@@ -330,7 +332,7 @@ namespace HearthLiveMessenger.App.ContactList
 
             var row = new Grid
             {
-                Height = 20,
+                Height = RowH,
                 Background = selected
                     ? (Brush)new LinearGradientBrush(
                         Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90)
@@ -435,7 +437,7 @@ namespace HearthLiveMessenger.App.ContactList
                 .Where(m => m != null && m.Id != selfId)
                 .OrderBy(m => m.DisplayName ?? m.Username, StringComparer.CurrentCultureIgnoreCase))
             {
-                var row = new Grid { Height = 20 };
+                var row = new Grid { Height = RowH };
 
                 var memberStatus = string.IsNullOrEmpty(member.Status) ? PresenceStatus.Offline : member.Status;
                 row.Children.Add(new System.Windows.Controls.Image
@@ -471,7 +473,7 @@ namespace HearthLiveMessenger.App.ContactList
 
             var row = new Grid
             {
-                Height = 20,
+                Height = RowH,
                 Background = selected
                     ? (Brush)new LinearGradientBrush(
                         Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90)
@@ -588,7 +590,7 @@ namespace HearthLiveMessenger.App.ContactList
 
         private Grid RequestRow(HearthUser user)
         {
-            var row = new Grid { Height = 20 };
+            var row = new Grid { Height = RowH };
             row.Children.Add(new System.Windows.Controls.Image
             {
                 Source = HearthLiveMessenger.App.Rendering.AppImages.Load("Assets/presence-offline.png"), Width = 12, Height = 12,
@@ -624,7 +626,7 @@ namespace HearthLiveMessenger.App.ContactList
 
         private FrameworkElement BuildArchiveRow()
         {
-            var row = new Grid { Height = 20, Cursor = Cursors.Hand };
+            var row = new Grid { Height = RowH, Cursor = Cursors.Hand };
             row.Children.Add(new GdiText
             {
                 Text = "Archive", FontSize = 12, Foreground = NameColor, Background = Colors.White,
@@ -657,7 +659,7 @@ namespace HearthLiveMessenger.App.ContactList
                 foreach (var call in calls)
                 {
                     var room = _everyRoom.FirstOrDefault(r => r.Id == call.RoomId);
-                    var row = new Grid { Height = 20 };
+                    var row = new Grid { Height = RowH };
                     row.Children.Add(new GdiText
                     {
                         Text = room == null ? "A call" : RoomTitle(room, me), FontSize = 12, Foreground = NameColor, Background = Colors.White,
@@ -689,7 +691,7 @@ namespace HearthLiveMessenger.App.ContactList
         /// <summary>A plain row for the Rooms and Archive views: double-click opens, and an archived room has a Restore link.</summary>
         private FrameworkElement BuildRoomLine(Room room, string me, bool archived)
         {
-            var row = new Grid { Height = 20, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            var row = new Grid { Height = RowH, Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.Children.Add(new GdiText
             {
                 Text = RoomTitle(room, me), FontSize = 12, Foreground = NameColor, Background = Colors.White,

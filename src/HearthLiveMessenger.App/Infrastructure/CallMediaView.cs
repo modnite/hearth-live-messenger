@@ -171,6 +171,14 @@ namespace HearthLiveMessenger.App.Infrastructure
                             MicLive = Flag(message["micLive"]),
                         });
                         break;
+                    case "devices":
+                        var found = new List<Device>();
+                        var rows = message["list"] as JArray;
+                        if (rows != null)
+                            foreach (var row in rows)
+                                found.Add(new Device { Kind = (string)row["kind"], Id = (string)row["id"], Label = (string)row["label"] });
+                        if (_devices != null) _devices.TrySetResult(found);
+                        break;
                     case "connection":
                         ConnectionChanged?.Invoke((string)message["state"]);
                         break;
@@ -253,6 +261,30 @@ namespace HearthLiveMessenger.App.Infrastructure
         public Task ResumeAudioAsync() { return InvokeAsync("resumeAudio()"); }
 
         public Task SetCameraAsync(bool on) { return InvokeAsync("setCamera(" + (on ? "true" : "false") + ")"); }
+
+        public sealed class Device
+        {
+            public string Kind { get; set; }
+            public string Id { get; set; }
+            public string Label { get; set; }
+        }
+
+        private TaskCompletionSource<List<Device>> _devices;
+
+        public Task SetScreenAsync(bool on) { return InvokeAsync("setScreen(" + (on ? "true" : "false") + ")"); }
+
+        public async Task<List<Device>> DevicesAsync()
+        {
+            _devices = new TaskCompletionSource<List<Device>>();
+            await InvokeAsync("devices()").ConfigureAwait(true);
+            var done = await Task.WhenAny(_devices.Task, Task.Delay(3000)).ConfigureAwait(true);
+            return done == _devices.Task ? _devices.Task.Result : null;
+        }
+
+        public Task UseDeviceAsync(string kind, string id)
+        {
+            return InvokeAsync("useDevice(" + JsonConvert.SerializeObject(kind) + "," + JsonConvert.SerializeObject(id) + ")");
+        }
 
         public Task SetMicAsync(bool on) { return InvokeAsync("setMic(" + (on ? "true" : "false") + ")"); }
 
