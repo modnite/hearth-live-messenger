@@ -145,7 +145,9 @@ namespace HearthLiveMessenger.App
             {
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(6, 4, 6, 8),
+                Padding = new Thickness(6, 4, 4, 4),
+                // Clear of the rounded corner, which would cut the scroll bar's end.
+                Margin = new Thickness(0, 0, 3, 7),
             };
 
             var dock = new DockPanel();
@@ -440,12 +442,12 @@ namespace HearthLiveMessenger.App
 
         private UIElement StickerCell(Sticker sticker)
         {
-            var picture = new AnimatedPicture { Width = 58, Height = 58 };
+            var picture = new AnimatedPicture { Width = 56, Height = 56 };
             _ = LoadAsync(picture, sticker.Thumb);
             var cell = new Border
             {
-                Width = 71,
-                Height = 71,
+                Width = 69,
+                Height = 69,
                 Margin = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Background = Brushes.Transparent,
@@ -468,8 +470,8 @@ namespace HearthLiveMessenger.App
         private Border GifCell(GifItem gif, bool sticker)
         {
             var preview = gif.Preview ?? gif.Full;
-            var width = sticker ? 71.0 : 118.0;
-            var height = sticker ? 71.0 : (preview != null && preview.Width > 0 ? Math.Min(160, Math.Max(60, width * preview.Height / preview.Width)) : 90);
+            var width = sticker ? 69.0 : 116.0;
+            var height = sticker ? 69.0 : (preview != null && preview.Width > 0 ? Math.Min(160, Math.Max(60, width * preview.Height / preview.Width)) : 90);
             var picture = new AnimatedPicture { Width = width - 6, Height = height - 6, Stretch = sticker ? Stretch.Uniform : Stretch.UniformToFill };
             _ = LoadAsync(picture, preview == null ? null : preview.Url);
             var cell = new Border

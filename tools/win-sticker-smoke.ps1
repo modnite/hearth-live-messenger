@@ -4,6 +4,9 @@
 param([string]$Bin, [string]$Packs, [string]$Out)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+# PowerShell does not read the app's .exe.config, so resolve the client's own copies (SkiaSharp needs them).
+Add-Type -TypeDefinition 'using System;using System.IO;using System.Reflection;public static class BinResolver{public static void On(string bin){AppDomain.CurrentDomain.AssemblyResolve+=(s,e)=>{var f=Path.Combine(bin,new AssemblyName(e.Name).Name+".dll");return File.Exists(f)?Assembly.LoadFrom(f):null;};}}'
+[BinResolver]::On($Bin)
 $app  = [Reflection.Assembly]::LoadFrom((Join-Path $Bin 'HearthLiveMessenger.exe'))
 $core = [Reflection.Assembly]::LoadFrom((Join-Path $Bin 'HearthLiveMessenger.Core.dll'))
 [void][Reflection.Assembly]::LoadFrom((Join-Path $Bin 'Newtonsoft.Json.dll'))
@@ -15,7 +18,7 @@ $svc = [HearthLiveMessenger.Core.StickerService]::For($api)
 $cache = $svc.GetType().GetField('_bytes', $flags).GetValue($svc)
 
 # Two packs from the folders, every picture served from the cache under a fake path.
-$packs = @()
+$packList = @()
 foreach ($id in 'noto-faces', 'neofox') {
   $files = Get-ChildItem (Join-Path $Packs $id) -File | Where-Object { $_.Extension -in '.webp', '.png', '.gif' } | Select-Object -First 15
   $stickers = @()
@@ -26,9 +29,9 @@ foreach ($id in 'noto-faces', 'neofox') {
     $cache[$url] = [IO.File]::ReadAllBytes($f.FullName)
     $stickers += @{ id = "$id$n".PadRight(10, 'x'); emoji = ''; keywords = $f.BaseName; thumb = $url; url = $url }
   }
-  $packs += @{ id = $id; title = $id; author = 'test'; licence = 'test'; cover = $stickers[0]; stickers = $stickers }
+  $packList += @{ id = $id; title = $id; author = 'test'; licence = 'test'; cover = $stickers[0]; stickers = $stickers }
 }
-$json = @{ rev = 1; packs = $packs; favourites = @(); recents = @($packs[0].stickers[0..5]); mine = @() } | ConvertTo-Json -Depth 6
+$json = @{ rev = 1; packs = $packList; favourites = @(); recents = @($packList[0].stickers[0..5]); mine = @() } | ConvertTo-Json -Depth 6
 $state = [Newtonsoft.Json.JsonConvert]::DeserializeObject($json, [HearthLiveMessenger.Core.StickerState])
 $svc.GetType().GetField('_state', $flags).SetValue($svc, $state)
 $svc.GetType().GetProperty('Loaded').SetValue($svc, $true)
@@ -36,6 +39,7 @@ $svc.GetType().GetProperty('Loaded').SetValue($svc, $true)
 $pickerType = $app.GetType('HearthLiveMessenger.App.StickerPicker')
 $onSticker = [Action[HearthLiveMessenger.Core.Sticker]] { param($s) }
 $onGif = [Action[HearthLiveMessenger.Core.GifItem]] { param($g) }
+[System.Threading.SynchronizationContext]::SetSynchronizationContext((New-Object System.Windows.Threading.DispatcherSynchronizationContext ([System.Windows.Threading.Dispatcher]::CurrentDispatcher)))
 $picker = [Activator]::CreateInstance($pickerType, $flags, $null, @($svc, $onSticker, $onGif), $null)
 
 $window = New-Object System.Windows.Window
@@ -55,7 +59,7 @@ function Pump([int]$ms) {
   }
 }
 function Shot([string]$name) {
-  $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap 800, 736, 192, 192, ([System.Windows.Media.PixelFormats]::Pbgra32)
+  $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap 880, 840, 192, 192, ([System.Windows.Media.PixelFormats]::Pbgra32)
   $rtb.Render($picker)
   $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
   $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
@@ -71,7 +75,7 @@ $pickerType.GetMethod('ShowShelf', $flags).Invoke($picker, @('neofox'))
 Pump 2000
 [void](Shot 'win-stickers-neofox.png')
 $pickerType.GetMethod('ShowShelf', $flags).Invoke($picker, @('packs'))
-Pump 1500
+Pump 5000
 [void](Shot 'win-stickers-packs.png')
 $window.Close()
 "animated: " + ($a -ne $b)
