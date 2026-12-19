@@ -8,7 +8,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LINUX="$(dirname "$HERE")"
-VER=1.0.0
+VER=1.1.0
 NAME=hearth-live-messenger
 DIST="$LINUX/dist"
 WORK="$(mktemp -d)"
