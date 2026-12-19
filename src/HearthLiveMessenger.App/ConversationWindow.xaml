@@ -162,6 +162,19 @@
           </Style>
         </Rectangle.Style>
       </Rectangle>
+      <Rectangle x:Name="StickerHit" Canvas.Left="224" Canvas.Top="34" Width="26" Height="23" Fill="Transparent"
+                 Cursor="Hand" MouseLeftButtonDown="OnStickerClick" ToolTip="Stickers and GIFs">
+        <Rectangle.Style>
+          <Style TargetType="Rectangle">
+            <Setter Property="Fill" Value="Transparent" />
+            <Style.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Fill" Value="#4080C8F0" />
+              </Trigger>
+            </Style.Triggers>
+          </Style>
+        </Rectangle.Style>
+      </Rectangle>
       <Rectangle x:Name="NudgeHit" Canvas.Left="250" Canvas.Top="34" Width="32" Height="23" Fill="Transparent"
                  Cursor="Hand" MouseLeftButtonDown="OnNudgeClick" ToolTip="Nudge">
         <Rectangle.Style>

@@ -17,7 +17,7 @@ namespace HearthLiveMessenger.Core
     /// Owns the hearth_session cookie, so the same instance also supplies the credential
     /// for the /ws upgrade via <see cref="SessionCookieValue"/>.
     /// </summary>
-    public sealed class HearthApiClient : IDisposable, IE2eeApi
+    public sealed partial class HearthApiClient : IDisposable, IE2eeApi
     {
         public static readonly TimeSpan JsonTimeout = TimeSpan.FromSeconds(100);
         public static readonly TimeSpan UploadTimeout = TimeSpan.FromMinutes(30);

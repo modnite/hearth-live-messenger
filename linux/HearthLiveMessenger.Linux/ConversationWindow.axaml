@@ -148,6 +148,7 @@
              Source="{ui:Art im-toolbar.png}" />
       <Canvas>
         <Rectangle x:Name="EmoticonHit" Classes="tool" Canvas.Left="180" Canvas.Top="34" Width="44" Height="23" ToolTip.Tip="Emoticons" />
+        <Rectangle x:Name="StickerHit" Classes="tool" Canvas.Left="224" Canvas.Top="34" Width="26" Height="23" ToolTip.Tip="Stickers and GIFs" />
         <Rectangle x:Name="NudgeHit" Classes="tool" Canvas.Left="250" Canvas.Top="34" Width="32" Height="23" ToolTip.Tip="Send a nudge" />
         <Rectangle x:Name="AttachHit" Classes="tool" Canvas.Left="370" Canvas.Top="34" Width="30" Height="23" ToolTip.Tip="Send a file" />
       </Canvas>
@@ -189,6 +190,9 @@
       <Rectangle x:Name="MyChevronHit" Classes="hit" ToolTip.Tip="Options" />
     </Grid>
 
+    <Popup x:Name="StickerPopup" PlacementTarget="{Binding #StickerHit}" Placement="Top"
+           HorizontalOffset="-60" VerticalOffset="-4" IsLightDismissEnabled="True"
+           x:CompileBindings="False" />
     <Popup x:Name="EmoticonPopup" PlacementTarget="{Binding #EmoticonHit}" Placement="Top"
            HorizontalOffset="-40" VerticalOffset="-4" IsLightDismissEnabled="True"
            x:CompileBindings="False" />
