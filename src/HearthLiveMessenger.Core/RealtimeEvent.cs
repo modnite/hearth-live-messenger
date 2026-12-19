@@ -35,6 +35,7 @@ namespace HearthLiveMessenger.Core
         CallAccepted,
         CallDeclined,
         CallEnd,
+        StickersChanged,
     }
 
     public sealed class RealtimeEvent
@@ -62,6 +63,7 @@ namespace HearthLiveMessenger.Core
                 { "call.accepted", RealtimeEventKind.CallAccepted },
                 { "call.declined", RealtimeEventKind.CallDeclined },
                 { "call.end", RealtimeEventKind.CallEnd },
+                { "stickers.changed", RealtimeEventKind.StickersChanged },
             };
 
         private RealtimeEvent(string type, JObject raw)

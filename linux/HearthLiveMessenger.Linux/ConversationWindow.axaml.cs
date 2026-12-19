@@ -121,13 +121,14 @@ namespace HearthLiveMessenger.App
                 }
             };
             Closing += OnClosingWindow;
-            Deactivated += (s, e) => EmoticonPopup.IsOpen = false;
+            Deactivated += (s, e) => { EmoticonPopup.IsOpen = false; StickerPopup.IsOpen = false; };
 
             Composer.TextChanged += OnComposerChanged;
             Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
 
             Click(CallHit, OnCallClick);
             Click(EmoticonHit, OnEmoticonClick);
+            Click(StickerHit, OnStickerClick);
             Click(NudgeHit, OnNudgeClick);
             Click(AttachHit, OnAttachClick);
             Click(PeerMenuHit, OnPeerMenuClick);
@@ -470,6 +471,7 @@ namespace HearthLiveMessenger.App
             ComposerShadow.Margin = new Thickness(left, 0, 18, 0);
 
             Canvas.SetLeft(EmoticonHit, 180 + inputOffset);
+            Canvas.SetLeft(StickerHit, 224 + inputOffset);
             Canvas.SetLeft(NudgeHit, 250 + inputOffset);
             Canvas.SetLeft(AttachHit, 370 + inputOffset);
 
@@ -1019,7 +1021,21 @@ namespace HearthLiveMessenger.App
             foreach (var attachment in message.Attachments)
             {
                 if (attachment == null) continue;
-                if (attachment.IsImage)
+                if (attachment.IsImage && StickerService.StickerIdFromFileName(attachment.Filename) != null)
+                {
+                    // A server sticker: no frame, a fixed size, and it plays.
+                    var sticker = new AnimatedPicture
+                    {
+                        Width = 140,
+                        Height = 140,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Margin = new Thickness(left + 19, 2, 8, 2),
+                    };
+                    var stickerAttachment = attachment;
+                    Add(sticker, message);
+                    _ = LoadStickerAsync(stickerAttachment, sticker);
+                }
+                else if (attachment.IsImage)
                 {
                     var image = new Image
                     {
@@ -1112,6 +1128,79 @@ namespace HearthLiveMessenger.App
             if (bytes < 1024) return bytes + " B";
             if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
             return (bytes / (1024.0 * 1024.0)).ToString("0.0") + " MB";
+        }
+
+        private async Task LoadStickerAsync(Attachment attachment, AnimatedPicture target)
+        {
+            try
+            {
+                var bytes = await _account.Session.DownloadAttachmentAsync(_room.Id, attachment);
+                if (!await target.SetBytesAsync(bytes)) target.IsVisible = false;
+                else ScrollToEnd();
+            }
+            catch (Exception)
+            {
+                target.IsVisible = false;
+            }
+        }
+
+        // ---------------------------------------------------------------- stickers and GIFs
+
+        private void OnStickerClick(Control anchor)
+        {
+            if (StickerPopup.IsOpen)
+            {
+                StickerPopup.IsOpen = false;
+                return;
+            }
+            var stickers = StickerService.For(_account.Session.Api);
+            StickerPopup.Child = new StickerPicker(stickers, s => _ = SendStickerAsync(stickers, s), g => _ = SendGifAsync(stickers, g));
+            StickerPopup.PlacementTarget = StickerHit;
+            StickerPopup.IsOpen = true;
+        }
+
+        private async Task SendStickerAsync(StickerService stickers, Sticker sticker)
+        {
+            StickerPopup.IsOpen = false;
+            var reply = _replyTo;
+            try
+            {
+                var sealedBytes = await stickers.SendAsync(_room.Id, sticker, reply == null ? null : reply.Id);
+                if (sealedBytes != null)
+                {
+                    // An encrypted chat: the sticker goes sealed, like any picture, under the same name.
+                    using (var stream = new MemoryStream(sealedBytes))
+                        await _account.Session.SendFileAsync(_room.Id, stream, sticker.FileName, "image/webp");
+                    await stickers.UsedAsync(sticker.Id);
+                }
+                _replyTo = null;
+                UpdateHint();
+                Sounds.Play("outgoing.wma");
+                StatusLine.Text = string.Empty;
+            }
+            catch (Exception ex)
+            {
+                StatusLine.Text = "Sticker not sent: " + ex.Message;
+            }
+        }
+
+        private async Task SendGifAsync(StickerService stickers, GifItem gif)
+        {
+            StickerPopup.IsOpen = false;
+            if (gif.Full == null) return;
+            StatusLine.Text = "Sending...";
+            try
+            {
+                var bytes = await stickers.PictureAsync(gif.Full.Url);
+                using (var stream = new MemoryStream(bytes))
+                    await _account.Session.SendFileAsync(_room.Id, stream, gif.FileName, gif.Full.Mime ?? "image/gif");
+                Sounds.Play("outgoing.wma");
+                StatusLine.Text = string.Empty;
+            }
+            catch (Exception ex)
+            {
+                StatusLine.Text = "GIF not sent: " + ex.Message;
+            }
         }
 
         // ---------------------------------------------------------------- emoticons

@@ -392,6 +392,14 @@ namespace HearthLiveMessenger.Core
                     break;
                 }
 
+                case RealtimeEventKind.StickersChanged:
+                {
+                    // Another device changed this account's stickers: every open picker follows.
+                    var rev = ev.Raw == null ? null : ev.Raw["rev"];
+                    var _ = StickerService.For(_api).OnServerChangedAsync(rev == null ? long.MaxValue : (long)rev);
+                    break;
+                }
+
                 case RealtimeEventKind.Presence:
                 {
                     var user = ev.User;

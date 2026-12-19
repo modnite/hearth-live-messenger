@@ -122,7 +122,7 @@ namespace HearthLiveMessenger.App
             Closing += OnClosing;
             System.Windows.DataObject.AddPastingHandler(Composer, OnComposerPasting);
             Composer.PreviewKeyDown += OnComposerPreviewKeyDown;
-            Deactivated += (s, e) => CloseEmoticonPicker();
+            Deactivated += (s, e) => { CloseEmoticonPicker(); CloseStickerPicker(); };
             // Esc closes the open emoticon picker first, as in the client (then cancels a reply/edit).
             PreviewKeyDown += (s, e) =>
             {
@@ -130,6 +130,18 @@ namespace HearthLiveMessenger.App
                 if (_emoticonPopup == null || !_emoticonPopup.IsOpen) return;
                 _emoticonPopup.IsOpen = false;
                 e.Handled = true;
+            };
+            PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key != System.Windows.Input.Key.Escape || _stickerPopup == null || !_stickerPopup.IsOpen) return;
+                _stickerPopup.IsOpen = false;
+                e.Handled = true;
+            };
+            PreviewMouseDown += (s, e) =>
+            {
+                if (_stickerPopup == null || !_stickerPopup.IsOpen) return;
+                if (ReferenceEquals(e.OriginalSource, StickerHit)) return;
+                _stickerPopup.IsOpen = false;
             };
             PreviewMouseDown += (s, e) =>
             {
@@ -435,6 +447,7 @@ namespace HearthLiveMessenger.App
 
             Canvas.SetLeft(EmoticonHit, 180 + inputOffset);
             // The client order is smiley, wink, voice, nudge, A|B, picture, pen, A.
+            Canvas.SetLeft(StickerHit, 224 + inputOffset);
             Canvas.SetLeft(NudgeHit, 250 + inputOffset);
             Canvas.SetLeft(AttachHit, 370 + inputOffset);
 
@@ -1004,7 +1017,18 @@ namespace HearthLiveMessenger.App
             {
                 if (attachment == null) continue;
 
-                if (attachment.IsImage)
+                if (attachment.IsImage && StickerService.StickerIdFromFileName(attachment.Filename) != null)
+                {
+                    // A server sticker: no frame, a fixed size, and it plays.
+                    var sticker = new AnimatedPicture { Width = 140, Height = 140, HorizontalAlignment = HorizontalAlignment.Left };
+                    TranscriptDoc.Blocks.Add(new BlockUIContainer(sticker)
+                    {
+                        Margin = new Thickness(left - DocInset, 2, 8, 2),
+                        Tag = message,
+                    });
+                    _ = LoadStickerAsync(attachment, sticker);
+                }
+                else if (attachment.IsImage)
                 {
                     var image = new Image
                     {
@@ -1071,6 +1095,85 @@ namespace HearthLiveMessenger.App
             if (bytes < 1024) return bytes + " B";
             if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
             return (bytes / (1024.0 * 1024.0)).ToString("0.0") + " MB";
+        }
+
+        private async Task LoadStickerAsync(Attachment attachment, AnimatedPicture target)
+        {
+            try
+            {
+                var bytes = await _account.Session.DownloadAttachmentAsync(_room.Id, attachment).ConfigureAwait(true);
+                if (!await target.SetBytesAsync(bytes).ConfigureAwait(true)) target.Visibility = Visibility.Collapsed;
+                else ScrollToEnd();
+            }
+            catch (Exception)
+            {
+                target.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        // ---------------------------------------------------------------- stickers and GIFs
+
+        private System.Windows.Controls.Primitives.Popup _stickerPopup;
+
+        private void OnStickerClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            if (_stickerPopup != null && _stickerPopup.IsOpen)
+            {
+                _stickerPopup.IsOpen = false;
+                return;
+            }
+            CloseEmoticonPicker();
+            var stickers = StickerService.For(_account.Session.Api);
+            _stickerPopup = StickerPicker.Show(StickerHit, stickers, s => _ = SendStickerAsync(stickers, s), g => _ = SendGifAsync(stickers, g));
+        }
+
+        private void CloseStickerPicker()
+        {
+            // The picker's own search box takes the keyboard, which deactivates nothing; only leaving the window closes it.
+            if (_stickerPopup != null && _stickerPopup.IsOpen && !_stickerPopup.IsKeyboardFocusWithin) _stickerPopup.IsOpen = false;
+        }
+
+        private async Task SendStickerAsync(StickerService stickers, Sticker sticker)
+        {
+            var reply = _replyTo;
+            try
+            {
+                var sealedBytes = await stickers.SendAsync(_room.Id, sticker, reply == null ? null : reply.Id).ConfigureAwait(true);
+                if (sealedBytes != null)
+                {
+                    // An encrypted chat: the sticker goes sealed, like any picture, under the same name.
+                    using (var stream = new System.IO.MemoryStream(sealedBytes))
+                        await _account.Session.SendFileAsync(_room.Id, stream, sticker.FileName, "image/webp").ConfigureAwait(true);
+                    await stickers.UsedAsync(sticker.Id).ConfigureAwait(true);
+                }
+                _replyTo = null;
+                UpdateHint();
+                Sounds.Play("outgoing.wma");
+                StatusLine.Text = string.Empty;
+            }
+            catch (Exception ex)
+            {
+                StatusLine.Text = "Sticker not sent: " + ex.Message;
+            }
+        }
+
+        private async Task SendGifAsync(StickerService stickers, GifItem gif)
+        {
+            if (gif.Full == null) return;
+            StatusLine.Text = "Sending...";
+            try
+            {
+                var bytes = await stickers.PictureAsync(gif.Full.Url).ConfigureAwait(true);
+                using (var stream = new System.IO.MemoryStream(bytes))
+                    await _account.Session.SendFileAsync(_room.Id, stream, gif.FileName, gif.Full.Mime ?? "image/gif").ConfigureAwait(true);
+                Sounds.Play("outgoing.wma");
+                StatusLine.Text = string.Empty;
+            }
+            catch (Exception ex)
+            {
+                StatusLine.Text = "GIF not sent: " + ex.Message;
+            }
         }
 
         private System.Windows.Controls.Primitives.Popup _emoticonPopup;
