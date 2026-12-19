@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hybrid theme: Aero Faithful structure, Touch chat</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ph{width:390px;height:844px;border-radius:34px;overflow:hidden;display:flex;flex-direction:column;background:#fff;color:#333;font:14px/1.35 'Segoe UI',system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.3);position:relative;flex:none}
+.cap{font:600 15px 'Segoe UI',system-ui,sans-serif;color:#1b3c5a}
+.n{font:12.5px/1.5 'Segoe UI',system-ui,sans-serif;color:#3b4a57}
+.sky{background:linear-gradient(180deg,#349ccd 0,#8fd0ee 90px,#e8f5fb 170px,#fff 260px)}
+.bar{background:linear-gradient(#49a9d6,#2f93c4);color:#fff;padding:14px 16px;display:flex;gap:10px;align-items:center;flex:none}
+.sec{padding:10px 16px 3px;color:#355a88;font-size:17px;display:flex;gap:6px;align-items:baseline}
+.sec i{font-style:normal;font-size:12px;color:#777}
+.r{height:36px;display:flex;align-items:center;gap:10px;padding:0 16px 0 26px}
+.r.sel{background:linear-gradient(#f7fcfe,#d6f0fd);outline:1px solid #9adffe;outline-offset:-1px}
+.p{width:10px;height:10px;border-radius:2px;flex:none;display:inline-block}
+.tile{border:3px solid #4cc04c;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.6);flex:none}
+.nav{margin-top:auto;display:flex;justify-content:space-around;padding:12px 8px 22px;background:linear-gradient(#fff,#dbeef7);color:#355a88;font-size:13px;font-weight:600;border-top:1px solid #cfe3ef;flex:none}
+.wall{flex:1;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:linear-gradient(#eaf5fb,#fff 40%);overflow:hidden;min-height:0}
+.who{font-size:11.5px;color:#556b7d;margin:4px 4px 0}
+.bi{align-self:flex-start;background:#fff;border:1px solid #cfe3ef;border-radius:18px 18px 18px 5px;padding:8px 13px;max-width:78%;box-shadow:0 1px 2px rgba(47,147,196,.12)}
+.bo{align-self:flex-end;background:linear-gradient(#a6e0f7,#5db6df);border:1px solid #4da6d0;color:#06324a;border-radius:18px 18px 5px 18px;padding:8px 13px;max-width:78%;box-shadow:0 1px 2px rgba(47,147,196,.3)}
+.rx{font-size:11px;background:#eaf5fb;border:1px solid #cfe3ef;border-radius:9px;padding:0 6px;margin-left:4px;color:#355a88}
+.rep{font-size:12px;border-left:3px solid #49a9d6;padding-left:7px;color:#52687a;margin-bottom:3px}
+.sysl{text-align:center;font-size:12px;color:#2f6fa6;border-top:1px solid #d3e3ec;padding-top:6px;margin:4px 30px 0}
+.comp{background:linear-gradient(#f9fcfe,#e3f2f8);border-top:1px solid #cfe3ef;padding:8px 12px 10px;display:flex;flex-direction:column;gap:7px;flex:none}
+.inp{border:1px solid #9cc7dc;background:#f6fcff;border-radius:20px 20px 20px 6px;padding:10px 14px;color:#7d8d99}
+.tb{display:flex;gap:16px;color:#355a88;font-size:12.5px;align-items:center}
+.go{margin-left:auto;background:linear-gradient(#e8f7ff,#9fd9f3);border:1px solid #4da6d0;border-radius:15px;padding:5px 16px;font-weight:600;color:#0a4a6b}
+.card{border:1px solid #d8e8f0;border-radius:10px;background:#fff;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.in{height:38px;border:1px solid #8fb6cc;background:#fff;border-radius:5px;padding:9px 10px;box-sizing:border-box;color:#6d6d6d}
+.btn{border:1px solid #707070;border-radius:15px;background:linear-gradient(#f6f6f6,#d8d8d8);padding:6px 18px;font-weight:600;display:inline-block}
+.btn.p1{border-color:#4da6d0;background:linear-gradient(#e8f7ff,#9fd9f3);color:#0a4a6b}
+.cb{width:15px;height:15px;border:1px solid #707070;background:#fff;display:inline-block;flex:none}
+.cb.on{background:#349ccd;border-color:#1b7aa8}
+.tg{font-size:10.5px;background:#fff0d6;color:#7a4b00;border-radius:8px;padding:1px 7px;margin-left:auto;white-space:nowrap}
+.tg.s{background:#e6f2f9;color:#355a88}
+.l{display:flex;gap:8px;align-items:center}
+.menu{background:#fff;border:1px solid #9bb7c7;border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.3);overflow:hidden}
+.menu div{padding:11px 16px;border-bottom:1px solid #eef3f6}
+.dim{position:absolute;inset:0;background:rgba(10,30,45,.45)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:22px 22px 0 0;padding:14px 16px 28px;display:flex;flex-direction:column;gap:10px}
+</style>
+</helmet>
+<div style="width:1760px;box-sizing:border-box;background:#e9eef2;padding:40px;display:flex;flex-direction:column;gap:26px;font-family:'Segoe UI',system-ui,sans-serif">
+<div><h1 style="margin:0;font-size:32px;color:#1b3c5a">Hearth Aero Touch: faithful frame, modern conversation</h1>
+<div class="n" style="max-width:1100px;margin-top:6px">The shell is Variant 1 (sky header, tile frames, presence squares, section titles, the toolbar vocabulary). The conversation takes Variant 2's bubbles, reply quotes, reactions and pill composer, but keeps the "name says:" cue, the nudge rule line and the typing line from the client. Eight screens and a landscape layout follow.</div></div>
+
+<div style="display:grid;grid-template-columns:repeat(4,390px);gap:30px 40px">
+
+<!-- 1 sign in -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">1 · Sign in</div>
+<div class="ph sky">
+<div style="padding:26px 0 0;display:flex;justify-content:center"><div class="tile" style="width:110px;height:110px;background:linear-gradient(#dfe8ee,#9fb2c0);display:flex;align-items:center;justify-content:center;border-color:#cfe3ef"><div style="width:44px;height:44px;border-radius:22px;background:#fff;opacity:.9"></div></div></div>
+<div style="text-align:center;font-size:26px;color:#355a88;margin-top:14px">Sign in</div>
+<div style="text-align:center;padding:4px 34px;font-size:13px">Sign in to your Hearth server. <span style="color:#06c">Create an account</span></div>
+<div class="card" style="margin:12px 26px 0;gap:10px">
+<div class="in">Server · call.cdsrv.com</div><div class="in">Username</div><div class="in">Password</div>
+<div class="l">Sign in as <span class="p" style="background:#3fb53f"></span> Available ▾</div>
+<div class="l"><span class="cb"></span>Remember me</div><div class="l"><span class="cb"></span>Remember my password <span class="tg s">this device</span></div><div class="l"><span class="cb"></span>Sign me in automatically</div>
+<div style="color:#0066cc">Two-step code appears here if needed</div>
+</div>
+<div style="text-align:center;margin-top:16px"><span class="btn p1" style="padding:9px 40px;font-size:15px">Sign in</span></div>
+<div style="margin-top:auto;padding:14px;text-align:center;font-size:12px;color:#0066cc">Privacy · Server status · Limits</div>
+</div></div>
+
+<!-- 2 home -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">2 · Home (contact list)</div>
+<div class="ph">
+<div class="sky" style="padding:16px 16px 8px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;gap:12px;align-items:center"><div class="tile" style="width:56px;height:56px;background:#ffa94d;display:flex;align-items:center;justify-content:center;color:#fff;font-size:24px;font-weight:600">b</div><div><div style="font-size:20px">b <span style="font-size:13px">(Available) ▾</span></div><div style="font-size:13px">Writing the new skin spec ▾</div></div></div>
+<div class="l"><div style="flex:1;border:1px solid #8fb6cc;border-radius:16px;background:#fff;padding:8px 14px;color:#6d6d6d;font-size:13px">Search contacts or rooms…</div><span style="color:#355a88">＋▾</span><span style="color:#355a88">☰▾</span></div>
+</div>
+<div style="margin:4px 12px;background:#fffbc6;border:1px solid #e8d88a;border-radius:8px;padding:7px 10px;font-size:12.5px">2 contact requests are waiting. <span style="color:#06c">Review</span></div>
+<div class="sec">★ Favorites <i>(1/2)</i></div><div class="r"><span class="p" style="background:#3fb53f"></span>mira</div>
+<div class="sec">Groups <i>(2)</i></div><div class="r" style="padding-left:34px">▸ Weekend plans <b style="margin-left:auto;color:#06c">3</b></div><div class="r" style="padding-left:34px">▸ Ops room <span style="margin-left:auto;color:#777;font-size:12px">locked</span></div>
+<div class="sec">Available <i>(2)</i></div><div class="r sel"><span class="p" style="background:#3fb53f"></span>mira</div><div class="r"><span class="p" style="background:#3fb53f"></span>jonas <span style="margin-left:auto;color:#2f6fa6;font-size:12px">writing…</span></div>
+<div class="sec">Busy <i>(1)</i></div><div class="r"><span class="p" style="background:#d33"></span>priya <span style="color:#777;font-size:12px">in a call</span></div>
+<div class="sec">Away <i>(1)</i></div><div class="r"><span class="p" style="background:#e9a31a"></span>sam</div>
+<div class="sec">Offline <i>(2)</i></div><div class="r"><span class="p" style="background:#aaa"></span>lee</div><div class="r"><span class="p" style="background:#aaa"></span>noor</div>
+<div class="nav"><span>Chats</span><span>People</span><span>Calls</span><span>Settings</span></div>
+</div></div>
+
+<!-- 3 chat 1:1 -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">3 · Conversation (1:1)</div>
+<div class="ph">
+<div class="sky" style="height:128px;flex:none;padding:12px 16px;display:flex;gap:14px;align-items:center;position:relative"><span style="position:absolute;left:10px;top:8px;color:#fff">‹</span><div class="tile" style="width:84px;height:84px;background:#6c8ebf;margin-left:14px"></div><div><div style="font-size:19px;color:#1b3c5a">mira <span style="font-size:12px">(Available)</span></div><div style="font-size:12px;color:#355a88">Hiking this weekend</div></div><span style="margin-left:auto;color:#355a88;font-size:12px;align-self:flex-start;padding-top:20px">Call · Video</span></div>
+<div style="background:linear-gradient(#49a9d6,#2f93c4);color:#fff;height:34px;display:flex;gap:16px;align-items:center;padding:0 14px;font-size:13px;flex:none"><span>Photos</span><b>Files</b><span>Video</span><span>Call</span><span>Pins</span><span>Search</span><span style="margin-left:auto">»</span></div>
+<div class="wall">
+<div class="who">mira says:</div><div class="bi">Good afternoon!</div><div class="bi">Which trail are we doing? <span class="rx">+1 1</span></div>
+<div class="who" style="align-self:flex-end">You say:</div><div class="bo">Ridge loop, I think.</div>
+<div class="sysl">mira just sent you a nudge.</div>
+<div class="who">mira says:</div><div class="bi"><div class="rep">You: Ridge loop, I think.</div>Perfect. Map attached.<div style="margin-top:5px;height:96px;width:200px;border-radius:10px;background:linear-gradient(135deg,#bfe0c8,#8fb89e)"></div><div style="font-size:11px;color:#6b7b88;margin-top:2px">map.png · 1.8 MB</div></div>
+<div style="font-size:11px;color:#8a8a8a;margin:2px 4px">Last message received at 9:43 AM</div>
+<div style="margin-top:auto;font-size:12.5px;color:#2f6fa6">mira is writing a message…</div></div>
+<div class="comp"><div class="inp">Type a message</div><div class="tb"><span>☺▾</span><span>Nudge</span><span>Wink</span><span>Attach</span><span>Aa</span><span class="go">Send</span></div></div>
+</div></div>
+
+<!-- 4 group chat -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">4 · Group conversation</div>
+<div class="ph">
+<div class="bar"><span>‹</span><div style="font-size:17px;font-weight:600">Weekend plans</div><span style="margin-left:auto;font-size:13px">Call · Info</span></div>
+<div style="display:flex;gap:10px;padding:8px 14px;background:#e6f2f9;border-bottom:1px solid #cfe3ef;align-items:center;flex:none"><div class="tile" style="width:30px;height:30px;background:#6c8ebf;border-width:2px"></div><div class="tile" style="width:30px;height:30px;background:#d98cb3;border-width:2px"></div><div class="tile" style="width:30px;height:30px;background:#ffa94d;border-width:2px"></div><span style="font-size:12px;color:#355a88">3 members · ＋ Add</span></div>
+<div style="background:#fffbe6;border-bottom:1px solid #e8d88a;padding:6px 14px;font-size:12px;flex:none">Pinned: “Meet at 9, trailhead” · 2 pins ▾</div>
+<div class="wall">
+<div class="who">mira says:</div><div class="bi">I vote the ridge loop <span class="rx">+1 2</span><span class="rx">smile 1</span></div>
+<div class="who">jonas says:</div><div class="bi"><div class="rep">mira: I vote the ridge loop</div>Ridge it is.</div>
+<div class="sysl" style="color:#1f7a3a">sam has been added to this conversation.</div>
+<div class="who">sam says:</div><div class="bi">Can I bring the dog?</div>
+<div class="who" style="align-self:flex-end">You say:</div><div class="bo">Yes! And the big thermos. <span style="font-size:10.5px;opacity:.7">edited</span></div>
+<div style="font-size:11px;color:#8a8a8a;align-self:flex-end;margin-right:6px">Read by mira, jonas</div>
+<div style="margin-top:auto;font-size:12.5px;color:#2f6fa6">jonas and sam are writing…</div></div>
+<div class="comp"><div style="font-size:12px;color:#355a88;display:flex"><span>Replying to jonas</span><span style="margin-left:auto">✕</span></div><div class="inp">Type a message</div><div class="tb"><span>☺▾</span><span>Nudge</span><span>Attach</span><span>Aa</span><span class="go">Send</span></div></div>
+</div></div>
+
+<!-- 5 message menu + emoticons -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">5 · Long-press menu and emoticon picker</div>
+<div class="ph">
+<div class="bar"><span>‹</span><div style="font-size:17px;font-weight:600">mira</div></div>
+<div class="wall"><div class="who">mira says:</div><div class="bi">Which trail are we doing?</div><div class="who" style="align-self:flex-end">You say:</div><div class="bo" style="outline:3px solid #ffe27a">Ridge loop, I think.</div></div>
+<div class="dim" style="top:51px"></div>
+<div style="position:absolute;top:290px;left:28px;right:28px;display:flex;flex-direction:column;gap:10px">
+<div class="menu" style="display:flex;justify-content:space-around;padding:10px 6px;border-radius:26px;font-size:18px"><span>+1</span><span>:)</span><span>:D</span><span>(L)</span><span>＋</span></div>
+<div class="menu"><div>Reply</div><div>Pin</div><div>Edit</div><div>Copy</div><div>Read aloud</div><div>Info · read by</div><div style="color:#c0392b;border:0">Delete</div></div></div>
+<div class="sheet" style="height:230px;background:#f4f9fc;border-top:1px solid #cfe3ef">
+<div style="font-size:12px;color:#355a88;font-weight:600">Your emoticons</div>
+<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;font-size:11px;text-align:center"><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffd05a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#f9a0a0;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#bfe0c8;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffd05a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#a9d2f2;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#f4b6d6;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span><span style="aspect-ratio:1;background:#ffe97a;border-radius:50%"></span></div>
+<div style="font-size:11.5px;color:#6b7b88">Classic 40 pack. Tap inserts the shortcode, for example :) .</div></div>
+</div></div>
+
+<!-- 6 profile sheet -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">6 · Profile and presence</div>
+<div class="ph">
+<div class="sky" style="padding:16px;display:flex;gap:12px;align-items:center;flex:none"><span style="color:#fff">‹</span><b style="color:#fff;font-size:18px">Me</b></div>
+<div style="padding:0 14px;display:flex;flex-direction:column;gap:10px;margin-top:-6px">
+<div class="card" style="align-items:center"><div class="tile" style="width:88px;height:88px;background:#ffa94d"></div><div class="l"><span class="btn">Change picture</span><span class="btn">Remove</span></div><div class="n" style="color:#6b7b88">PNG or JPG, max 4 MiB. Fallback colour #ffa94d.</div></div>
+<div class="card"><b style="color:#355a88">Display name</b><div class="in">b</div><b style="color:#355a88;display:flex">Personal message <span style="margin-left:auto;font-weight:400;color:#777">24 / 160</span></b><div class="in">Writing the new skin spec</div></div>
+<div class="card"><b style="color:#355a88">Status</b>
+<div class="l"><span class="p" style="background:#3fb53f"></span>Available <span style="margin-left:auto;color:#06c">✓</span></div><div class="l"><span class="p" style="background:#d33"></span>Busy</div><div class="l"><span class="p" style="background:#e9a31a"></span>Away</div><div class="l"><span class="p" style="background:#aaa"></span>Appear offline <span class="tg s">invisible</span></div>
+<div class="l"><span class="cb on"></span>Go Away after 10 min idle <span class="tg">this device</span></div></div>
+<div class="card"><b style="color:#355a88">Wallpaper</b><div class="l"><span style="width:40px;height:28px;background:#6fb3d8;border-radius:4px;outline:2px solid #349ccd"></span><span style="width:40px;height:28px;background:#9bc79a;border-radius:4px"></span><span style="width:40px;height:28px;background:#e0a96d;border-radius:4px"></span><span class="btn">Upload</span></div><div class="n" style="color:#6b7b88">Presets or your own, max 8 MiB.</div></div>
+</div></div></div>
+
+<!-- 7 add contact / requests -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">7 · Add a contact and requests</div>
+<div class="ph">
+<div class="bar"><span>‹</span><div style="font-size:17px;font-weight:600">Add a contact</div></div>
+<div style="padding:14px;display:flex;flex-direction:column;gap:10px">
+<div class="l" style="background:#e6f2f9;border-radius:18px;padding:4px"><span style="flex:1;text-align:center;background:#fff;border-radius:15px;padding:6px;font-weight:600;color:#1b3c5a">Username</span><span style="flex:1;text-align:center;padding:6px;color:#355a88">Friend code</span><span style="flex:1;text-align:center;padding:6px;color:#355a88">Scan</span></div>
+<div class="in">mira</div>
+<div class="card" style="flex-direction:row;align-items:center;gap:12px"><div class="tile" style="width:44px;height:44px;background:#6c8ebf;border-width:2px"></div><div><b>mira</b><div style="font-size:12px;color:#777">Available · exact match</div></div><span class="btn p1" style="margin-left:auto">Send request</span></div>
+<div class="n" style="color:#6b7b88">Exact match only, 40 lookups per minute.</div>
+<div style="font-size:17px;color:#355a88;margin-top:6px">Requests</div>
+<div class="card" style="flex-direction:row;align-items:center;gap:10px"><div class="tile" style="width:40px;height:40px;background:#9bc79a;border-width:2px"></div><b>noor</b><span class="btn p1" style="margin-left:auto;padding:5px 12px">Accept</span><span class="btn" style="padding:5px 12px">Decline</span></div>
+<div class="card" style="flex-direction:row;align-items:center;gap:10px"><div class="tile" style="width:40px;height:40px;background:#b9a5d6;border-width:2px"></div><b>lee</b><span style="font-size:12px;color:#777">sent by you</span><span class="btn" style="margin-left:auto;padding:5px 12px">Cancel</span></div>
+<div class="card"><b style="color:#355a88">My friend code</b><div style="font-size:24px;letter-spacing:.15em;font-family:Consolas,monospace">K7Q-4MX</div><div class="l"><span class="btn">Copy</span><span class="btn">New code</span></div></div>
+<div class="n" style="color:#6b7b88">Blocked contacts live in Settings › Privacy.</div></div>
+</div></div>
+
+<!-- 8 call + toast -->
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">8 · Call, incoming ring and toast</div>
+<div class="ph" style="background:#10202b;color:#e8f1f7">
+<div class="bar" style="background:linear-gradient(#2f93c4,#1f6f98)"><span>‹</span><div><b>Weekend plans</b><div style="font-size:12px;opacity:.85">3 connected · 04:12</div></div></div>
+<div style="margin:10px;padding:10px 12px;background:#fffbe6;color:#333;border-radius:10px;border:1px solid #e8d88a;display:flex;align-items:center;gap:10px;box-shadow:0 4px 14px rgba(0,0,0,.35)"><div class="tile" style="width:36px;height:36px;background:#d98cb3;border-width:2px"></div><div style="flex:1;font-size:13px"><b>jonas says:</b><br>Running late, start without me</div><span style="color:#06c;font-size:12px">Open</span></div>
+<div style="flex:1;margin:0 10px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.4fr 1fr;gap:8px">
+<div style="grid-column:1 / span 2;border-radius:14px;background:linear-gradient(135deg,#3b4a63,#27303f);border:3px solid #4cc04c;display:flex;align-items:flex-end;padding:10px">mira · speaking</div>
+<div style="border-radius:14px;background:#243240;display:flex;align-items:flex-end;padding:10px">sam</div><div style="border-radius:14px;background:#243240;display:flex;align-items:flex-end;padding:10px">You · camera off</div></div>
+<div style="display:flex;justify-content:space-around;padding:18px 10px 26px"><span class="btn" style="background:#2a3a48;color:#e8f1f7;border-color:#3b4d5d">Mute</span><span class="btn" style="background:#2a3a48;color:#e8f1f7;border-color:#3b4d5d">Camera</span><span class="btn" style="background:#2a3a48;color:#e8f1f7;border-color:#3b4d5d">Speaker</span><span class="btn" style="background:#c0392b;color:#fff;border-color:#8e2a20">Leave</span></div>
+</div></div>
+</div>
+
+<!-- landscape + tokens -->
+<div style="display:flex;gap:40px;align-items:flex-start">
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">9 · Landscape, Galaxy S23 780 × 360 (same theme)</div>
+<div style="width:780px;height:360px;border-radius:30px;overflow:hidden;display:flex;background:#fff;color:#333;font:13px/1.35 'Segoe UI',system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.3)">
+<div style="width:30px;flex:none;background:repeating-linear-gradient(45deg,rgba(255,140,60,.28) 0 6px,rgba(255,140,60,.1) 6px 12px)"></div>
+<div style="width:54px;flex:none;background:linear-gradient(#fff,#dbeef7);border-right:1px solid #cfe3ef;display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:12px;color:#355a88;font-size:10.5px;font-weight:600"><div class="tile" style="width:34px;height:34px;background:#ffa94d;border-width:2px"></div>Chats<br>People<br>Calls<br>Gear</div>
+<div style="width:230px;flex:none;border-right:1px solid #cfe3ef;display:flex;flex-direction:column">
+<div class="sky" style="padding:10px 10px 6px;height:84px;box-sizing:border-box"><b style="font-size:16px">b</b> <span style="font-size:11.5px">(Available) ▾</span><div style="font-size:11.5px">Writing the new skin spec</div><div style="margin-top:6px;border:1px solid #8fb6cc;border-radius:14px;background:#fff;padding:4px 10px;font-size:11.5px;color:#6d6d6d">Search</div></div>
+<div class="sec" style="font-size:14px;padding-top:6px">Available <i>(2)</i></div><div class="r sel" style="height:28px"><span class="p" style="background:#3fb53f"></span>mira</div><div class="r" style="height:28px"><span class="p" style="background:#3fb53f"></span>jonas</div>
+<div class="sec" style="font-size:14px">Groups <i>(2)</i></div><div class="r" style="height:28px;padding-left:30px">▸ Weekend plans <b style="margin-left:auto;color:#06c">3</b></div></div>
+<div style="flex:1;display:flex;flex-direction:column;min-width:0">
+<div class="bar" style="padding:8px 12px"><b>mira</b><span style="font-size:11.5px">(Available)</span><span style="margin-left:auto;font-size:12px">Call · Video · Pins</span></div>
+<div class="wall" style="padding:6px 10px;gap:4px"><div class="who" style="margin:0 4px">mira says:</div><div class="bi" style="padding:5px 11px">Which trail are we doing?</div><div class="bo" style="padding:5px 11px">Ridge loop, I think.</div><div style="margin-top:auto;font-size:11.5px;color:#2f6fa6">mira is writing a message…</div></div>
+<div class="comp" style="flex-direction:row;align-items:center;padding:6px 10px"><div class="inp" style="flex:1;padding:6px 12px">Type a message</div><span>☺</span><span>Nudge</span><span class="go">Send</span></div></div>
+</div></div>
+
+<div style="flex:1;display:flex;flex-direction:column;gap:10px;min-width:0">
+<div class="cap">Theme tokens (what marries what)</div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
+<div class="card"><b>Sky</b><div style="height:34px;border-radius:6px;background:linear-gradient(90deg,#349ccd,#a6dcf3,#fff)"></div><span class="n">#349CCD to #A0D8F2 header; list wash to white. From Variant 1.</span></div>
+<div class="card"><b>Ink</b><div class="l"><span style="width:26px;height:26px;background:#333"></span><span style="width:26px;height:26px;background:#355a88"></span><span style="width:26px;height:26px;background:#0066cc"></span></div><span class="n">#333 text, #355A88 sections, #0066CC links. Variant 1.</span></div>
+<div class="card"><b>Bubbles</b><div class="l"><span style="width:44px;height:26px;background:#fff;border:1px solid #cfe3ef;border-radius:12px"></span><span style="width:44px;height:26px;background:linear-gradient(#a6e0f7,#5db6df);border-radius:12px"></span></div><span class="n">Glossy sky pair with a small tail. Variant 2.</span></div>
+<div class="card"><b>Presence</b><div class="l"><span class="p" style="background:#3fb53f"></span><span class="p" style="background:#d33"></span><span class="p" style="background:#e9a31a"></span><span class="p" style="background:#aaa"></span></div><span class="n">Square 10 px in lists, never colour alone: label always beside it.</span></div>
+</div>
+<div class="n"><b>Kept from the client:</b> tile with green ring, "name says:" cue, nudge rule line, typing line in #2F6FA6, "Last message received" footer, toolbar vocabulary (emoticon, nudge, wink, attach, font).<br><b>Taken from Variant 2:</b> rounded bubbles with tails, reply quote bar, reaction chips, pill composer and send button, 36–52 dp touch rows, bottom sheets for menus.<br><b>Everything stays overridable:</b> bubbles can be switched to flat "says:" lines, rows to 20 px density, and the header to a plain colour, in Settings › Appearance.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1760,"height":2160}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

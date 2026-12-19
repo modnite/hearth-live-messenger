@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overview and feature map</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.row{display:grid;grid-template-columns:150px 1.1fr 1fr 1fr 1.2fr;gap:0;font:13px/1.4 'Segoe UI',system-ui,sans-serif;color:#26323d}
+.row>div{padding:9px 12px;border-bottom:1px solid #d6e3ec}
+.hd>div{font-weight:600;color:#1b3c5a;background:#e6f2f9;border-bottom:2px solid #349ccd}
+.k{font-weight:600;color:#355a88}
+</style>
+</helmet>
+<div style="width:1240px;box-sizing:border-box;padding:48px 56px;background:#f6fafc;font-family:'Segoe UI',system-ui,sans-serif;color:#26323d;display:flex;flex-direction:column;gap:32px">
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#355a88;font-weight:600">Hearth Live Messenger · Ember · UI outline v1</div>
+<h1 style="margin:0;font-size:44px;line-height:1.1;color:#1b3c5a">One backend. Many faces. Every option visible.</h1>
+<p style="margin:0;max-width:880px;font-size:16px;line-height:1.55">The desktop client keeps its measured 2009 buddy-list character. Ember gains a <b>skin system</b>: a skin is a layout preset, a token set and an asset pack, so Ember can feel like a buddy list, a chat app, a channel workspace or a minimal bubble app without touching the backend contract. Skins only set defaults. Every setting stays reachable and overridable.</p>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;padding:16px"><div class="k" style="font-size:15px">1 · Same data, any shell</div><p style="margin:6px 0 0;font-size:13px;line-height:1.5">Contacts, rooms, messages, presence and calls are modelled once in Core. Skins choose how they are arranged, never what exists.</p></div>
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;padding:16px"><div class="k" style="font-size:15px">2 · Settings mirror the server</div><p style="margin:6px 0 0;font-size:13px;line-height:1.5">Limits are printed next to the control: 160-char status, 4 MiB avatar, 8 MiB wallpaper, 200 MB upload. Inputs refuse what the API would refuse.</p></div>
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;padding:16px"><div class="k" style="font-size:15px">3 · Local is labelled local</div><p style="margin:6px 0 0;font-size:13px;line-height:1.5">Mute, nudge throttle, auto-away and sounds have no server field. They carry an "On this device" tag so nobody expects them to sync.</p></div>
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;padding:16px"><div class="k" style="font-size:15px">4 · Encourage, don't hide</div><p style="margin:6px 0 0;font-size:13px;line-height:1.5">Options is a searchable sheet with every setting in plain language. A skin never removes a setting; it only changes where it sits first.</p></div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<h2 style="margin:0;font-size:22px;color:#1b3c5a">Backend feature map: where each capability lives</h2>
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;overflow:hidden">
+<div class="row hd"><div>Capability</div><div>Backend contract</div><div>Desktop surface</div><div>Ember surface</div><div>Settings exposed</div></div>
+<div class="row"><div class="k">Sign-in</div><div>POST /auth/login, needs2fa, 403, 429 + retry-after, remember-device rotation</div><div>Sign-in state of the list window</div><div>Welcome screen, code step</div><div>Remember me / password / auto sign-in; Devices list; forget device</div></div>
+<div class="row"><div class="k">Profile</div><div>displayName, avatar (4 MiB), avatarColor, wallpaper (preset or 8 MiB), statusMessage ≤160</div><div>Header tile, name and message inline edit</div><div>Profile sheet</div><div>Picture crop, colour, wallpaper picker with presets, live character counter</div></div>
+<div class="row"><div class="k">Presence</div><div>online / away / busy / invisible; offline after 20 s</div><div>Status menu, tray overlay</div><div>Status chip</div><div>Auto-away minutes (device), appear offline, per-status sound</div></div>
+<div class="row"><div class="k">Contacts</div><div>add by username or friend code, incoming / outgoing, accept, delete, block, lookup 40/min</div><div>Add-contact wizard, Requests group</div><div>Contacts tab, QR/code card</div><div>My friend code (create / rotate), blocked list, who can find me</div></div>
+<div class="row"><div class="k">Rooms</div><div>DM and group, archived, pinned, unread, reads[], members[]; no mute field</div><div>Groups section, tabs, member rail</div><div>Chat list, swipe actions</div><div>Mute (device), archive view, pin, read receipts display, notification level</div></div>
+<div class="row"><div class="k">Messages</div><div>send, edit, delete (hard), reply, reactions, pins, search, paging ≤200, body ≤16000</div><div>Transcript, context menu, search pane</div><div>Bubbles, long-press menu</div><div>History page size, link previews, emoticons, enter-to-send, timestamp style</div></div>
+<div class="row"><div class="k">Attachments</div><div>200 MB, one file per message, image thumbs, encrypted flag</div><div>Picture / Files buttons, drop, paste</div><div>Attach sheet</div><div>Auto-download rules, thumbnail size, save location</div></div>
+<div class="row"><div class="k">Realtime</div><div>typing, nudge (burst 5, 1 per 2 s, silent drop), read, presence</div><div>Typing line, nudge shake</div><div>Typing dots, nudge haptic</div><div>Send typing, nudge sound + shake, local throttle mirror</div></div>
+<div class="row"><div class="k">Calls</div><div>call.* over WS, LiveKit voice and video, optional /legacycall</div><div>Call window, ring toast</div><div>Call screen, ringing sheet</div><div>Camera, mic, speaker pickers, ring tone</div></div>
+<div class="row"><div class="k">Read aloud</div><div>/api/tts (audio/wav)</div><div>Message menu</div><div>Long-press menu</div><div>Voice, speed; off by default</div></div>
+<div class="row" style="background:#fffbe6"><div class="k">To verify</div><div colspan="4" style="grid-column:2 / span 4">Group management, E2EE rooms, invites, backups and admin exist in the server source per the scope notes, but the source folder and the hearth tool were not reachable in this pass. Their screens are drawn as proposals and must be checked against the code before build.</div></div>
+</div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;padding:20px;display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:20px;color:#1b3c5a">Skin contract (Ember)</h2>
+<div style="font:12.5px/1.6 Consolas,monospace;background:#0f1d2a;color:#cfe6f5;border-radius:4px;padding:14px;white-space:pre">skin = {
+  id, name, author,
+  layout:   "buddy-list" | "chat-list" | "channels" | "bubbles",
+  tokens:   { bg, surface, accent, text, muted,
+              bubbleOut, bubbleIn, radius, density },
+  chrome:   { header, tabs, composer, avatarShape },
+  assets:   { icons, emoticons, sounds, wallpaper },
+  defaults: { sendOnEnter, timestamps, readTicks }
+}
+user overrides  &gt;  skin defaults  &gt;  app defaults</div>
+<p style="margin:0;font-size:13px;line-height:1.5">Skins are JSON plus an asset folder, importable and exportable. Desktop reuses the same contract, so the classic 2009 look is simply the first skin.</p>
+</div>
+<div style="background:#fff;border:1px solid #d6e3ec;border-radius:6px;padding:20px;display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:20px;color:#1b3c5a">Boards in this canvas</h2>
+<ol style="margin:0;padding-left:20px;font-size:13.5px;line-height:1.75">
+<li><b>Desktop: contact list and group conversation</b> in the classic skin, annotated.</li>
+<li><b>Desktop: Options sheet and contact flows</b>: searchable settings, add contact, profile.</li>
+<li><b>Ember skin gallery</b>: interactive, five skins, one data set.</li>
+<li><b>Optional: modern desktop layout</b> with the channels skin and call view.</li>
+</ol>
+<p style="margin:0;font-size:12.5px;line-height:1.5;color:#52606d">Skins echo the layout language of familiar messengers (buddy list, chat list, channel sidebar, bubbles) through original colours, shapes and names. No third-party logos or artwork.</p>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1240,"height":1560}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

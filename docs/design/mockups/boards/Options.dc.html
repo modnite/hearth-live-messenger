@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Options sheet and contact flows</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.w{font:12px/1.4 'Segoe UI',system-ui,sans-serif;color:#333}
+.tab{padding:7px 11px;border-radius:3px;color:#355a88}
+.tab.on{background:linear-gradient(#f7fcfe,#d6f0fd);outline:1px solid #9adffe;outline-offset:-1px;color:#1b3c5a;font-weight:600}
+.g{border:1px solid #d8e8f0;border-radius:4px;padding:10px 12px;display:flex;flex-direction:column;gap:7px;background:#fff}
+.g>b{color:#355a88;font-size:13px}
+.l{display:flex;gap:8px;align-items:center}
+.cb{width:13px;height:13px;border:1px solid #707070;background:#fff;display:inline-block;flex:none}
+.cb.on{background:#349ccd;border-color:#1b7aa8}
+.tag{font-size:10.5px;background:#e6f2f9;color:#355a88;border-radius:8px;padding:1px 7px;margin-left:auto;white-space:nowrap}
+.tag.dev{background:#fff0d6;color:#7a4b00}
+.in{height:22px;border:1px solid #8fb6cc;background:#fff;border-radius:3px;padding:3px 6px;box-sizing:border-box}
+.btn{height:22px;border:1px solid #707070;border-radius:3px;background:linear-gradient(#f6f6f6,#dcdcdc);font:12px 'Segoe UI';padding:0 12px;display:inline-flex;align-items:center}
+.note{font:12px/1.4 'Segoe UI',system-ui,sans-serif;color:#1b3c5a;background:#fffbe6;border:1px solid #e8d88a;border-radius:4px;padding:8px 10px}
+</style>
+</helmet>
+<div style="width:1480px;height:880px;box-sizing:border-box;background:#eef4f8;padding:40px;display:flex;gap:36px;align-items:flex-start;font-family:'Segoe UI',system-ui,sans-serif">
+
+<!-- OPTIONS -->
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="font-weight:600;color:#1b3c5a;font-size:14px">C · Options: searchable, every setting visible, limits shown</div>
+<div class="w" style="width:700px;height:760px;border:1px solid #6b7f8f;box-shadow:0 8px 24px rgba(0,0,0,.25);background:#f4f9fc;display:flex;flex-direction:column">
+<div style="height:30px;background:#cfe3ef;display:flex;align-items:center;padding:0 8px">Options</div>
+<div style="padding:10px 12px;border-bottom:1px solid #d8e8f0;background:#fff"><div class="in" style="width:100%;height:26px;color:#6d6d6d">Search settings (try “status”, “sound”, “download”)</div></div>
+<div style="display:flex;flex:1;min-height:0">
+<div style="width:150px;padding:10px 8px;display:flex;flex-direction:column;gap:2px;border-right:1px solid #d8e8f0;background:#fff">
+<div class="tab on">Personal</div><div class="tab">Account &amp; devices</div><div class="tab">Privacy</div><div class="tab">Messages</div><div class="tab">Notifications</div><div class="tab">Sounds</div><div class="tab">Files</div><div class="tab">Calls</div><div class="tab">Appearance &amp; skins</div><div class="tab">Advanced</div>
+</div>
+<div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden">
+<div class="g"><b>Profile (synced with server)</b>
+<div class="l"><span style="width:90px">Display name</span><div class="in" style="width:220px">b</div></div>
+<div class="l"><span style="width:90px">Personal message</span><div class="in" style="width:300px">Writing the new skin spec</div><span style="color:#777">24 / 160</span></div>
+<div class="l"><span style="width:90px">Picture</span><div style="width:36px;height:36px;border:2px solid #4cc04c;background:#ffa94d;border-radius:3px"></div><span class="btn">Change…</span><span class="btn">Remove</span><span class="tag">PNG / JPG · max 4 MiB</span></div>
+<div class="l"><span style="width:90px">Fallback colour</span><span style="width:16px;height:16px;background:#ffa94d;display:inline-block;border-radius:3px"></span><span style="color:#777">shown when no picture</span></div>
+<div class="l"><span style="width:90px">Wallpaper</span><span style="display:flex;gap:4px"><span style="width:26px;height:18px;background:#6fb3d8"></span><span style="width:26px;height:18px;background:#9bc79a"></span><span style="width:26px;height:18px;background:#e0a96d"></span><span style="width:26px;height:18px;background:#b9a5d6"></span></span><span class="btn">Upload…</span><span class="tag">max 8 MiB</span></div>
+</div>
+<div class="g"><b>Presence</b>
+<div class="l"><span style="width:150px">Sign in as</span><div class="in" style="width:140px">Available ▾</div><span class="tag">synced</span></div>
+<div class="l"><span class="cb on"></span>Go Away after <div class="in" style="width:44px">10</div> min idle<span class="tag dev">On this device</span></div>
+<div class="l"><span class="cb"></span>Appear offline when I sign in<span class="tag">synced · invisible</span></div>
+</div>
+<div class="g"><b>Messages</b>
+<div class="l"><span class="cb on"></span>Enter sends, Shift+Enter adds a line<span class="tag dev">On this device</span></div>
+<div class="l"><span class="cb on"></span>Show “is writing…” and send mine</div>
+<div class="l"><span class="cb on"></span>Convert :) to emoticons</div>
+<div class="l"><span style="width:200px">Load history in pages of</span><div class="in" style="width:60px">50</div><span class="tag">server max 200</span></div>
+<div class="l"><span class="cb"></span>Read my messages aloud<span class="tag dev">uses /api/tts</span></div>
+<div class="l"><span class="cb on"></span>Share read receipts<span class="tag">visible in Info</span></div>
+</div>
+<div class="g"><b>Nudges</b>
+<div class="l"><span class="cb on"></span>Shake the window and play sound</div>
+<div class="note" style="margin:0">Server allows a burst of 5, then 1 per 2 s, and drops extras silently. The client greys the button to match.</div>
+</div>
+</div>
+</div>
+<div style="padding:8px 12px;border-top:1px solid #d8e8f0;background:#e9f3f9;display:flex;gap:8px;justify-content:flex-end"><span style="margin-right:auto;color:#777;padding-top:3px">Settings changed: 0 · Reset page to defaults</span><span class="btn">OK</span><span class="btn">Cancel</span><span class="btn">Apply</span></div>
+</div>
+</div>
+
+<!-- ADD CONTACT + SKIN PAGE -->
+<div style="display:flex;flex-direction:column;gap:26px">
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="font-weight:600;color:#1b3c5a;font-size:14px">D · Add a contact (516×479 dialog)</div>
+<div class="w" style="width:516px;border:1px solid #6b7f8f;box-shadow:0 8px 24px rgba(0,0,0,.25);background:#fff;display:flex;flex-direction:column">
+<div style="height:30px;background:#cfe3ef;display:flex;align-items:center;padding:0 8px">Add a contact</div>
+<div style="padding:16px 18px;display:flex;flex-direction:column;gap:10px">
+<div style="font-size:19px;color:#355a88">Find someone</div>
+<div class="l"><span style="width:12px;height:12px;border-radius:7px;border:3px solid #349ccd;display:inline-block"></span><b>Username</b> <span style="color:#777">3–24 letters, numbers . _ -</span></div>
+<div class="l"><span style="width:12px;height:12px;border-radius:7px;border:1px solid #707070;display:inline-block"></span><b>Friend code</b> <span style="color:#777">from their Options page</span></div>
+<div class="in" style="width:100%;height:26px">mira</div>
+<div class="g" style="background:#f4f9fc"><div class="l"><div style="width:40px;height:40px;background:#6c8ebf;border-radius:3px"></div><div><b>mira</b><br><span style="color:#777">Available · matches exactly</span></div></div></div>
+<div style="color:#777;font-size:11px">Lookup is exact and limited to 40 per minute. “No one found” is shown for typos and hidden accounts alike.</div>
+<div class="l" style="justify-content:flex-end"><span class="btn">Back</span><span class="btn" style="border-color:#1b7aa8;background:linear-gradient(#e8f7ff,#bfe6f8)">Send request</span></div>
+</div>
+</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="font-weight:600;color:#1b3c5a;font-size:14px">E · Options › Appearance &amp; skins (same page on Ember)</div>
+<div class="w g" style="width:516px;box-sizing:border-box;gap:10px">
+<div class="l"><b>Skin</b><div class="in" style="width:200px">Classic Buddy ▾</div><span class="btn">Import…</span><span class="btn">Export</span></div>
+<div class="l"><span class="cb on"></span>Let the skin set my defaults<span class="tag">your changes always win</span></div>
+<div class="l"><span style="width:130px">Layout</span><div class="in" style="width:160px">Buddy list ▾</div><span style="color:#777">buddy list · chat list · channels · bubbles</span></div>
+<div class="l"><span style="width:130px">Density</span><div class="in" style="width:160px">Compact ▾</div></div>
+<div class="l"><span style="width:130px">Accent colour</span><span style="width:18px;height:18px;background:#349ccd;border-radius:3px;display:inline-block"></span><span style="color:#777">#349CCD</span></div>
+<div class="l"><span style="width:130px">Picture shape</span><div class="in" style="width:160px">Rounded square ▾</div></div>
+<div class="l"><span style="width:130px">Sound pack</span><div class="in" style="width:160px">Classic ▾</div><span class="btn">Preview</span></div>
+<div class="l"><span style="width:130px">Emoticons</span><div class="in" style="width:160px">Classic 40 ▾</div></div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1480,"height":880}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

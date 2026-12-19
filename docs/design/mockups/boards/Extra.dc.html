@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Three extra skins</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ph{width:390px;height:844px;border-radius:34px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.3);font:14px/1.35 'Segoe UI',system-ui,sans-serif;flex:none}
+.cap{font:600 15px 'Segoe UI',system-ui,sans-serif;color:#1b3c5a}
+.sub{font:13px/1.5 'Segoe UI',system-ui,sans-serif;color:#3b4a57;max-width:390px}
+</style>
+</helmet>
+<div style="width:1340px;box-sizing:border-box;background:#e9eef2;padding:40px;display:flex;flex-direction:column;gap:20px;font-family:'Segoe UI',system-ui,sans-serif">
+<div><h1 style="margin:0;font-size:30px;color:#1b3c5a">{{boardTitle}}</h1><div class="sub" style="max-width:900px;margin-top:6px">{{boardNote}}</div></div>
+<div style="display:grid;grid-template-columns:repeat(3,390px);gap:36px 40px">
+<sc-for list="{{cols}}" as="c" hint-placeholder-count="3"><div style="display:flex;flex-direction:column;gap:4px"><div class="cap">{{c.name}}</div><div class="sub">{{c.why}}</div></div></sc-for>
+<sc-for list="{{phones}}" as="p" hint-placeholder-count="6">
+<div class="ph" style="{{p.ph}}">
+<div style="{{p.hdr}}"><sc-if value="{{p.isChat}}" hint-placeholder-val="{{ false }}"><span>‹</span></sc-if><div style="{{p.hdrTitle}}">{{p.title}}</div><div style="margin-left:auto;font-size:13px;opacity:.9">{{p.hdrRight}}</div></div>
+
+<sc-if value="{{p.isHome}}" hint-placeholder-val="{{ true }}">
+<div style="{{p.me}}"><div style="{{p.meAv}}">b</div><div><div style="font-size:18px;font-weight:600">b <span style="font-size:13px;font-weight:400">(Available) ▾</span></div><div style="font-size:13px;{{p.muted}}">Writing the new skin spec</div></div></div>
+<div style="{{p.search}}">Search people and rooms · 2 requests waiting</div>
+<sc-for list="{{p.secs}}" as="s" hint-placeholder-count="3">
+<div style="{{p.sec}}">{{s.h}}</div>
+<sc-for list="{{s.rows}}" as="r" hint-placeholder-count="2"><div style="{{p.row}}"><span style="{{r.dot}}"></span><span style="flex:1">{{r.n}}</span><span style="font-size:12px;{{p.muted}}">{{r.x}}</span></div></sc-for>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{p.isChat}}" hint-placeholder-val="{{ false }}">
+<div style="{{p.wall}}">
+<sc-for list="{{p.msgs}}" as="m" hint-placeholder-count="4"><div style="{{m.box}}"><div style="{{m.nm}}">{{m.who}}</div><div>{{m.t}}</div><div style="{{m.pic}}"></div><div style="{{m.meta}}">{{m.time}}</div></div></sc-for>
+<div style="margin-top:auto;font-size:12px;{{p.muted}}">mira is writing…</div>
+</div>
+<div style="{{p.comp}}"><span>＋</span><div style="{{p.field}}">{{p.ph2}}</div><span>Nudge</span><span style="{{p.send}}">Send</span></div>
+</sc-if>
+
+<div style="{{p.nav}}"><span>Chats</span><span>People</span><span>Calls</span><span>Settings</span></div>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"set":{"editor":"enum","options":["variants","extra"],"default":"extra"},"$preview":{"width":1340,"height":2100}}'>
+const SK = {
+aero:{ id:'aero', name:'Variant 1 · Aero Faithful', why:'The measured client, carried over: sky header, presence sections, "says:" transcript, green-ringed tiles.', home:'buddy', chat:'says',
+ ph:'background:#fff;color:#333;', hdr:'padding:14px 16px;display:flex;gap:10px;align-items:center;background:linear-gradient(#49a9d6,#2f93c4);color:#fff;', hdrT:'font-size:18px;font-weight:600;',
+ me:'padding:12px 16px;display:flex;gap:12px;align-items:center;background:linear-gradient(#349ccd,#cfeaf7);', meAv:'width:52px;height:52px;border:3px solid #4cc04c;border-radius:5px;background:#ffa94d;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:600;',
+ search:'margin:10px 14px;border:1px solid #8fb6cc;border-radius:5px;padding:9px 12px;color:#6d6d6d;font-size:13px;', sec:'padding:10px 16px 3px;color:#355a88;font-size:17px;', row:'display:flex;gap:10px;align-items:center;padding:0 16px 0 24px;height:34px;',
+ muted:'color:#777;', wall:'background:#fff;', comp:'background:linear-gradient(#f9fcfe,#e3f2f8);color:#355a88;', field:'border:1px solid #9cc;background:#f6fcff;border-radius:3px;', send:'color:#06c;font-weight:600;', nav:'background:linear-gradient(#fff,#dbeef7);color:#355a88;',
+ dots:{on:'#3fb53f',busy:'#d33',away:'#e9a31a',off:'#aaa'}, dotShape:'width:10px;height:10px;border-radius:2px;display:inline-block;', ph2:'Type a message' },
+touch:{ id:'touch', name:'Variant 2 · Aero Touch', why:'Same sky and glass, rebuilt for thumbs: 52 px rows, frosted cards, pill tabs, soft bubbles, big composer.', home:'cards', chat:'bubbles',
+ ph:'background:#eaf5fb;color:#26323d;', hdr:'padding:16px;display:flex;gap:10px;align-items:center;background:linear-gradient(#2f93c4,#6cc0e6);color:#fff;border-radius:0 0 22px 22px;', hdrT:'font-size:20px;font-weight:600;',
+ me:'margin:12px 14px 0;padding:12px;display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.9);border-radius:18px;box-shadow:0 2px 8px rgba(47,147,196,.25);', meAv:'width:52px;height:52px;border:3px solid #4cc04c;border-radius:16px;background:#ffa94d;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:600;',
+ search:'margin:12px 14px;border-radius:22px;background:#fff;padding:12px 16px;color:#6d6d6d;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.12);', sec:'padding:8px 20px 2px;color:#355a88;font-size:13px;font-weight:600;letter-spacing:.04em;', row:'display:flex;gap:12px;align-items:center;margin:4px 14px;padding:0 14px;height:52px;background:#fff;border-radius:16px;box-shadow:0 1px 3px rgba(0,0,0,.1);',
+ muted:'color:#6b7b88;', wall:'background:linear-gradient(#eaf5fb,#fff);', comp:'background:#fff;color:#2f93c4;border-radius:22px 22px 0 0;box-shadow:0 -2px 8px rgba(0,0,0,.08);', field:'background:#eaf5fb;border-radius:22px;', send:'background:#2f93c4;color:#fff;border-radius:16px;padding:6px 14px;', nav:'background:#fff;color:#2f93c4;',
+ bIn:'#fff', bOut:'linear-gradient(#7fd0f2,#49a9d6)', outFg:'#08334a', bRad:'18px', dots:{on:'#3fb53f',busy:'#d33',away:'#e9a31a',off:'#aaa'}, dotShape:'width:14px;height:14px;border-radius:7px;display:inline-block;', ph2:'Message mira' },
+ember:{ id:'ember', name:'Variant 3 · Ember Night', why:'The Ember identity: charcoal ground, warm coal-orange accent, the same presence sections and glossy tiles in the dark.', home:'buddy', chat:'bubbles',
+ ph:'background:#1c1a1a;color:#ece4de;', hdr:'padding:16px;display:flex;gap:10px;align-items:center;background:linear-gradient(#2c2523,#1c1a1a);color:#ffb27a;border-bottom:1px solid #3a2f2b;', hdrT:'font-size:20px;font-weight:600;',
+ me:'padding:12px 16px;display:flex;gap:12px;align-items:center;background:radial-gradient(circle at 20% 0,#5a2e1c,#1c1a1a 70%);', meAv:'width:52px;height:52px;border:3px solid #ff7a3d;border-radius:12px;background:#ffa94d;display:flex;align-items:center;justify-content:center;color:#1c1a1a;font-size:22px;font-weight:700;box-shadow:0 0 14px rgba(255,122,61,.55);',
+ search:'margin:10px 14px;border-radius:10px;background:#2a2625;padding:10px 12px;color:#a8998f;font-size:13px;', sec:'padding:10px 16px 3px;color:#ff9a5e;font-size:15px;font-weight:600;', row:'display:flex;gap:10px;align-items:center;padding:0 16px 0 24px;height:42px;',
+ muted:'color:#a8998f;', wall:'background:#1c1a1a;', comp:'background:#242120;color:#ff9a5e;', field:'background:#312c2a;border-radius:20px;', send:'background:#ff7a3d;color:#1c1a1a;border-radius:16px;padding:6px 14px;font-weight:600;', nav:'background:#242120;color:#ff9a5e;',
+ bIn:'#2f2a28', bOut:'linear-gradient(#ff9a5e,#e8622a)', outFg:'#1c1a1a', bRad:'16px', dots:{on:'#5fd35f',busy:'#ff4d4d',away:'#ffc04d',off:'#6b625d'}, dotShape:'width:10px;height:10px;border-radius:5px;display:inline-block;box-shadow:0 0 6px currentColor;', ph2:'Message mira' },
+retro:{ id:'retro', name:'Extra 1 · Retro Buddy', why:'Late-90s desk accessory: beveled grey panes, a numbered buddy window, hard-edged send button.', home:'buddy', chat:'says',
+ ph:'background:#c0c0c0;color:#000;', hdr:'padding:8px 10px;display:flex;gap:10px;align-items:center;background:linear-gradient(90deg,#000080,#1084d0);color:#fff;margin:3px;', hdrT:'font-size:14px;font-weight:700;',
+ me:'margin:6px;padding:8px;display:flex;gap:10px;align-items:center;background:#c0c0c0;border:2px solid;border-color:#fff #808080 #808080 #fff;', meAv:'width:44px;height:44px;border:2px inset #808080;background:#ffd24d;display:flex;align-items:center;justify-content:center;font-weight:700;',
+ search:'margin:6px;padding:6px 8px;background:#fff;border:2px inset #808080;font-size:13px;color:#555;', sec:'margin:6px 6px 0;padding:3px 8px;background:#808080;color:#fff;font-size:13px;font-weight:700;', row:'display:flex;gap:10px;align-items:center;margin:0 6px;padding:0 10px;height:30px;background:#fff;border-bottom:1px solid #ddd;',
+ muted:'color:#555;', wall:'background:#fff;margin:4px;border:2px inset #808080;', comp:'background:#c0c0c0;margin:4px;', field:'background:#fff;border:2px inset #808080;', send:'border:2px outset #fff;background:#c0c0c0;padding:4px 12px;', nav:'background:#c0c0c0;border-top:2px solid #fff;',
+ dots:{on:'#00a000',busy:'#d00000',away:'#c09000',off:'#808080'}, dotShape:'width:10px;height:10px;display:inline-block;border:1px solid #000;', ph2:'Type here' },
+pastel:{ id:'pastel', name:'Extra 2 · Pastel Cards', why:'Soft lavender and peach, every room a rounded card, generous spacing, friendly for casual groups.', home:'cards', chat:'bubbles',
+ ph:'background:#f6f1fb;color:#3a3150;', hdr:'padding:18px 18px 12px;display:flex;gap:10px;align-items:center;background:#f6f1fb;color:#5b4b8a;', hdrT:'font-size:24px;font-weight:700;',
+ me:'margin:6px 16px 0;padding:14px;display:flex;gap:12px;align-items:center;background:linear-gradient(135deg,#d9c8f5,#ffd9c7);border-radius:24px;', meAv:'width:52px;height:52px;border-radius:50%;background:#ffa94d;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:600;border:3px solid #fff;',
+ search:'margin:12px 16px;border-radius:24px;background:#fff;padding:12px 18px;color:#8b80a8;font-size:13px;', sec:'padding:8px 22px 2px;color:#8b80a8;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;', row:'display:flex;gap:12px;align-items:center;margin:5px 16px;padding:0 16px;height:56px;background:#fff;border-radius:24px;',
+ muted:'color:#8b80a8;', wall:'background:#f6f1fb;', comp:'background:#f6f1fb;color:#5b4b8a;', field:'background:#fff;border-radius:24px;', send:'background:#8f6fe0;color:#fff;border-radius:20px;padding:7px 15px;', nav:'background:#fff;color:#5b4b8a;border-radius:24px 24px 0 0;',
+ bIn:'#fff', bOut:'#cdb8f5', outFg:'#2b1f4d', bRad:'24px', dots:{on:'#58c28a',busy:'#f07b8a',away:'#f5b25b',off:'#c9c2d8'}, dotShape:'width:12px;height:12px;border-radius:6px;display:inline-block;', ph2:'Say something' },
+term:{ id:'term', name:'Extra 3 · Terminal', why:'For people who live in IRC: monospace, timestamps on every line, no avatars, everything keyboard-first.', home:'buddy', chat:'says',
+ ph:'background:#0c0f0c;color:#9be39b;font-family:Consolas,monospace;', hdr:'padding:12px 14px;display:flex;gap:10px;align-items:center;background:#0c0f0c;color:#5fe05f;border-bottom:1px solid #1f3a1f;', hdrT:'font-size:15px;font-weight:700;',
+ me:'padding:10px 14px;display:flex;gap:10px;align-items:center;color:#9be39b;', meAv:'width:34px;height:34px;border:1px solid #5fe05f;display:flex;align-items:center;justify-content:center;',
+ search:'margin:6px 14px;padding:8px 10px;border:1px solid #1f3a1f;color:#4f8f4f;font-size:13px;', sec:'padding:8px 14px 2px;color:#5fe05f;font-size:13px;', row:'display:flex;gap:10px;align-items:center;padding:0 14px 0 22px;height:30px;',
+ muted:'color:#4f8f4f;', wall:'background:#0c0f0c;', comp:'background:#0c0f0c;color:#5fe05f;border-top:1px solid #1f3a1f;', field:'border:1px solid #1f3a1f;', send:'color:#0c0f0c;background:#5fe05f;padding:4px 10px;', nav:'background:#0c0f0c;color:#5fe05f;border-top:1px solid #1f3a1f;',
+ dots:{on:'#5fe05f',busy:'#ff5f5f',away:'#e0c05f',off:'#3f5f3f'}, dotShape:'width:8px;height:8px;display:inline-block;', ph2:'> message mira' }
+};
+const SECS = (k) => [
+ { h: k==='term' ? '# available (2)' : 'Available (2)', rows:[{n:'mira',x:'',s:'on'},{n:'jonas',x:'typing…',s:'on'}] },
+ { h: k==='term' ? '# groups (2)' : 'Groups (2)', rows:[{n:'Weekend plans',x:'3 new',s:'on'},{n:'Ops room',x:'locked',s:'off'}] },
+ { h: k==='term' ? '# away / offline (3)' : 'Away and offline (3)', rows:[{n:'sam',x:'',s:'away'},{n:'lee',x:'',s:'off'}] }
+];
+const MSGS = [
+ { who:'mira', t:'Which trail are we doing?', time:'9:41', out:false },
+ { who:'jonas', t:'Ridge. Photo of the map attached.', time:'9:43', out:false, pic:true },
+ { who:'jonas', t:'just sent you a nudge.', time:'9:43', out:false, nudge:true },
+ { who:'You', t:'Bringing the big thermos. (edited)', time:'9:44', out:true }
+];
+class Component extends DCLogic {
+renderVals() {
+const set = this.props.set || 'variants';
+const ids = set === 'extra' ? ['retro','pastel','term'] : ['aero','touch','ember'];
+const cols = ids.map(i => ({ name:SK[i].name, why:SK[i].why }));
+const phones = [];
+for (const screen of ['home','chat']) for (const id of ids) {
+ const k = SK[id]; const mono = id==='term';
+ const isHome = screen==='home';
+ const msgs = MSGS.map(m => {
+  const bub = k.chat==='bubbles';
+  const base = bub ? 'max-width:250px;padding:8px 12px;border-radius:'+(k.bRad||'16px')+';' + (m.out ? 'align-self:flex-end;background:'+k.bOut+';color:'+k.outFg+';' : 'align-self:flex-start;background:'+k.bIn+';') : 'padding:2px 14px;';
+  return { who: bub ? '' : (mono ? '['+m.time+'] <'+m.who+'>' : m.who+' says:'), t: m.t, time: bub ? m.time : '',
+   box: base + (m.nudge && !bub ? 'border-top:1px solid #ccc;margin-top:4px;padding-top:6px;color:#2f6fa6;' : ''),
+   nm: bub ? 'display:none;' : 'font-weight:600;' + (id==='term' ? '' : 'color:#556b7d;') + (id==='retro' ? 'color:#000080;' : ''),
+   pic: m.pic ? 'margin-top:4px;height:70px;width:200px;border-radius:'+(bub?'10px':'3px')+';background:linear-gradient(135deg,#bfe0c8,#8fb89e);' : 'display:none;',
+   meta: bub ? 'font-size:10.5px;text-align:right;opacity:.7;margin-top:2px;' : 'display:none;' };
+ });
+ phones.push({
+  ph: 'height:844px;' + k.ph, hdr:k.hdr, hdrTitle:k.hdrT, isHome, isChat:!isHome,
+  title: isHome ? (id==='term' ? '~/hearth' : id==='retro' ? 'Buddy List' : 'Hearth') : (id==='term' ? '#weekend-plans' : 'Weekend plans'),
+  hdrRight: isHome ? 'Add · Menu' : 'Call · Video',
+  me:k.me, meAv:k.meAv, muted:k.muted, search:k.search, sec:k.sec, row:k.row,
+  secs: SECS(id).map(s => ({ h:s.h, rows:s.rows.map(r => ({ n: id==='term' ? '- '+r.n : r.n, x:r.x, dot:k.dotShape+'background:'+k.dots[r.s]+';color:'+k.dots[r.s]+';' })) })),
+  wall:'flex:1;padding:12px 4px;display:flex;flex-direction:column;gap:8px;'+k.wall, msgs,
+  comp:'padding:12px 14px;display:flex;gap:12px;align-items:center;font-size:13px;'+k.comp, field:'flex:1;padding:9px 12px;'+k.field, send:k.send, ph2:k.ph2,
+  nav:'margin-top:auto;display:flex;justify-content:space-around;padding:14px 8px 22px;font-size:13px;font-weight:600;'+k.nav
+ });
+ if (!isHome) phones[phones.length-1].nav = 'display:none;';
+}
+return { cols, phones,
+ boardTitle: set==='extra' ? 'Three optional extra skins' : 'Three variants of the main Hearth / Ember design',
+ boardNote: set==='extra' ? 'Alternative personalities for the same data. Each one ships as skin JSON plus assets; none removes a setting.' : 'Row one is the home screen, row two a conversation. The variants differ in how literally they follow the 2009 client; all three read the same rooms, contacts and presence.' };
+}
+}
+</script>
+</body>
+</html>

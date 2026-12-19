@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android landscape</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.f{font:13px/1.35 'Segoe UI',system-ui,sans-serif;color:#26323d;background:#eaf5fb;border-radius:30px;overflow:hidden;display:flex;box-shadow:0 10px 30px rgba(0,0,0,.3);flex:none;position:relative}
+.cap{font:600 15px 'Segoe UI',system-ui,sans-serif;color:#1b3c5a}
+.n{font:12.5px/1.5 'Segoe UI',system-ui,sans-serif;color:#3b4a57}
+.inset{background:repeating-linear-gradient(45deg,rgba(255,140,60,.28) 0 6px,rgba(255,140,60,.1) 6px 12px);font-size:10px;color:#7a3b00;display:flex;align-items:center;justify-content:center;flex:none;writing-mode:vertical-rl}
+.hd{background:linear-gradient(#2f93c4,#6cc0e6);color:#fff;padding:8px 12px;display:flex;gap:8px;align-items:center;flex:none}
+.c{margin:3px 8px;padding:0 10px;height:46px;background:#fff;border-radius:14px;display:flex;gap:8px;align-items:center;flex:none}
+.c.on{outline:2px solid #49a9d6;outline-offset:-2px}
+.d{width:11px;height:11px;border-radius:6px;display:inline-block;flex:none}
+.bi{align-self:flex-start;background:#fff;border-radius:16px;padding:6px 11px;max-width:70%}
+.bo{align-self:flex-end;background:linear-gradient(#7fd0f2,#49a9d6);color:#08334a;border-radius:16px;padding:6px 11px;max-width:70%}
+.cp{background:#fff;padding:7px 10px;display:flex;gap:10px;align-items:center;color:#2f93c4;flex:none}
+.fl{flex:1;background:#eaf5fb;border-radius:20px;padding:8px 12px;color:#6b7b88}
+.rl{width:54px;background:#fff;display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:14px;color:#2f93c4;font-size:10.5px;font-weight:600;flex:none}
+.b{width:46px;height:46px;border-radius:23px;background:#2a3a48;color:#e8f1f7;display:flex;align-items:center;justify-content:center;font-size:10.5px;flex:none}
+</style>
+</helmet>
+<div style="width:1760px;box-sizing:border-box;background:#e9eef2;padding:40px;display:flex;flex-direction:column;gap:24px;font-family:'Segoe UI',system-ui,sans-serif">
+<div><h1 style="margin:0;font-size:30px;color:#1b3c5a">Ember on Android: landscape, two-pane</h1><div class="n" style="max-width:1000px;margin-top:6px">Landscape swaps the bottom bar for a slim left rail and shows the room list beside the open conversation. Hatching is the cutout or gesture inset; content never sits under it, but the sky header and wallpaper do bleed to the screen edge.</div></div>
+
+<div style="display:flex;gap:40px;align-items:flex-start">
+
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">Galaxy S23 · 780 × 360 · list + conversation</div>
+<div class="f" style="width:780px;height:360px">
+<div class="inset" style="width:30px">punch hole</div>
+<div class="rl"><span style="width:30px;height:30px;border-radius:9px;background:#ffa94d;border:2px solid #4cc04c"></span><span>Chats</span><span>People</span><span>Calls</span><span>Gear</span></div>
+<div style="width:260px;display:flex;flex-direction:column;border-right:1px solid #cfe3ef;flex:none">
+<div class="hd"><b style="font-size:16px">Hearth</b><span style="margin-left:auto;font-size:12px">Search · Add</span></div>
+<div class="c on"><span class="d" style="background:#3fb53f"></span><span style="flex:1"><b>Weekend plans</b><br><span style="font-size:11.5px;color:#6b7b88">jonas: Ridge…</span></span><b style="color:#2f93c4">3</b></div>
+<div class="c"><span class="d" style="background:#3fb53f"></span><span style="flex:1"><b>mira</b><br><span style="font-size:11.5px;color:#6b7b88">Which trail?</span></span><b style="color:#2f93c4">2</b></div>
+<div class="c"><span class="d" style="background:#d33"></span><span style="flex:1"><b>priya</b><br><span style="font-size:11.5px;color:#6b7b88">In a call</span></span></div>
+<div class="c"><span class="d" style="background:#aaa"></span><span style="flex:1"><b>Ops room</b><br><span style="font-size:11.5px;color:#6b7b88">locked</span></span></div>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;min-width:0">
+<div class="hd"><b>Weekend plans</b><span style="font-size:11.5px;opacity:.9">mira, jonas</span><span style="margin-left:auto;font-size:12px">Call · Video · Pins</span></div>
+<div style="flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:6px;overflow:hidden;background:linear-gradient(#eaf5fb,#fff)">
+<div class="bi">Which trail are we doing?</div>
+<div class="bi">Ridge. Photo attached. <span style="font-size:11px;background:#eaf5fb;border-radius:9px;padding:0 6px">+1 2</span></div>
+<div class="bo">Bringing the big thermos.</div>
+<div style="font-size:11px;color:#6b7b88;margin-top:auto">mira is writing…</div>
+</div>
+<div class="cp"><span>＋</span><div class="fl">Message</div><span>Nudge</span><b style="background:#2f93c4;color:#fff;border-radius:14px;padding:5px 12px">Send</b></div>
+</div>
+<div class="inset" style="width:22px">gesture</div>
+</div></div>
+
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">iPhone 13 / 13 Pro · 844 × 390 · notch inset on the left</div>
+<div class="f" style="width:844px;height:390px;border-radius:34px">
+<div class="inset" style="width:47px">safe area · 47 pt</div>
+<div class="rl"><span style="width:30px;height:30px;border-radius:9px;background:#ffa94d;border:2px solid #4cc04c"></span><span>Chats</span><span>People</span><span>Calls</span><span>Gear</span></div>
+<div style="width:300px;display:flex;flex-direction:column;border-right:1px solid #cfe3ef;flex:none">
+<div class="hd"><b style="font-size:16px">Hearth</b><span style="margin-left:auto;font-size:12px">Search · Add</span></div>
+<div class="c on"><span class="d" style="background:#3fb53f"></span><span style="flex:1"><b>Weekend plans</b><br><span style="font-size:11.5px;color:#6b7b88">jonas: Ridge…</span></span><b style="color:#2f93c4">3</b></div>
+<div class="c"><span class="d" style="background:#3fb53f"></span><span style="flex:1"><b>mira</b><br><span style="font-size:11.5px;color:#6b7b88">Which trail?</span></span><b style="color:#2f93c4">2</b></div>
+<div class="c"><span class="d" style="background:#d33"></span><span style="flex:1"><b>priya</b><br><span style="font-size:11.5px;color:#6b7b88">In a call</span></span></div>
+<div class="c"><span class="d" style="background:#e9a31a"></span><span style="flex:1"><b>sam</b><br><span style="font-size:11.5px;color:#6b7b88">Away</span></span></div>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;min-width:0">
+<div class="hd"><b>Weekend plans</b><span style="font-size:11.5px;opacity:.9">mira, jonas</span><span style="margin-left:auto;font-size:12px">Call · Video · Pins</span></div>
+<div style="flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:6px;overflow:hidden;background:linear-gradient(#eaf5fb,#fff)">
+<div class="bi">Which trail are we doing?</div>
+<div class="bi">Ridge. Photo attached.<div style="margin-top:4px;height:60px;width:150px;border-radius:10px;background:linear-gradient(135deg,#bfe0c8,#8fb89e)"></div></div>
+<div class="bo">Bringing the big thermos.</div>
+</div>
+<div class="cp"><span>＋</span><div class="fl">Message</div><span>Nudge</span><b style="background:#2f93c4;color:#fff;border-radius:14px;padding:5px 12px">Send</b></div>
+</div>
+</div></div>
+</div>
+
+<div style="display:flex;gap:40px;align-items:flex-start">
+<div style="display:flex;flex-direction:column;gap:6px"><div class="cap">Galaxy S23 Ultra · 915 × 412 · call in landscape</div>
+<div class="f" style="width:915px;height:412px;background:#16202a;color:#e8f1f7">
+<div class="inset" style="width:34px">punch hole</div>
+<div style="flex:1;display:grid;grid-template-columns:1.6fr 1fr;grid-template-rows:1fr 1fr;gap:8px;padding:12px">
+<div style="grid-row:1 / span 2;border-radius:16px;background:linear-gradient(135deg,#3b4a63,#27303f);border:3px solid #3fb53f;display:flex;align-items:flex-end;padding:10px">mira · speaking</div>
+<div style="border-radius:16px;background:#243240;display:flex;align-items:flex-end;padding:10px">jonas</div>
+<div style="border-radius:16px;background:#243240;display:flex;align-items:flex-end;padding:10px">You · camera off</div>
+</div>
+<div style="width:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#101820;flex:none"><div style="font-size:11px;opacity:.75">04:12</div><span class="b">Mute</span><span class="b">Camera</span><span class="b">Speaker</span><span class="b" style="background:#d33">Leave</span></div>
+<div class="inset" style="width:24px">gesture</div>
+</div></div>
+<div style="display:flex;flex-direction:column;gap:10px;max-width:560px">
+<div class="cap">Landscape behaviour</div>
+<div class="n"><b>Rail, not tabs.</b> The four destinations move to a 54 dp rail; my picture and presence sit at its top.</div>
+<div class="n"><b>List width.</b> 260 to 320 dp depending on the device; the conversation takes the rest and never drops below 400 dp.</div>
+<div class="n"><b>Composer.</b> Lifts above the keyboard; when the keyboard would cover more than 60% of height, the transcript collapses to the last three lines and the list hides.</div>
+<div class="n"><b>Calls.</b> The speaker tile takes the left, controls become a right-hand column so thumbs reach them while holding the phone with both hands.</div>
+<div class="n"><b>Skins.</b> Every skin supplies both orientations from the same tokens. Retro, Terminal and Workspace Dark keep their own list headers in the left pane.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1760,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
