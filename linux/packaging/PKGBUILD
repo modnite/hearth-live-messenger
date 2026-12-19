@@ -1,7 +1,7 @@
 # Private package: built from the tarball that build-linux.sh makes.
 # Run build-linux.sh first, then `makepkg -si` in this folder.
 pkgname=hearth-live-messenger
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Messenger client for a self-hosted Hearth server"
 arch=('x86_64')
