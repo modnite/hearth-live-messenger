@@ -1,0 +1,15 @@
+{
+  "version": "delegate-fleet.v1",
+  "lanes": {
+    "gpt": {
+      "implementer": "codex",
+      "model": "gpt-6.3-astra",
+      "readOnly": true
+    },
+    "deepseek": {
+      "implementer": "opencode",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "readOnly": true
+    }
+  }
+}
