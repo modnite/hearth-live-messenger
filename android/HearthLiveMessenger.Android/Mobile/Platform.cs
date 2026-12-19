@@ -18,6 +18,12 @@ namespace HearthLiveMessenger.App.Mobile
         public static string DataRoot = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HearthLiveMessenger");
 
+        /// <summary>Seals a secret with the platform key store (Android Keystore); null leaves it in the app-private file.</summary>
+        public static Func<string, string> SealSecret = secret => null;
+
+        /// <summary>Opens a secret sealed by SealSecret.</summary>
+        public static Func<string, string> OpenSecret = sealedSecret => sealedSecret;
+
         /// <summary>Opens a link in the phone's browser.</summary>
         public static Action<string> OpenUrl = url => { };
 

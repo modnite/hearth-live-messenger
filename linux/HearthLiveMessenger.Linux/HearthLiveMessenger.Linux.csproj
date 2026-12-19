@@ -14,6 +14,13 @@
     <NoWarn>$(NoWarn);CS0618</NoWarn>
   </PropertyGroup>
 
+  <!-- The desktop windows live in Desktop/. The files they replace stay in the tree only because the Android
+       project still compiles them by path; this project does not. -->
+  <ItemGroup>
+    <Compile Remove="OptionsWindow.axaml.cs;ConversationWindow.axaml.cs;AddContactWindow.axaml.cs;NewGroupWindow.axaml.cs" />
+    <AvaloniaXaml Remove="OptionsWindow.axaml;ConversationWindow.axaml;AddContactWindow.axaml;NewGroupWindow.axaml" />
+  </ItemGroup>
+
   <PropertyGroup>
     <AvaloniaVersion>11.3.23</AvaloniaVersion>
   </PropertyGroup>

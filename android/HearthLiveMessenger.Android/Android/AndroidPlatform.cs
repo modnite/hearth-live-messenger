@@ -42,6 +42,8 @@ namespace HearthLiveMessenger.App.Droid
 
             Platform.DataRoot = System.IO.Path.Combine(_context.FilesDir.AbsolutePath, "HearthLiveMessenger");
             Platform.DeviceName = Clean(Build.Manufacturer + "-" + Build.Model);
+            Platform.SealSecret = KeystoreSeal.Seal;
+            Platform.OpenSecret = KeystoreSeal.Open;
             Platform.OpenUrl = OpenUrl;
             Platform.PlaySound = PlaySound;
             Platform.Vibrate = Vibrate;
