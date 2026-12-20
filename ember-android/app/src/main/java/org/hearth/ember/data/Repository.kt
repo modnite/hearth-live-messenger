@@ -139,7 +139,7 @@ class Repository(
             store.userId = user.id
             start()
         } catch (e: ApiException) {
-            if (e.status == 401) signedOut() else start() // offline: carry on with what the cookie allows
+            if (e.status == 401) signedOut(SESSION_ENDED) else start() // offline: carry on with what the cookie allows
         }
     }
 
@@ -195,7 +195,11 @@ class Repository(
         }
     }
 
-    private fun signedOut() {
+    /** Why the app went back to the sign-in screen without being asked to (the server ended the session); shown there only (che, Dec 20). */
+    val signInNotice = MutableStateFlow<String?>(null)
+
+    private fun signedOut(notice: String? = null) {
+        signInNotice.value = notice
         failover.stop()
         realtime.stop()
         e2ee.clear()
@@ -468,7 +472,7 @@ class Repository(
     private suspend fun handle(frame: JsonObject) {
         val myId = _me.value?.id
         when (frame.str("t")) {
-            "auth.lost" -> signedOut()
+            "auth.lost" -> signedOut(SESSION_ENDED)
             "ready" -> {
                 frame["me"]?.let { runCatching { EmberJson.decodeFromJsonElement(User.serializer(), it) }.getOrNull() }?.let { _me.value = it }
                 frame["online"]?.let { runCatching { EmberJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(User.serializer()), it) }.getOrNull() }
@@ -589,3 +593,5 @@ class Repository(
         realtime.presence(false)
     }
 }
+
+const val SESSION_ENDED = "The server signed this device out. Sign in again."

@@ -93,6 +93,14 @@ fun HearthHome(nav: NavHostController) {
     var showDetails by rememberSaveable { mutableStateOf(true) }
     var query by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    // Leaving the app takes two Backs (or swipes) in a row, within two seconds (che, Dec 20). No toast: no explainer text anywhere.
+    // Declared before the screen's other Back handlers, so closing the archive, a search or a sheet still comes first.
+    var lastBack by remember { mutableStateOf(0L) }
+    val activity = LocalContext.current as? android.app.Activity
+    androidx.activity.compose.BackHandler(enabled = true) {
+        val t = android.os.SystemClock.uptimeMillis()
+        if (t - lastBack < 2000) activity?.moveTaskToBack(true) else lastBack = t
+    }
     androidx.activity.compose.BackHandler(enabled = showArchived && tab == 0) { showArchived = false }
     var friendCode by remember { mutableStateOf<String?>(null) }
     var menuRoom by remember { mutableStateOf<Room?>(null) }
