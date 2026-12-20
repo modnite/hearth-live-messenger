@@ -263,6 +263,12 @@ impl Conv {
             c.system_line(&app, "You sent a nudge.");
             crate::shake::shake(&c.win);
         });
+        self.win.on_open_link(|u| {
+            let u = u.to_string();
+            if u.starts_with("https://") || u.starts_with("http://") {
+                let _ = open::that_detached(u);
+            }
+        });
         on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
         on!(on_gif_search, |c, app, q| crate::emoji::gif_search(&app, &c.win, &q));
@@ -649,7 +655,10 @@ impl Conv {
                 .collect();
             // a body that only names an attached sticker/GIF does not need its own bubble
             let body = if !attachments.is_empty() && body.starts_with('[') && body.ends_with(']') { String::new() } else { body };
+            let rich = if deleted { None } else { linkify(&body, false) };
             rows.push(Msg {
+                has_link: rich.is_some(),
+                rich: rich.unwrap_or_default(),
                 id: m.id.clone().unwrap_or_default().into(),
                 kind: "msg".into(),
                 own,
@@ -678,7 +687,24 @@ impl Conv {
         }
         drop(msgs);
         drop(extra);
-        self.model.set_vec(rows);
+        // update the rows in place: replacing the whole list makes every bubble be built again
+        let old = self.model.row_count();
+        let common = old.min(rows.len());
+        let mut rows = rows.into_iter();
+        for i in 0..common {
+            let r = rows.next().unwrap();
+            if !self.model.row_data(i).map(|o| same_msg(&o, &r)).unwrap_or(false) {
+                self.model.set_row_data(i, r);
+            }
+        }
+        if old > common {
+            for i in (common..old).rev() {
+                self.model.remove(i);
+            }
+        }
+        for r in rows {
+            self.model.push(r);
+        }
         *self.row_ids.borrow_mut() = ids;
         // a picked message may have moved: keep its actions beside the right row
         if self.win.get_menu_index() >= 0 && self.picked.borrow().len() == 1 {
@@ -1483,5 +1509,89 @@ pub fn status_word(s: Option<&str>) -> &'static str {
         Some("busy") => "busy",
         Some("away") => "away",
         _ => "offline",
+    }
+}
+
+/// Two rows show the same thing (the reaction and attachment lists are new models on every rebuild, so compare
+/// what they hold).
+fn same_msg(a: &Msg, b: &Msg) -> bool {
+    fn same_list<T: Clone + PartialEq + 'static>(x: &slint::ModelRc<T>, y: &slint::ModelRc<T>) -> bool {
+        use slint::Model;
+        x.row_count() == y.row_count() && x.iter().zip(y.iter()).all(|(p, q)| p == q)
+    }
+    let strip = |m: &Msg| Msg { reactions: Default::default(), attachments: Default::default(), ..m.clone() };
+    strip(a) == strip(b) && same_list(&a.reactions, &b.reactions) && same_list(&a.attachments, &b.attachments)
+}
+
+/// The web links in a message body, or `None` when it has none.
+pub fn find_links(text: &str) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let start = ["https://", "http://", "www."].iter().filter_map(|p| rest.find(p)).min();
+        let Some(st) = start else { break };
+        let a = i + st;
+        // a link starts a word
+        if a > 0 && !text[..a].ends_with(|c: char| c.is_whitespace() || "([<\"'".contains(c)) {
+            i = a + 1;
+            while !text.is_char_boundary(i) { i += 1; }
+            continue;
+        }
+        let mut b = a + text[a..].find(char::is_whitespace).unwrap_or(text.len() - a);
+        // trailing punctuation is not part of the link
+        while b > a && text[..b].ends_with(|c: char| ".,;:!?)]}>'\"".contains(c)) {
+            if text[..b].ends_with(')') && text[a..b].contains('(') { break; }
+            b -= 1;
+        }
+        if b - a > 4 { out.push((a, b)); }
+        i = b.max(a + 1);
+        while i < text.len() && !text.is_char_boundary(i) { i += 1; }
+    }
+    out
+}
+
+/// The body as rich text with its links clickable, or `None` when it has no links.
+fn linkify(body: &str, edited: bool) -> Option<slint::StyledText> {
+    let links = find_links(body);
+    if links.is_empty() {
+        return None;
+    }
+    fn esc(t: &str) -> String {
+        let mut o = String::with_capacity(t.len());
+        for c in t.chars() {
+            match c {
+                '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '#' | '!' | '~' | '|' | '&' => { o.push('\\'); o.push(c); }
+                '\n' => o.push_str("  \n"),
+                _ => o.push(c),
+            }
+        }
+        o
+    }
+    let mut md = String::new();
+    let mut last = 0;
+    for (a, b) in links {
+        md.push_str(&esc(&body[last..a]));
+        let shown = &body[a..b];
+        let target = if shown.starts_with("www.") { format!("https://{shown}") } else { shown.to_string() };
+        md.push_str(&format!("[{}](<{}>)", esc(shown), target.replace('>', "%3E").replace(' ', "%20")));
+        last = b;
+    }
+    md.push_str(&esc(&body[last..]));
+    if edited {
+        md.push_str("  \\(edited\\)");
+    }
+    slint::StyledText::from_markdown(&md).ok()
+}
+
+#[cfg(test)]
+mod link_tests {
+    #[test]
+    fn finds_links() {
+        let t = "see https://example.com/a?b=1, and (www.test.org) not-a-link.com";
+        let l: Vec<&str> = super::find_links(t).iter().map(|(a, b)| &t[*a..*b]).collect();
+        assert_eq!(l, vec!["https://example.com/a?b=1", "www.test.org"]);
+        assert!(super::linkify(t, true).is_some());
+        assert!(super::linkify("plain text", false).is_none());
     }
 }

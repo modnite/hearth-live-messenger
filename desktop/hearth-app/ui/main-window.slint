@@ -578,6 +578,8 @@ export component MainWindow inherits Window {
                     alignment: start;
                     HeaderTab { text: "Chats"; on: MainState.tab == 0; clicked => { MainState.tab = 0; MainState.show-archived = false; MainState.tab-changed(0); } }
                     HeaderTab { text: "Contacts"; on: MainState.tab == 1; clicked => { MainState.tab = 1; MainState.tab-changed(1); } }
+                    // Settings opens the Options window (desktop's settings)
+                    HeaderTab { text: "Settings"; on: false; clicked => { MainState.open-options("profile"); } }
                 }
             }
         }

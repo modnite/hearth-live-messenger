@@ -61,6 +61,7 @@ pub struct App {
     rows: RefCell<Vec<RowRef>>,
     rows_model: Rc<VecModel<ListRow>>,
     search: RefCell<String>,
+    pictures_pending: Cell<bool>,
     rebuild_pending: Cell<bool>,
     events_gen: Cell<u64>,
     new_group_ids: RefCell<Vec<String>>,
@@ -86,6 +87,7 @@ pub fn run() -> anyhow::Result<()> {
         rows_model,
         search: RefCell::new(String::new()),
         rebuild_pending: Cell::new(false),
+        pictures_pending: Cell::new(false),
         events_gen: Cell::new(0),
         new_group_ids: RefCell::new(vec![]),
         list_typing: RefCell::new(HashMap::new()),
@@ -696,7 +698,22 @@ impl App {
         })
     }
 
+    /// A picture arrived. Pictures come in bursts (a sticker drawer loads dozens), so the windows are refreshed once
+    /// for the burst, not once per picture.
     pub fn pictures_changed(self: &Rc<Self>) {
+        if self.pictures_pending.replace(true) {
+            return;
+        }
+        let w = Rc::downgrade(self);
+        slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
+            if let Some(app) = w.upgrade() {
+                app.pictures_pending.set(false);
+                app.refresh_pictures();
+            }
+        });
+    }
+
+    fn refresh_pictures(self: &Rc<Self>) {
         self.update_me();
         self.schedule_rebuild();
         for c in self.convs.borrow().values() {
