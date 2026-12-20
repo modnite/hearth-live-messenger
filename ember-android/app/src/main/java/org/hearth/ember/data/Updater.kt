@@ -22,7 +22,7 @@ data class UpdateInfo(val version: String, val notes: String, val apkUrl: String
 /** Version numbers and the GitHub release answer, kept free of Android so they are tested on their own. */
 object Versions {
     /** "v1.2.3-debug" and "1.2.3" are both [1, 2, 3]. */
-    fun parse(v: String): List<Int> = v.trim().removePrefix("v").removePrefix("V").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    fun parse(v: String): List<Int> = v.trim().removePrefix("android-").removePrefix("v").removePrefix("V").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
 
     fun isNewer(latest: String, current: String): Boolean {
         val a = parse(latest)
@@ -35,6 +35,19 @@ object Versions {
         return false
     }
 
+    /**
+     * The newest Android release from GitHub's list of releases. The repository also holds desktop releases
+     * (tags desktop-v…), so only releases that carry an .apk count; drafts and prereleases are skipped.
+     */
+    fun newestAndroid(json: String): UpdateInfo? {
+        val list = runCatching { EmberJson.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: return null
+        return list.mapNotNull { el ->
+            val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            if (obj["draft"]?.jsonPrimitive?.content == "true" || obj["prerelease"]?.jsonPrimitive?.content == "true") return@mapNotNull null
+            release(obj.toString())
+        }.reduceOrNull { a, b -> if (isNewer(b.version, a.version)) b else a }
+    }
+
     /** The newest release as GitHub's "latest release" answer gives it: its version, notes and the .apk to download. Null when there is none. */
     fun release(json: String): UpdateInfo? {
         val obj = runCatching { EmberJson.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
@@ -42,7 +55,7 @@ object Versions {
         val assets = (obj["assets"] as? JsonArray ?: JsonArray(emptyList())).map { it.jsonObject }
         val apk = assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk", ignoreCase = true) == true } ?: return null
         return UpdateInfo(
-            version = tag.removePrefix("v"),
+            version = tag.removePrefix("android-").removePrefix("v"),
             notes = obj["body"]?.jsonPrimitive?.content.orEmpty().trim(),
             apkUrl = apk["browser_download_url"]?.jsonPrimitive?.content ?: return null,
             size = apk["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0,
@@ -72,14 +85,14 @@ class Updater(private val context: Context, private val client: OkHttpClient, pr
     /** The check, now. Returns the newer release or null (also null when the check could not be made: [error] says which). */
     suspend fun check(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder().url("https://api.github.com/repos/$repo/releases/latest").header("Accept", "application/vnd.github+json").build()
+            val request = Request.Builder().url("https://api.github.com/repos/$repo/releases?per_page=30").header("Accept", "application/vnd.github+json").build()
             val body = client.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES).followRedirects(true).followSslRedirects(true).build().newCall(request).execute().use { r ->
                 if (r.code == 404) return@use null
                 if (!r.isSuccessful) throw BackupException("GitHub answered ${r.code}.")
                 r.body?.string()
             }
             prefs.edit().putLong("checkedAt", System.currentTimeMillis()).apply()
-            val info = body?.let { Versions.release(it) }
+            val info = body?.let { Versions.newestAndroid(it) }
             val newer = info?.takeIf { Versions.isNewer(it.version, current) }
             _available.value = newer
             newer

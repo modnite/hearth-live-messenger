@@ -575,7 +575,7 @@ private fun OnlineBinder(nav: NavHostController) {
 
 /** Where the source of each part lives. */
 private val Repos = listOf(
-    "Hearth for Android" to "https://github.com/modnite/ember-android",
+    "Hearth for Android" to "https://github.com/modnite/hearth-live-messenger",
     "Hearth web" to "https://github.com/modnite/ember-web",
     "Hearth for desktop" to "https://github.com/modnite/ember-desktop",
     "Hearth server" to "https://github.com/modnite/hearth-server",

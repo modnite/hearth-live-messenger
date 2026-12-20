@@ -32,4 +32,17 @@ class VersionsTest {
         assertNull(Versions.release("not json"))
         assertNull(Versions.release("""{"message":"Not Found"}"""))
     }
+
+    @Test fun theNewestAndroidReleaseIsPickedFromAMixedList() {
+        val json = """[
+            {"tag_name":"desktop-v2.0.0","draft":false,"prerelease":false,"assets":[{"name":"Hearth-Live-Messenger-Windows-x64.zip","browser_download_url":"https://x/w.zip","size":1}]},
+            {"tag_name":"android-v1.20.2","draft":false,"prerelease":false,"body":"new","assets":[{"name":"Ember-1.20.2.apk","browser_download_url":"https://x/a.apk","size":5}]},
+            {"tag_name":"android-v1.20.3","draft":true,"prerelease":false,"assets":[{"name":"Ember-1.20.3.apk","browser_download_url":"https://x/b.apk","size":5}]},
+            {"tag_name":"android-v1.20.1","draft":false,"prerelease":false,"assets":[{"name":"Ember-1.20.1.apk","browser_download_url":"https://x/c.apk","size":5}]}
+        ]"""
+        val info = Versions.newestAndroid(json)!!
+        assertEquals("1.20.2", info.version)
+        assertEquals("https://x/a.apk", info.apkUrl)
+        assertNull(Versions.newestAndroid("[]"))
+    }
 }

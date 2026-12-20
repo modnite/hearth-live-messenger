@@ -3,6 +3,7 @@
 One entry per release. All dates are 2026.
 
 ## 1.20.2 (20 Dec)
+- Updates now come from the Hearth Live Messenger repository (github.com/modnite/hearth-live-messenger), where the Android app now lives.
 - The status bar and notification icon is the Hearth fireplace, on Hearth blue in the notification shade.
 - Recording a voice note happens inside the message box: a bin to throw it away, a red dot with the time, bars that move with your voice, and the round button to send it.
 
