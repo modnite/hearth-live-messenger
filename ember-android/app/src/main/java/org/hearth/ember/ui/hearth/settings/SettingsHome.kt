@@ -35,7 +35,6 @@ import org.hearth.ember.ui.hearth.FramedTile
 import org.hearth.ember.ui.hearth.H
 import org.hearth.ember.ui.hearth.ButtonKind
 import org.hearth.ember.ui.hearth.PillButton
-import org.hearth.ember.ui.hearth.PillTabs
 import org.hearth.ember.ui.hearth.SettingRow
 import org.hearth.ember.ui.hearth.Tag
 import org.hearth.ember.ui.hearth.home.Picture
@@ -68,6 +67,7 @@ fun SettingsHomeView(
                 }
                 PillButton("Edit profile", ButtonKind.Plain, onClick = onEditProfile)
             }
+            org.hearth.ember.ui.hearth.HeaderTabs(tabs, 2, onTab, Modifier.padding(top = if (dense) 6.dp else 12.dp))
         }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
             CapsTitle("Preferences")
@@ -84,6 +84,5 @@ fun SettingsHomeView(
             SwitchRow("Send crash reports", sendCrashReports, onSendCrashReports)
             SettingRow("Sign out", danger = true, onClick = onSignOut)
         }
-        if (!compact) PillTabs(tabs, 2, onTab)
     }
 }

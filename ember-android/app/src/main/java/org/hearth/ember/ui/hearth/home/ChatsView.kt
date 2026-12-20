@@ -69,6 +69,7 @@ fun SkyHeader(
     me: MeHeader, search: String, onSearch: (String) -> Unit, hint: String,
     onStatus: () -> Unit, onMessage: () -> Unit, onPicture: () -> Unit,
     corner: (@Composable () -> Unit)? = null,
+    tabs: (@Composable () -> Unit)? = null,
 ) {
     val ink = H.Text
     val soft = H.TextSoft
@@ -89,6 +90,7 @@ fun SkyHeader(
             corner?.invoke()
         }
         SearchPill(search, onSearch, hint)
+        tabs?.invoke()
     }
 }
 

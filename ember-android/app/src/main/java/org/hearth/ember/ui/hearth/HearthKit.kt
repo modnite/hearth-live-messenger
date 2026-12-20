@@ -395,6 +395,22 @@ fun Modifier.drawerBed(): Modifier = background(H.ComposerBottom)
 
 /** A choice among a few (sources, filters): the same pill as the bottom tabs, NavOn when picked. */
 @Composable
+fun HeaderTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    // The page tabs inside the sky header, under the search pill (che, Dec 20; same as the desktop contact list).
+    androidx.compose.foundation.layout.Row(modifier, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+        tabs.forEachIndexed { i, t ->
+            val on = i == selected
+            val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+            Text(
+                t, style = H.body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) H.NavOnText else H.Section), maxLines = 1,
+                modifier = Modifier.clip(shape).then(if (on) Modifier.background(H.Surface).border(1.dp, H.InputLine, shape) else Modifier)
+                    .hearthClick({ onSelect(i) }).padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
 fun HearthChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Text(
         text, style = H.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (selected) H.NavOnText else H.Section),

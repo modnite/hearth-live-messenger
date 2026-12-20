@@ -5,7 +5,7 @@ use std::rc::Rc;
 fn row(kind: &str, name: &str, message: &str, status: &str, count: &str) -> ListRow {
     ListRow {
         kind: kind.into(), id: name.into(), name: name.into(), message: message.into(), status: status.into(),
-        count: count.into(), unread: 0, selected: false, expanded: true, blocked: false,
+        count: count.into(), expanded: true, ..Default::default()
     }
 }
 
@@ -17,21 +17,29 @@ pub fn demo(w: &MainWindow, signed_in: bool) {
         message: "Writing the new skin spec".into(), letter: "b".into(),
         fill: slint::Color::from_rgb_u8(0xE3, 0x8E, 0x4D), picture: Default::default(), has_picture: false,
     });
-    let mut mira = row("contact", "Mira", "Coffee first", "online", "");
-    mira.selected = true;
-    let mut grp = row("group", "Weekend plans", "", "online", "4 new");
-    grp.expanded = false;
-    let rows = vec![
-        row("header", "Groups", "", "", "(1)"), grp,
-        row("header", "Available", "", "", "(2)"), row("contact", "Jonas", "", "online", ""), mira,
+    let chat = |name: &str, preview: &str, kind: &str, time: &str, unread: i32, status: &str, rgb: (u8, u8, u8), muted: bool, group: bool| ListRow {
+        kind: "chat".into(), id: name.into(), name: name.into(), preview: preview.into(), preview_kind: kind.into(), time: time.into(),
+        unread, status: status.into(), letter: name[..1].into(), fill: slint::Color::from_rgb_u8(rgb.0, rgb.1, rgb.2), muted, is_group: group,
+        ..Default::default()
+    };
+    let contacts = std::env::args().any(|a| a == "--contacts");
+    s.set_tab(if contacts { 1 } else { 0 });
+    let rows = if contacts { vec![
+        row("header", "Available", "", "", "(2)"), row("contact", "Jonas", "", "online", ""), row("contact", "Mira", "Coffee first", "online", ""),
         row("header", "Busy", "", "", "(1)"), row("contact", "Priya", "In a meeting", "busy", ""),
         row("header", "Away", "", "", "(1)"), row("contact", "Sam", "Back in 10", "away", ""),
         row("header", "Offline", "", "", "(2)"), row("contact", "Lee", "Gone fishing", "offline", ""), row("contact", "Noor", "", "offline", ""),
         row("header", "Requests", "", "", "(1 in)"), row("request", "Kai", "", "offline", ""),
-    ];
+    ] } else { vec![
+        chat("Weekend plans", "Priya: Who's bringing snacks?", "text", "14:02", 3, "online", (0x7D, 0x8F, 0xA3), false, true),
+        chat("Mira", "typing…", "typing", "13:58", 0, "online", (0x45, 0xC6, 0x9A), false, false),
+        chat("Priya", "In a call", "call", "13:40", 0, "busy", (0x8A, 0x6B, 0xD1), false, false),
+        chat("Jonas", "You: See you then", "text", "Yesterday", 0, "online", (0xD1, 0x8B, 0x3A), false, false),
+        chat("Sam", "Photo", "text", "Tuesday", 1, "away", (0x3A, 0x8B, 0xD1), false, false),
+        chat("Lee", "Voice message", "text", "12 Dec", 0, "offline", (0x7D, 0x8F, 0xA3), true, false),
+        ListRow { kind: "archived".into(), name: "Archived (2) ›".into(), ..Default::default() },
+    ] };
     s.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
-    s.set_notice("1 contact request is waiting.".into());
-    s.set_notice_action("Review".into());
     s.set_footer("Connected · 127.0.0.1".into());
 }
 
@@ -53,21 +61,27 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     c.set_peer_message("Coffee first".into());
     c.set_letter(if group { "W".into() } else { "M".into() });
     c.set_fill(slint::Color::from_rgb_u8(0x6C, 0x8B, 0xD8));
-    let mut liked = msg(true, "", "Perfect. I will write up the spec while I wait.");
+    let mine = |says: &str, body: &str, time: &str, ticks: &str| Msg { time: time.into(), ticks: ticks.into(), ..msg(true, says, body) };
+    let mut edited = mine("", "I'll book a table", "13:51", "✓✓");
+    edited.edited = true;
+    let mut replied = msg(false, "Mira says:", "Perfect, thank you 🙂");
+    replied.reply = "You: I'll book a table".into();
+    let mut deleted = msg(false, "", "This message was deleted.");
+    deleted.deleted = true;
+    let mut liked = mine("You say:", "Sending the menu now", "13:58", "✓");
     liked.reactions = ModelRc::new(VecModel::from(vec![Reaction { emoji: "👍".into(), count: 1, mine: false }]));
-    let mut replied = msg(false, "Mira says:", "You are the best. Lunch on Friday?");
-    replied.reply = "You: Perfect. I will write up the spec".into();
     let msgs = vec![
+        Msg { kind: "day".into(), body: "Yesterday".into(), ..Default::default() },
+        msg(false, "Mira says:", "Are we still on for Friday?"),
+        deleted,
         Msg { kind: "day".into(), body: "Today".into(), ..Default::default() },
-        msg(false, "Mira says:", "Did you get the photos from Saturday? I think I left half of them on my phone."),
-        msg(true, "You say:", "Not yet. Can you send them?"),
-        msg(false, "Mira says:", "Sure, uploading it now. Give me five minutes."),
-        msg(true, "You say:", "Perfect. I will write up the spec while I wait."), liked,
+        mine("You say:", "Yes! The usual place?", "13:50", "✓✓"),
+        edited,
         replied,
-        msg(true, "You say:", "Friday works. The usual place?"),
+        liked,
         voice(false, "Mira says:", false, 0.0, "0:14"),
-        voice(true, "You say:", true, 0.4, "0:03 / 0:08"),
     ];
+    c.set_pinned_text("The usual place, 7pm".into());
     crate::emoji::fill(&c);
     if let Some(d) = std::env::args().find_map(|a| a.strip_prefix("--drawer=").and_then(|n| n.parse::<i32>().ok())) {
         c.set_drawer(d);
@@ -90,7 +104,6 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         c.set_members(ModelRc::new(VecModel::from(vec![m("Mira", "online"), m("Jonas", "online"), m("Priya", "busy"), m("Sam", "away")])));
     }
     c.set_typing_line("Mira is typing...".into());
-    c.set_status_line("Seen 18:42".into());
     let emoji: Vec<PickItem> = "😀 😃 😄 😁 😆 😅 😂 🙂 😉 😊 😇 😍 😘 😋 😎 🤔 😐 😴 😢 😭 😡 👍 👎 👏 🙏 ❤️ 🔥 🎉".split(' ')
         .map(|e| PickItem { key: e.into(), label: e.into(), ..Default::default() }).collect();
     c.global::<ConvState>().set_emoji(ModelRc::new(VecModel::from(emoji)));
