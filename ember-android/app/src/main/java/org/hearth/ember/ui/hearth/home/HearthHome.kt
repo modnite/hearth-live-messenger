@@ -51,8 +51,8 @@ import org.hearth.ember.ui.hearth.HearthDialog
 import org.hearth.ember.ui.hearth.HearthField
 import org.hearth.ember.ui.hearth.HearthMenu
 import org.hearth.ember.ui.hearth.MenuItem
-import org.hearth.ember.ui.hearth.PillTabs
 import org.hearth.ember.ui.hearth.ShortHomeHeader
+import org.hearth.ember.ui.hearth.openChat
 import org.hearth.ember.ui.hearth.StatusChoices
 import org.hearth.ember.ui.hearth.TitleBar
 import org.hearth.ember.ui.hearth.buddyOf
@@ -128,7 +128,7 @@ fun HearthHome(nav: NavHostController) {
         .sortedBy { it.displayName.ifBlank { it.username }.lowercase() }
         .map { buddyOf(it, it.id in dmTyping) }
 
-    fun openRoom(id: String, wide: Boolean) { if (wide) app.selectedRoom.value = id else nav.navigate("chat/$id") }
+    fun openRoom(id: String, @Suppress("UNUSED_PARAMETER") wide: Boolean) { nav.openChat(id) }
     fun openDm(userId: String, wide: Boolean) = scope.launch { runCatching { app.repo.openDm(userId) }.onSuccess { openRoom(it.id, wide) } }
 
     @Composable
@@ -147,7 +147,7 @@ fun HearthHome(nav: NavHostController) {
 
     @Composable
     fun ListPane(fit: Fit, modifier: Modifier) {
-        val wide = fit == Fit.TwoPane || fit == Fit.ThreePane
+        val wide = false
         val hint = if (tab == 1) "Search contacts" else "Search chats and messages"
         Column(modifier.background(H.Surface)) {
             if (tab == 2 && fit != Fit.PhoneLandscape) {
@@ -198,31 +198,11 @@ fun HearthHome(nav: NavHostController) {
             e.isCtrlPressed && e.key == Key.One -> { tab = 0; true }
             e.isCtrlPressed && e.key == Key.Two -> { tab = 1; true }
             e.isCtrlPressed && e.key == Key.Three -> { tab = 2; true }
-            e.isCtrlPressed && e.key == Key.I -> { showDetails = !showDetails; true }
             else -> false
         }
     }) {
         val fit = fitFor(maxWidth, maxHeight)
-        if (fit == Fit.TwoPane || fit == Fit.ThreePane) {
-            val id = selected?.takeIf { s -> rooms.any { it.id == s } }
-            val three = fit == Fit.ThreePane && showDetails && id != null
-            Row(Modifier.fillMaxSize()) {
-                ListPane(fit, Modifier.width(if (fit == Fit.ThreePane) 360.dp else 330.dp).fillMaxHeight())
-                Box(Modifier.width(1.dp).fillMaxHeight().background(H.Line))
-                Box(Modifier.weight(1f).fillMaxHeight().background(H.Sky3)) {
-                    if (id != null) key(id) {
-                        org.hearth.ember.ui.hearth.chat.HearthChatScreen(nav, id, embedded = true,
-                            onDetails = if (fit == Fit.ThreePane) ({ showDetails = !showDetails }) else null)
-                    }
-                }
-                if (three) {
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(H.Line))
-                    Box(Modifier.width(340.dp).fillMaxHeight()) {
-                        key(id) { org.hearth.ember.ui.hearth.chat.HearthRoomDetails(nav, id!!, embedded = true) }
-                    }
-                }
-            }
-        } else ListPane(fit, Modifier.fillMaxSize())
+        ListPane(fit, Modifier.fillMaxSize())
     }
 
     menuRoom?.let { r ->

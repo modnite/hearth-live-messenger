@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
 /*
@@ -45,6 +46,9 @@ private fun DialogCard(content: @Composable androidx.compose.foundation.layout.C
 /** A list of choices, such as a chat's long-press menu or the status menu. */
 @Composable
 fun HearthMenu(title: String?, items: List<MenuItem>, onDismiss: () -> Unit) {
+    // Opened by a right-click: a small menu at the pointer, as on the desktop app.
+    val at = androidx.compose.runtime.remember { MenuAnchor.take() }
+    if (at != null) { PointerMenu(at, items, onDismiss); return }
     Dialog(onDismissRequest = onDismiss) {
         DialogCard {
             if (title != null) Text(title, style = H.bold.copy(color = H.Section), modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp))
@@ -106,4 +110,32 @@ internal fun HearthDialogCard(
                 }
             }
         }
+}
+
+@Composable
+private fun PointerMenu(at: androidx.compose.ui.geometry.Offset, items: List<MenuItem>, onDismiss: () -> Unit) {
+    val place = androidx.compose.runtime.remember(at) {
+        object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
+                // Below and right of the pointer; flipped to stay inside the window.
+                var x = at.x.toInt() + 4
+                var y = at.y.toInt() + 4
+                if (x + popupContentSize.width > windowSize.width) x = (at.x.toInt() - popupContentSize.width).coerceAtLeast(0)
+                if (y + popupContentSize.height > windowSize.height) y = (at.y.toInt() - popupContentSize.height).coerceAtLeast(0)
+                return androidx.compose.ui.unit.IntOffset(x, y)
+            }
+        }
+    }
+    androidx.compose.ui.window.Popup(popupPositionProvider = place, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        val shape = RoundedCornerShape(12.dp)
+        Column(Modifier.widthIn(min = 180.dp, max = 260.dp).shadow(10.dp, shape).clip(shape).background(H.Surface).border(1.dp, H.InputLine, shape).padding(vertical = 5.dp)) {
+            items.forEach { item ->
+                Row(Modifier.fillMaxWidth().clickable { onDismiss(); item.onClick() }.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.label, style = H.body.copy(fontSize = 13.5.sp, color = if (item.danger) H.Danger else H.Text), modifier = Modifier.weight(1f, fill = false))
+                    if (item.checked) Text("  ✓", style = H.bold.copy(fontSize = 13.5.sp, color = H.Accent))
+                }
+            }
+        }
+    }
 }

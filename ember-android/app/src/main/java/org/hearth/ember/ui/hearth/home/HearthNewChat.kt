@@ -1,5 +1,6 @@
 package org.hearth.ember.ui.hearth.home
 
+import org.hearth.ember.ui.hearth.openChat
 import org.hearth.ember.ui.back
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -68,11 +69,11 @@ fun HearthNewChat(nav: NavHostController) {
         scope.launch {
             if (group) {
                 runCatching { app.api.createRoom(draft.name.trim(), chosen.toList(), draft.topic.trim()).also { app.repo.refreshAll() } }
-                    .onSuccess { room -> nav.back(); nav.navigate("chat/${room.id}") }
+                    .onSuccess { room -> nav.back(); nav.openChat(room.id) }
                     .onFailure { error = it.message }
             } else {
                 runCatching { app.repo.openDm(chosen.first()) }
-                    .onSuccess { room -> nav.back(); nav.navigate("chat/${room.id}") }
+                    .onSuccess { room -> nav.back(); nav.openChat(room.id) }
                     .onFailure { error = it.message }
             }
             busy = false

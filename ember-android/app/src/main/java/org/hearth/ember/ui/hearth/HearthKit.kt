@@ -1,5 +1,8 @@
 package org.hearth.ember.ui.hearth
 
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 
@@ -311,16 +314,32 @@ fun NoticeStrip(text: String, action: String? = null, onAction: () -> Unit = {},
 /** A long press and a tap on the same thing. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.hearthClick(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier =
-    if (onLongClick == null) clickable(onClick = onClick) else combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        // With a mouse (DeX, desktop windows) a right-click opens what a long press opens.
-        .pointerInput(onLongClick) {
-            awaitPointerEventScope {
-                while (true) {
-                    val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press && e.buttons.isSecondaryPressed) onLongClick()
+    if (onLongClick == null) clickable(onClick = onClick) else composed {
+        var origin by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onGloballyPositioned { origin = it.positionInWindow() }
+            // With a mouse (DeX, desktop windows) a right-click opens what a long press opens, as a menu at the pointer.
+            .pointerInput(onLongClick) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press && e.buttons.isSecondaryPressed) {
+                            MenuAnchor.set(origin + (e.changes.firstOrNull()?.position ?: androidx.compose.ui.geometry.Offset.Zero))
+                            onLongClick()
+                        }
+                    }
                 }
             }
-        }
+    }
+
+/** Where the last right-click was (window pixels), so the menu it opens appears at the pointer rather than mid-screen. */
+object MenuAnchor {
+    private var at: androidx.compose.ui.geometry.Offset? = null
+    private var time = 0L
+    fun set(p: androidx.compose.ui.geometry.Offset) { at = p; time = android.os.SystemClock.uptimeMillis() }
+    /** The right-click that just opened a menu, once; null for a long press with a finger. */
+    fun take(): androidx.compose.ui.geometry.Offset? = at.takeIf { android.os.SystemClock.uptimeMillis() - time < 600 }.also { at = null }
+}
 
 /**
  * A drawer that follows the finger: it slides up when it opens, moves down with a drag, closes when let go far or fast
