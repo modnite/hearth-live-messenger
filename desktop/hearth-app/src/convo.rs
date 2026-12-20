@@ -31,6 +31,8 @@ pub struct Conv {
     voice_seen: RefCell<crate::voice::PlayState>,
     recorder: RefCell<Option<crate::voice::Recorder>>,
     rec_levels: RefCell<Vec<f32>>,
+    /// messages picked with a click (Android's tap-to-select)
+    picked: RefCell<Vec<String>>,
 }
 
 /// Fills a voice note's play state: playing/loading, how far, the time line and the speed.
@@ -122,6 +124,7 @@ impl Conv {
             voice_seen: RefCell::new(Default::default()),
             recorder: RefCell::new(None),
             rec_levels: RefCell::new(vec![]),
+            picked: RefCell::new(vec![]),
         });
         c.wire(app);
         c.refresh_header(app);
@@ -228,7 +231,21 @@ impl Conv {
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
         on!(on_gif_search, |c, app, q| crate::emoji::gif_search(&app, &c.win, &q));
         on!(on_stickers_opened, |c, app| crate::emoji::stickers(&app, &c.win));
-        on!(on_message_action, |c, app, i, action| c.message_action(&app, i as usize, &action));
+        on!(on_message_action, |c, app, i, action| {
+            c.clear_picks();
+            c.message_action(&app, i as usize, &action)
+        });
+        on!(on_message_tapped, |c, app, i, p| c.tapped(&app, i as usize, p));
+        on!(on_picked_action, |c, app, action| c.picked_action(&app, &action));
+        on!(on_clear_picks, |c, app| {
+            let _ = &app;
+            c.clear_picks()
+        });
+        on!(on_emoji_search, |c, app, q| {
+            let _ = &app;
+            crate::emoji::search(&c.win, &q)
+        });
+        self.win.on_emoji_group_y(|gi, cols| crate::emoji::group_y(gi.max(0) as usize, cols.max(1) as usize));
         on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
         on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
         on!(on_member_clicked, |c, app, i| {
@@ -307,7 +324,8 @@ impl Conv {
             let st = status_word(live.status.as_deref());
             self.win.set_peer_name(live.name().into());
             self.win.set_peer_status(st.into());
-            self.win.set_peer_status_text(app.main.global::<MainState>().invoke_status_label(st.into()));
+            let label = if st == "offline" { "Offline".into() } else { app.main.global::<MainState>().invoke_status_label(st.into()) };
+            self.win.set_peer_status_text(label);
             self.win.set_peer_message(live.status_message.clone().unwrap_or_default().into());
             self.win.set_letter(letter(live.name()).into());
             self.win.set_fill(name_colour(live.name(), live.avatar_color.as_deref()));
@@ -447,6 +465,12 @@ impl Conv {
     pub fn pictures_changed(self: &Rc<Self>, app: &Rc<App>) {
         self.refresh_header(app);
         self.rebuild(app);
+        // sticker and GIF pictures arrive after the drawer opens
+        match self.win.get_drawer() {
+            2 => crate::emoji::stickers(app, &self.win),
+            3 => crate::emoji::show_gifs(app, &self.win),
+            _ => {}
+        }
     }
 
     pub fn rebuild(&self, app: &App) {
@@ -567,7 +591,7 @@ impl Conv {
                 time: time_of(m.created_at).format("%H:%M").to_string().into(),
                 reactions: ModelRc::new(VecModel::from(reactions)),
                 attachments: ModelRc::new(VecModel::from(attachments)),
-                highlight: false,
+                highlight: m.id.as_ref().map(|i| self.picked.borrow().contains(i)).unwrap_or(false),
             });
             ids.push(m.id.clone());
         }
@@ -580,6 +604,14 @@ impl Conv {
         drop(extra);
         self.model.set_vec(rows);
         *self.row_ids.borrow_mut() = ids;
+        // a picked message may have moved: keep its actions beside the right row
+        if self.win.get_menu_index() >= 0 && self.picked.borrow().len() == 1 {
+            let id = self.picked.borrow()[0].clone();
+            let row = self.row_ids.borrow().iter().position(|r| r.as_deref() == Some(id.as_str()));
+            self.win.set_menu_index(row.map(|r| r as i32).unwrap_or(-1));
+        } else if self.win.get_picked_count() == 0 {
+            self.win.set_menu_index(-1);
+        }
         self.refresh_read_line(app);
     }
 
@@ -827,12 +859,132 @@ impl Conv {
         }
     }
 
+    /// A click on a message picks it (or unpicks it); with one picked, its actions open beside it.
+    fn tapped(&self, app: &App, i: usize, p: slint::LogicalPosition) {
+        let Some(id) = self.message_id(i) else { return };
+        {
+            let mut picked = self.picked.borrow_mut();
+            if let Some(k) = picked.iter().position(|x| *x == id) {
+                picked.remove(k);
+            } else {
+                picked.push(id.clone());
+            }
+        }
+        self.show_picks(app);
+        let picked = self.picked.borrow().clone();
+        if picked.len() == 1 {
+            let row = self.row_ids.borrow().iter().position(|r| r.as_deref() == Some(picked[0].as_str()));
+            if let Some(row) = row {
+                if picked[0] == id {
+                    self.win.set_menu_at(p);
+                }
+                self.win.set_menu_index(row as i32);
+            }
+        } else {
+            self.win.set_menu_index(-1);
+        }
+    }
+
+    /// Marks the picked rows and updates the selection bar.
+    fn show_picks(&self, app: &App) {
+        let picked = self.picked.borrow();
+        let ids = self.row_ids.borrow();
+        for (r, rid) in ids.iter().enumerate() {
+            let on = rid.as_ref().map(|x| picked.contains(x)).unwrap_or(false);
+            if let Some(mut m) = self.model.row_data(r) {
+                if m.highlight != on {
+                    m.highlight = on;
+                    self.model.set_row_data(r, m);
+                }
+            }
+        }
+        let me = app.me_id();
+        let own = picked.iter().any(|id| self.message(id).map(|m| m.user_id.as_deref() == Some(me.as_str()) && m.deleted_at.is_none()).unwrap_or(false));
+        self.win.set_picked_own(own);
+        self.win.set_picked_count(picked.len() as i32);
+    }
+
+    fn clear_picks(&self) {
+        if self.picked.borrow().is_empty() {
+            return;
+        }
+        self.picked.borrow_mut().clear();
+        for r in 0..self.model.row_count() {
+            if let Some(mut m) = self.model.row_data(r) {
+                if m.highlight {
+                    m.highlight = false;
+                    self.model.set_row_data(r, m);
+                }
+            }
+        }
+        self.win.set_picked_count(0);
+        self.win.set_picked_own(false);
+        self.win.set_menu_index(-1);
+    }
+
+    /// The selection bar: Reply (one), Copy, Forward, Delete (yours).
+    fn picked_action(self: &Rc<Self>, app: &Rc<App>, action: &str) {
+        let picked = self.picked.borrow().clone();
+        if picked.is_empty() {
+            return;
+        }
+        let Some(s) = app.session() else { return };
+        let row_of = |id: &str| self.row_ids.borrow().iter().position(|r| r.as_deref() == Some(id));
+        match action {
+            "reply" => {
+                if let Some(r) = row_of(&picked[0]) {
+                    self.clear_picks();
+                    self.message_action(app, r, "reply");
+                }
+            }
+            "copy" => {
+                // in the order they were said
+                let mut ms: Vec<Message> = picked.iter().filter_map(|id| self.message(id)).collect();
+                ms.sort_by_key(|m| m.created_at);
+                let text: Vec<String> = ms.iter().map(|m| s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default()).collect();
+                crate::clipboard::set_text(self.win.window(), &text.join("\n"));
+                self.clear_picks();
+            }
+            "forward" => {
+                let me = app.me_id();
+                let rooms: Vec<Room> = s.visible_rooms();
+                let names: Vec<SharedString> = rooms.iter().map(|r| r.title(&me).into()).collect();
+                *self.list_targets.borrow_mut() = rooms.iter().map(|r| r.id.clone().unwrap_or_default()).collect();
+                self.win.set_list_title("Forward to".into());
+                self.win.set_list_items(ModelRc::new(VecModel::from(names)));
+                self.win.set_list_key(format!("forward:{}", picked.join(",")).into());
+                self.win.set_list_open(true);
+                self.clear_picks();
+            }
+            "delete" => {
+                let me = app.me_id();
+                let mine: Vec<String> = picked
+                    .iter()
+                    .filter(|id| self.message(id).map(|m| m.user_id.as_deref() == Some(me.as_str())).unwrap_or(false))
+                    .cloned()
+                    .collect();
+                if mine.is_empty() {
+                    return;
+                }
+                let n = mine.len();
+                self.win.set_ask_title(if n == 1 { "Delete this message for everyone?".to_string() } else { format!("Delete {n} messages for everyone?") }.into());
+                self.win.set_ask_confirm("Delete".into());
+                self.win.set_ask_key(format!("delete:{}", mine.join(",")).into());
+                self.win.set_ask_open(true);
+                self.clear_picks();
+            }
+            _ => {}
+        }
+    }
+
     fn asked(self: &Rc<Self>, app: &Rc<App>, key: &str) {
         let Some(s) = app.session() else { return };
-        if let Some(id) = key.strip_prefix("delete:") {
-            let id = id.to_string();
+        if let Some(ids) = key.strip_prefix("delete:") {
+            let ids: Vec<String> = ids.split(',').map(String::from).collect();
             tokio::spawn(async move {
-                let _ = s.api().delete_message(&id).await;
+                for id in ids {
+                    let _ = s.api().delete_message(&id).await;
+                }
             });
         } else if key == "leave" {
             let room = self.room_id.clone();
@@ -862,11 +1014,13 @@ impl Conv {
 
     fn list_picked(self: &Rc<Self>, app: &Rc<App>, key: &str, i: usize) {
         let Some(s) = app.session() else { return };
-        if let Some(id) = key.strip_prefix("forward:") {
+        if let Some(ids) = key.strip_prefix("forward:") {
             let Some(target) = self.list_targets.borrow().get(i).cloned() else { return };
-            let id = id.to_string();
+            let ids: Vec<String> = ids.split(',').map(String::from).collect();
             tokio::spawn(async move {
-                let _ = s.api().forward_message(&id, &target).await;
+                for id in ids {
+                    let _ = s.api().forward_message(&id, &target).await;
+                }
             });
         } else if key == "pins" {
             // jump: show that message by searching for it

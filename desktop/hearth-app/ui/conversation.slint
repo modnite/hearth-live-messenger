@@ -43,21 +43,23 @@ export struct Msg {
 export struct Member { id: string, name: string, status: string, letter: string, fill: color, picture: image, has-picture: bool, role: string }
 
 export struct PickItem { key: string, label: string, picture: image, has-picture: bool }
+export struct EmojiGroup { name: string, icon: string, items: [PickItem] }
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
     callback clicked();
-    height: 18px;
+    height: 22px;
     min-width: l.preferred-width + 14px;
     horizontal-stretch: 0;
-    border-radius: 9px;
+    border-radius: 11px;
     border-width: 1px;
     border-color: r.mine ? H.sel-line : H.line;
     background: r.mine ? H.nav-on : H.wall;
-    l := Text {
-        text: r.emoji + " " + r.count;
-        font-size: T.tiny;
-        color: H.section;
+    l := HorizontalLayout {
+        alignment: center;
+        spacing: 3px;
+        Text { text: r.emoji; font-family: T.emoji-font; font-size: 13px; vertical-alignment: center; }
+        Text { text: r.count; font-size: T.tiny; color: H.section; vertical-alignment: center; }
     }
     TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -66,12 +68,13 @@ component Bubble inherits Rectangle {
     in property <Msg> m;
     in property <length> max-w;
     callback menu(Point);
+    callback tap(Point);
     callback open-reply();
     property <length> pad-x: 13px;
     width: min(max-w, max(body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width) + 2 * pad-x);
     height: lay.preferred-height;
-    border-width: 1px;
-    border-color: m.own ? H.out-line : H.in-line;
+    border-width: m.highlight ? 2px : 1px;
+    border-color: m.highlight ? H.accent : m.own ? H.out-line : H.in-line;
     background: m.failed ? H.notice-fill : m.own ? T.out-bubble : H.bubble-in;
     border-top-left-radius: 18px;
     border-top-right-radius: 18px;
@@ -115,6 +118,8 @@ component Bubble inherits Rectangle {
         }
     }
     TouchArea {
+        // a click picks the message and shows its actions, as a tap does on Android; right-click opens the same menu
+        clicked => { root.tap({ x: self.mouse-x, y: self.mouse-y }); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
                 root.menu({ x: self.mouse-x, y: self.mouse-y });
@@ -236,6 +241,7 @@ component MessageView inherits VerticalLayout {
     in property <Msg> m;
     in property <length> list-width;
     callback menu(Point);
+    callback tap(Point);
     callback react(string);
     callback open-attachment(int);
     callback voice-seek(int, float);
@@ -272,6 +278,7 @@ component MessageView inherits VerticalLayout {
             m: root.m;
             max-w: root.max-w;
             menu(p) => { root.menu({ x: p.x + self.x, y: p.y }); }
+            tap(p) => { root.tap({ x: p.x + self.x, y: p.y }); }
         }
     }
     for a[i] in m.attachments: HorizontalLayout {
@@ -302,7 +309,9 @@ component MessageView inherits VerticalLayout {
 export global ConvState {
     // pickers shared by every conversation window
     in-out property <[PickItem]> emoji;
+    in-out property <[EmojiGroup]> emoji-groups;
     in-out property <[PickItem]> stickers;
+    in-out property <[PickItem]> sticker-shelves;
     in-out property <[PickItem]> gifs;
 }
 
@@ -334,12 +343,23 @@ export component ConversationWindow inherits Window {
     in-out property <bool> blocked: false;
     property <bool> search-open: false;
     property <bool> peer-menu-open: false;
-    property <int> drawer: 0;   // 0 closed, 1 emoji, 2 stickers, 3 GIFs, 4 attach
+    in-out property <int> drawer: 0;   // 0 closed, 1 emoji, 2 stickers, 3 GIFs, 4 attach
+    property <length> drag-dy: 0;
+    in-out property <string> sticker-shelf;
+    in-out property <string> sticker-query;
+    in-out property <int> react-index: -1;   // reacting to this row with the emoji drawer ("+" in the message menu)
     in-out property <bool> recording: false;
     in-out property <string> rec-time: "0:00";
     in-out property <[float]> rec-levels;
-    property <int> menu-index: -1;
-    property <Point> menu-at;
+    in-out property <int> menu-index: -1;
+    in-out property <Point> menu-at;
+    in-out property <length> menu-top: -1px;   // top of the tapped message; -1 for a right-click menu
+    // picked messages (a click picks one, more clicks pick more), as on Android
+    in-out property <int> picked-count: 0;
+    in-out property <bool> picked-own: false;
+    callback message-tapped(int, Point);
+    callback picked-action(string);   // reply, copy, forward, delete
+    callback clear-picks();
     property <string> gif-query;
 
     callback send(string);
@@ -361,6 +381,8 @@ export component ConversationWindow inherits Window {
     callback pick-sticker(string);
     callback pick-gif(string);
     callback gif-search(string);
+    callback emoji-search(string);
+    pure callback emoji-group-y(int, int) -> float;
     callback stickers-opened();
     callback message-action(int, string);   // reply, copy, forward, pin, edit, delete, retry, react:<emoji>
     callback open-attachment(int, int);
@@ -396,8 +418,24 @@ export component ConversationWindow inherits Window {
     public function scroll-to-end() { transcript.follow = true; transcript.viewport-y = min(0, transcript.visible-height - transcript.content-height); }
 
     VerticalLayout {
+        // while messages are picked: the selection bar takes the strip's place
+        if root.picked-count > 0: Strip {
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 5px;
+                spacing: 6px;
+                alignment: start;
+                VerticalLayout { alignment: center; IconButton { width: 24px; height: 24px; glyph: G.close; size: 10px; colour: white; clicked => { root.clear-picks(); root.menu-index = -1; } } }
+                Text { text: root.picked-count + " selected"; color: white; font-weight: 600; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                if root.picked-count == 1: VerticalLayout { alignment: center; BarWord { text: "Reply"; clicked => { root.picked-action("reply"); composer.focus(); } } }
+                VerticalLayout { alignment: center; BarWord { text: "Copy"; clicked => { root.picked-action("copy"); } } }
+                VerticalLayout { alignment: center; BarWord { text: "Forward"; clicked => { root.picked-action("forward"); } } }
+                if root.picked-own: VerticalLayout { alignment: center; BarWord { text: "Delete"; clicked => { root.picked-action("delete"); } } }
+            }
+        }
         // Word strip
-        Strip {
+        if root.picked-count == 0: Strip {
             HorizontalLayout {
                 padding-left: 5px;
                 padding-right: 5px;
@@ -559,8 +597,15 @@ export component ConversationWindow inherits Window {
                                 m: m;
                                 list-width: transcript.width - 24px;
                                 menu(p) => {
+                                    root.clear-picks();
+                                    root.menu-top = -1px;
                                     root.menu-index = i;
-                                    root.menu-at = { x: p.x + self.absolute-position.x - root.absolute-position.x, y: p.y + self.absolute-position.y };
+                                    root.menu-at = { x: p.x + self.absolute-position.x - root.absolute-position.x, y: p.y + self.absolute-position.y - root.absolute-position.y };
+                                }
+                                tap(p) => {
+                                    // the actions card goes under the message, or above it when there is no room (as on Android)
+                                    root.menu-top = self.absolute-position.y - root.absolute-position.y;
+                                    root.message-tapped(i, { x: p.x + self.absolute-position.x - root.absolute-position.x - 100px, y: self.absolute-position.y - root.absolute-position.y + self.height + 4px });
                                 }
                                 react(e) => { root.message-action(i, "react:" + e); }
                                 open-attachment(a) => { root.open-attachment(i, a); }
@@ -652,7 +697,8 @@ export component ConversationWindow inherits Window {
                                 return accept;
                             }
                             if (e.text == Key.Escape) {
-                                if (root.drawer != 0) { root.drawer = 0; return accept; }
+                                if (root.picked-count > 0 || root.menu-index >= 0) { root.clear-picks(); root.menu-index = -1; return accept; }
+                                if (root.drawer != 0) { root.drawer = 0; root.react-index = -1; return accept; }
                                 if (root.reply-line != "") { root.cancel-reply(); return accept; }
                             }
                             reject
@@ -739,90 +785,46 @@ export component ConversationWindow inherits Window {
         background: T.scrim;
         TouchArea { clicked => { root.drawer = 0; } scroll-event(e) => { accept } }
     }
-    if root.drawer >= 1 && root.drawer <= 3: Rectangle {
-        y: root.height - self.height - comp.height;
-        height: min(300px, root.height * 0.55);
+    if root.drawer >= 1 && root.drawer <= 4: Rectangle {
+        y: root.height - self.height - comp.height + max(0px, root.drag-dy);
+        height: root.drawer == 4 ? 150px : min(320px, root.height * 0.58);
         background: T.composer;
         border-top-left-radius: 14px;
         border-top-right-radius: 14px;
-        TouchArea { }
+        clip: true;
+        TouchArea { scroll-event(e) => { accept } }
         VerticalLayout {
             padding: 8px;
+            padding-top: 0;
             spacing: 6px;
-            HorizontalLayout {
-                alignment: center;
-                Rectangle { width: 36px; height: 4px; border-radius: 2px; background: H.field; }
-            }
-            HorizontalLayout {
-                spacing: 4px;
-                alignment: start;
-                PillTab { text: "Emoji"; on: root.drawer == 1; clicked => { root.drawer = 1; } }
-                PillTab { text: "Stickers"; on: root.drawer == 2; clicked => { root.drawer = 2; root.stickers-opened(); } }
-                PillTab { text: "GIFs"; on: root.drawer == 3; clicked => { root.drawer = 3; root.gif-search(""); } }
-            }
-            if root.drawer == 3: SearchPill {
-                hint: "Search GIFs";
-                edited(t) => { root.gif-search(t); }
-            }
-            pick := HScroll {
-                vertical-stretch: 1;
-                content-height: grid.preferred-height;
-                property <int> cols: root.drawer == 1 ? max(1, floor((self.width - 4px) / 34px)) : max(1, floor((self.width - 4px) / 92px));
-                property <[PickItem]> items: root.drawer == 1 ? ConvState.emoji : root.drawer == 2 ? ConvState.stickers : ConvState.gifs;
-                property <length> cell: root.drawer == 1 ? 34px : 92px;
-                grid := Rectangle {
-                    height: ceil(pick.items.length / pick.cols) * pick.cell;
-                    for it[i] in pick.items: Rectangle {
-                        x: mod(i, pick.cols) * pick.cell;
-                        y: floor(i / pick.cols) * pick.cell;
-                        width: pick.cell;
-                        height: pick.cell;
-                        border-radius: 6px;
-                        background: ta.has-hover ? T.glow : transparent;
-                        if it.has-picture: Image { width: parent.width - 8px; height: parent.height - 8px; source: it.picture; image-fit: contain; }
-                        if !it.has-picture: Text { text: it.label; font-size: 20px; }
-                        ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                if (root.drawer == 1) { composer.text += it.label; composer.focus(); }
-                                else if (root.drawer == 2) { root.drawer = 0; root.pick-sticker(it.key); }
-                                else { root.drawer = 0; root.pick-gif(it.key); }
-                            }
+            // grabber: drag the drawer down to close it
+            Rectangle {
+                height: 16px;
+                Rectangle { width: 40px; height: 4px; border-radius: 2px; background: H.switch-off; }
+                TouchArea {
+                    mouse-cursor: grab;
+                    moved => { if (self.pressed) { root.drag-dy = max(0px, root.drag-dy + self.mouse-y - self.pressed-y); } }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.up) {
+                            if (root.drag-dy > 50px) { root.drawer = 0; root.react-index = -1; }
+                            root.drag-dy = 0;
                         }
                     }
                 }
             }
-        }
-    }
-
-    // ---- attach drawer: the same place and top as the emoji drawer ----
-    if root.drawer == 4: Rectangle {
-        y: root.height - self.height - comp.height;
-        height: 150px;
-        background: T.composer;
-        border-top-left-radius: 14px;
-        border-top-right-radius: 14px;
-        TouchArea { }
-        VerticalLayout {
-            padding: 8px;
-            padding-left: 16px;
-            padding-right: 16px;
-            spacing: 10px;
-            HorizontalLayout {
-                alignment: center;
-                Rectangle { width: 36px; height: 4px; border-radius: 2px; background: H.field; }
-            }
-            HorizontalLayout {
+            if root.drawer == 4: HorizontalLayout {
                 alignment: start;
+                padding-left: 8px;
                 Rectangle {
-                    width: t.preferred-width;
-                    height: t.preferred-height + 3px;
-                    t := Text { y: 0; text: "Attach"; font-weight: 700; color: H.section; }
+                    width: at.preferred-width;
+                    height: at.preferred-height + 3px;
+                    at := Text { y: 0; text: "Attach"; font-weight: 700; color: H.section; }
                     Rectangle { y: parent.height - 2px; height: 2px; background: H.accent; }
                 }
             }
-            HorizontalLayout {
+            if root.drawer == 4: HorizontalLayout {
                 spacing: 14px;
+                padding-left: 8px;
                 alignment: start;
                 for k[i] in [
                     { label: "Photos and videos", glyph: G.photos },
@@ -833,18 +835,18 @@ export component ConversationWindow inherits Window {
                     width: 84px;
                     height: kv.preferred-height;
                     kv := VerticalLayout {
-                    spacing: 4px;
-                    HorizontalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 52px;
-                            height: 52px;
-                            border-radius: 16px;
-                            background: kta.has-hover ? H.sky3 : H.chip-fill;
-                            Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 52px;
+                                height: 52px;
+                                border-radius: 16px;
+                                background: kta.has-hover ? H.sky3 : H.chip-fill;
+                                Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                            }
                         }
-                    }
-                    Text { text: k.label; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: H.text; }
+                        Text { text: k.label; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: H.text; }
                     }
                     kta := TouchArea {
                         mouse-cursor: pointer;
@@ -858,19 +860,146 @@ export component ConversationWindow inherits Window {
                     }
                 }
             }
+            if root.drawer <= 3: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                PillTab { text: "Emoji"; on: root.drawer == 1; clicked => { root.drawer = 1; } }
+                if root.react-index < 0: PillTab { text: "Stickers"; on: root.drawer == 2; clicked => { root.drawer = 2; root.stickers-opened(); } }
+                if root.react-index < 0: PillTab { text: "GIFs"; on: root.drawer == 3; clicked => { root.drawer = 3; root.gif-search(""); } }
+            }
+            if root.drawer == 1: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 6px;
+                SearchPill {
+                    hint: "Search emoji";
+                    edited(t) => { root.emoji-search(t); egrid.viewport-y = 0; }
+                }
+                // the group strip: jump to a Unicode group, as on Android
+                if ConvState.emoji-groups.length > 1: HorizontalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for g[gi] in ConvState.emoji-groups: Rectangle {
+                        width: 30px;
+                        height: 26px;
+                        border-radius: 6px;
+                        background: gta.has-hover ? T.glow : transparent;
+                        Text { text: g.icon; font-family: T.emoji-font; font-size: 17px; }
+                        gta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { egrid.viewport-y = -root.emoji-group-y(gi, egrid.cols) * 1px; }
+                        }
+                    }
+                }
+                egrid := Flickable {
+                    vertical-stretch: 1;
+                    property <int> cols: max(1, floor((self.width - 4px) / 36px));
+                    viewport-height: eg.preferred-height;
+                    eg := VerticalLayout {
+                        alignment: start;
+                        for g in ConvState.emoji-groups: VerticalLayout {
+                            Text { text: g.name; font-size: T.tiny; color: H.text-soft; height: 22px; vertical-alignment: center; }
+                            Rectangle {
+                                height: ceil(g.items.length / egrid.cols) * 36px;
+                                for it[i] in g.items: Rectangle {
+                                    x: mod(i, egrid.cols) * 36px;
+                                    y: floor(i / egrid.cols) * 36px;
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 6px;
+                                    background: emta.has-hover ? T.glow : transparent;
+                                    Text { text: it.label; font-family: T.emoji-font; font-size: 22px; }
+                                    emta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if (root.react-index >= 0) {
+                                                root.message-action(root.react-index, "react:" + it.label);
+                                                root.react-index = -1;
+                                                root.drawer = 0;
+                                            } else {
+                                                composer.text += it.label;
+                                                composer.focus();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.drawer == 2 || root.drawer == 3: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 6px;
+                if root.drawer == 3: SearchPill {
+                    hint: "Search GIFs";
+                    edited(t) => { root.gif-search(t); }
+                }
+                if root.drawer == 2: SearchPill {
+                    hint: "Search stickers";
+                    edited(t) => { root.sticker-query = t; root.stickers-opened(); pick.viewport-y = 0; }
+                }
+                // the shelf strip: recent, favourites, then each installed pack's cover, as on Android
+                if root.drawer == 2 && root.sticker-query == "": HorizontalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for sh in ConvState.sticker-shelves: Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 8px;
+                        background: root.sticker-shelf == sh.key ? H.sky3 : shta.has-hover ? T.glow : transparent;
+                        if sh.has-picture: Image { width: 30px; height: 30px; source: sh.picture; image-fit: contain; }
+                        if !sh.has-picture: Text { text: sh.label; font-family: T.emoji-font; font-size: 20px; color: H.section; font-weight: 700; }
+                        shta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.sticker-shelf = sh.key; root.stickers-opened(); pick.viewport-y = 0; }
+                        }
+                    }
+                }
+                pick := Flickable {
+                    vertical-stretch: 1;
+                    property <length> tile: root.drawer == 2 ? 76px : 92px;
+                    property <int> cols: max(1, floor((self.width - 4px) / self.tile));
+                    property <[PickItem]> items: root.drawer == 2 ? ConvState.stickers : ConvState.gifs;
+                    viewport-height: grid.height;
+                    grid := Rectangle {
+                        y: 0;
+                        height: ceil(pick.items.length / pick.cols) * pick.tile;
+                        for it[i] in pick.items: Rectangle {
+                            x: mod(i, pick.cols) * pick.tile;
+                            y: floor(i / pick.cols) * pick.tile;
+                            width: pick.tile;
+                            height: pick.tile;
+                            border-radius: 6px;
+                            background: ta.has-hover ? T.glow : transparent;
+                            if it.has-picture: Image { width: parent.width - 8px; height: parent.height - 8px; source: it.picture; image-fit: contain; }
+                            if !it.has-picture: Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
+                            ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (root.drawer == 2) { root.drawer = 0; root.pick-sticker(it.key); }
+                                    else { root.drawer = 0; root.pick-gif(it.key); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     // ---- menus ----
-    if root.menu-index >= 0 || root.peer-menu-open: TouchArea {
+    if (root.menu-index >= 0 && root.picked-count == 0) || root.peer-menu-open: TouchArea {
         clicked => { root.menu-index = -1; root.peer-menu-open = false; }
         scroll-event(e) => { accept }
     }
     if root.menu-index >= 0: MenuCard {
         property <Msg> m: root.messages[root.menu-index];
         x: max(4px, min(root.menu-at.x, root.width - self.width - 6px));
-        y: max(4px, min(root.menu-at.y, root.height - self.preferred-height - 6px));
-        width: 200px;
+        y: root.menu-top >= 0 && root.menu-at.y + self.preferred-height > root.height - comp.height - 6px && root.menu-top - self.preferred-height - 4px >= 4px
+            ? root.menu-top - self.preferred-height - 4px
+            : max(4px, min(root.menu-at.y, root.height - self.preferred-height - 6px));
+        width: 222px;
+        height: self.preferred-height;
         HorizontalLayout {
             padding: 4px;
             spacing: 2px;
@@ -879,8 +1008,20 @@ export component ConversationWindow inherits Window {
                 height: 28px;
                 border-radius: 14px;
                 background: eta.has-hover ? T.glow : transparent;
-                Text { text: e; font-size: 17px; }
+                Text { text: e; font-family: T.emoji-font; font-size: 17px; }
                 eta := TouchArea { mouse-cursor: pointer; clicked => { root.message-action(root.menu-index, "react:" + e); root.menu-index = -1; } }
+            }
+            // any other emoji: the emoji drawer, reacting to this message
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: mta.has-hover ? T.glow : transparent;
+                Text { text: "+"; font-size: 17px; color: H.section; }
+                mta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.react-index = root.menu-index; root.menu-index = -1; root.clear-picks(); root.drawer = 1; }
+                }
             }
         }
         MenuLine { }

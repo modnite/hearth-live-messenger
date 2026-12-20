@@ -3,6 +3,7 @@
 import "fonts/selawk.ttf";
 import "fonts/selawksb.ttf";
 import "fonts/selawkb.ttf";
+import "fonts/NotoColorEmoji.ttf";
 import { H } from "palette.slint";
 export { H }
 
@@ -10,6 +11,8 @@ export global T {
     in-out property <bool> compact: false;
     in-out property <bool> tiles: true;
     out property <string> font: "Selawik";
+    // emoji are drawn with Noto Color Emoji on every platform (bundled), like the Android drawer
+    out property <string> emoji-font: "Noto Color Emoji";
     // Text sizes (px at 1x), as the desktop boards.
     out property <length> body: 12.5px;
     out property <length> small: 12px;
