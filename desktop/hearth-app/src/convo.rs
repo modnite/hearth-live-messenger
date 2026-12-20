@@ -1390,6 +1390,11 @@ impl Conv {
             self.play_voice(app, a);
             return;
         }
+        if !save && matches!(kind_of(&a), "image" | "video") {
+            let video = kind_of(&a) == "video";
+            crate::viewer::open(app, &self.room_id, a, video);
+            return;
+        }
         open_file(app, &self.room_id, a, save);
     }
 
