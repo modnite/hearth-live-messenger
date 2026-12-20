@@ -70,6 +70,8 @@ fun SkyHeader(
     onStatus: () -> Unit, onMessage: () -> Unit, onPicture: () -> Unit,
     corner: (@Composable () -> Unit)? = null,
     tabs: (@Composable () -> Unit)? = null,
+    /** Buttons right of the search bar (Add a contact, New group, menu), the same as the desktop contact list. */
+    actions: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
 ) {
     val ink = H.Text
     val soft = H.TextSoft
@@ -89,7 +91,11 @@ fun SkyHeader(
             }
             corner?.invoke()
         }
-        SearchPill(search, onSearch, hint)
+        if (actions == null) SearchPill(search, onSearch, hint)
+        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            SearchPill(search, onSearch, hint, Modifier.weight(1f).padding(end = 4.dp))
+            actions()
+        }
         tabs?.invoke()
     }
 }

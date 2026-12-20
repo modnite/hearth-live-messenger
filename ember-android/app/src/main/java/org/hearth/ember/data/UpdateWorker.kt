@@ -68,7 +68,7 @@ object UpdateNotice {
         val notes = shorten(info.notes.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty(), 220)
         val notification = NotificationCompat.Builder(context, Notifier.CHANNEL_UPDATES)
             .setSmallIcon(R.drawable.ic_stat_ember)
-            .setContentTitle("Ember ${info.version} is ready")
+            .setContentTitle("Hearth ${info.version} is ready")
             .setContentText(if (notes.isNotEmpty()) notes else "Tap to see what is new and update.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(if (notes.isNotEmpty()) notes else "Tap to see what is new and update."))
             .setColor(0xFFE8590C.toInt())

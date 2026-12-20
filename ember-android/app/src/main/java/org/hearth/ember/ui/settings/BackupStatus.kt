@@ -128,7 +128,7 @@ fun BackupStatusCard(status: BackupStatus, onAllowExact: () -> Unit, modifier: M
             Text(status.detail, style = MaterialTheme.typography.bodySmall, color = if (status.kind == BackupStatus.Kind.Failed) scheme.onErrorContainer else scheme.onSurfaceVariant)
             status.next?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
             if (status.inexact) {
-                Text("Android may start it late: alarms for Ember are not allowed.", style = MaterialTheme.typography.bodySmall, color = scheme.error)
+                Text("Android may start it late: alarms for Hearth are not allowed.", style = MaterialTheme.typography.bodySmall, color = scheme.error)
                 TextButton(onClick = onAllowExact, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Allow alarms") }
             }
         }

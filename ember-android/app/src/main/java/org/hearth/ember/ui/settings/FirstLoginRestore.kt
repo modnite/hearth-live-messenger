@@ -65,7 +65,7 @@ fun FirstLoginRestore(password: String, onClose: () -> Unit) {
     fun restore(dest: Destination, entry: RemoteEntry? = null, pass: String? = null) {
         app.scope.launch {
             runCatching {
-                val e = entry ?: app.backup.backupsIn(dest).firstOrNull() ?: throw BackupException("No Ember backup found in ${dest.label}.")
+                val e = entry ?: app.backup.backupsIn(dest).firstOrNull() ?: throw BackupException("No Hearth backup found in ${dest.label}.")
                 app.backup.restoreFrom(dest, e.name, pass, password)
             }.onSuccess { say(it); finish() }.onFailure { e ->
                 if (e is BackupException && e.needsPassphrase) askPassphrase = { p -> restore(dest, entry, p) } else say(e.message ?: "Something went wrong.")

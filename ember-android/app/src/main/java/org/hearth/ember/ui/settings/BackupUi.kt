@@ -302,7 +302,7 @@ fun BackupRows() {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Ember backup key", d.text))
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Hearth backup key", d.text))
                     say("Copied."); dialog = null
                 }) { Text("Copy") }
             },
@@ -400,7 +400,7 @@ fun BackupRows() {
                         dialog = null
                         scope.launch {
                             progress = "Looking in ${dest.label}…"
-                            runCatching { app.backup.backupsIn(dest) }.onSuccess { list -> if (list.isEmpty()) say("No Ember backups in ${dest.label}.") else dialog = Dlg.RestoreList(dest, list) }.onFailure { problem(it) }
+                            runCatching { app.backup.backupsIn(dest) }.onSuccess { list -> if (list.isEmpty()) say("No Hearth backups in ${dest.label}.") else dialog = Dlg.RestoreList(dest, list) }.onFailure { problem(it) }
                             progress = null
                         }
                     }
@@ -496,7 +496,7 @@ fun RestoreOnSignIn(server: String, username: String, password: String, onClose:
     fun fromBytes(bytes: ByteArray, p: String?) { run({ app.backup.apply(bytes, p, password) }) { fromBytes(bytes, it) } }
     fun fromServer(d: Destination, p: String?) {
         run({
-            val newest = app.backup.backupsIn(d).firstOrNull() ?: throw BackupException("No Ember backup found in that folder.")
+            val newest = app.backup.backupsIn(d).firstOrNull() ?: throw BackupException("No Hearth backup found in that folder.")
             app.backup.restoreFrom(d, newest.name, p, password)
         }) { fromServer(d, it) }
     }
