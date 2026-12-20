@@ -153,7 +153,7 @@ class HistoryArchive(private val app: EmberApp) {
     }
 
     private fun readme(encrypted: Boolean) = buildString {
-        appendLine("An Ember copy of your conversations.")
+        appendLine("A Hearth copy of your conversations.")
         appendLine()
         appendLine("chats.json   every chat with its messages, as text (compressed with gzip, then sealed)")
         appendLine("ember-media/ (next to this archive) the pictures, videos and files in the chats, each kept once for every archive, named by their id")

@@ -1,5 +1,8 @@
 package org.hearth.ember.ui.hearth.home
 
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
@@ -110,6 +114,7 @@ fun HearthHome(nav: NavHostController) {
     var editMessage by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf<User?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var mainMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<org.hearth.ember.data.Room?>(null) }
 
     LaunchedEffect(tab) { if (tab == 1) runCatching { app.repo.refreshBlocked() } }
@@ -170,7 +175,11 @@ fun HearthHome(nav: NavHostController) {
                 onEditProfile = if (tab == 2) ({ nav.navigate("profile") }) else null,
             ) else SkyHeader(header, query, { query = it }, hint, onStatus = { statusMenu = true }, onMessage = { editMessage = me?.statusMessage ?: "" }, onPicture = { nav.navigate("profile") },
                 tabs = { org.hearth.ember.ui.hearth.HeaderTabs(Tabs, tab, { tab = it }) },
-                corner = if (tab == 1) ({ Text("Add +", style = H.body.copy(fontSize = 14.sp, color = H.Accent), modifier = Modifier.clickable { finding = true }.padding(8.dp)) }) else null,
+                actions = {
+                    org.hearth.ember.ui.hearth.HearthIconButton({ finding = true }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.PersonAdd, "Add a contact", tint = H.Section, modifier = Modifier.size(22.dp)) }
+                    org.hearth.ember.ui.hearth.HearthIconButton({ nav.navigate("newgroup") }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.GroupAdd, "New group", tint = H.Section, modifier = Modifier.size(22.dp)) }
+                    org.hearth.ember.ui.hearth.HearthIconButton({ mainMenu = true }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Menu, "Menu", tint = H.Section, modifier = Modifier.size(20.dp)) }
+                },
             )
             if (tab == 0 && showArchived) Box(Modifier.fillMaxWidth().background(H.bar)) { TitleBar("Archived", onBack = { showArchived = false }, modifier = Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.statusBars).padding(start = org.hearth.ember.ui.hearth.sideEdges().first, end = org.hearth.ember.ui.hearth.sideEdges().second)) }
             val (e0, e1) = org.hearth.ember.ui.hearth.sideEdges()
@@ -248,6 +257,12 @@ fun HearthHome(nav: NavHostController) {
         onConfirm = { org.hearth.ember.notify.ReceiverService.stop(app); app.notifier.cancelAll(); app.repo.signOut() },
         onDismiss = { confirmSignOut = false },
     )
+    // The menu beside the search bar: the same as the desktop app's, less what the buttons beside it already do.
+    if (mainMenu) HearthMenu(null, listOf(
+        MenuItem("Appearance") { nav.navigate("settings/appearance") },
+        MenuItem("About") { nav.navigate("settings/about") },
+        MenuItem("Sign out", danger = true) { confirmSignOut = true },
+    ), onDismiss = { mainMenu = false })
     if (finding) FindDialog(onDismiss = { finding = false })
     if (statusMenu) HearthMenu(null, StatusChoices.map { (key, word) ->
         MenuItem(word, checked = me?.status == key) { app.repo.setMyStatus(key, me?.statusMessage ?: "") }
