@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- The app icon's flame is orange (flat, #F2781E), matching the desktop app.
+
 ## 1.20.2 (20 Dec)
 - Ember's own message chime and ringtone play again. Since 1.20.0 notifications pointed at the wrong file and made no sound (and in 1.19 the two were swapped with the typing sound). Changes made to the Messages or Calls notification settings in Android need setting again.
 - Updates now come from the Hearth Live Messenger repository (github.com/modnite/hearth-live-messenger), where the Android app now lives.
