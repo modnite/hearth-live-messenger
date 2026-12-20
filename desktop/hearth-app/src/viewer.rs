@@ -139,7 +139,7 @@ fn wire(v: &Rc<Viewer>) {
             let _ = v.win.hide();
         }
     };
-    v.win.on_close(close.clone());
+    v.win.on_close_viewer(close.clone());
     v.win.window().on_close_requested(move || {
         close();
         slint::CloseRequestResponse::HideWindow

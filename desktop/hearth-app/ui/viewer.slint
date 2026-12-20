@@ -31,7 +31,7 @@ export component ViewerWindow inherits Window {
     in property <float> position: 0;           // 0 to 1
     in property <string> pos-text: "0:00";
     in property <string> len-text: "0:00";
-    callback close();
+    callback close-viewer();
     callback toggle-play();
     callback seek(float);
     callback shown-size(length, length);
@@ -55,7 +55,7 @@ export component ViewerWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
-            if (e.text == Key.Escape) { root.close(); return accept; }
+            if (e.text == Key.Escape) { root.close-viewer(); return accept; }
             if (e.text == " " && root.is-video) { root.toggle-play(); root.controls = true; root.idle = 0ms; return accept; }
             return reject;
         }
@@ -191,7 +191,7 @@ export component ViewerWindow inherits Window {
             x: 12px;
             y: 12px;
             glyph: G.close;
-            clicked => { root.close(); }
+            clicked => { root.close-viewer(); }
         }
     }
 

@@ -4,11 +4,27 @@
 //! Frames are scaled straight to the size the window shows them at, so a big video costs no more than a small window needs.
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::io::Cursor;
-use std::os::raw::{c_int, c_void};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-// ------------------------------------------------------------------ the FFmpeg H.264 decoder inside libwebrtc
+/// A decoded picture in YUV 4:2:0, copied out of the decoder.
+struct Yuv {
+    w: usize,
+    h: usize,
+    y: Vec<u8>,
+    u: Vec<u8>,
+    v: Vec<u8>,
+    ys: usize,
+    cs: usize,
+}
+
+
+// ------------------------------------------------------------------ Linux: the FFmpeg H.264 decoder inside libwebrtc
+
+#[cfg(not(windows))]
+mod ffmpeg {
+use super::Yuv;
+use std::os::raw::{c_int, c_void};
 
 #[allow(non_snake_case)]
 extern "C" {
@@ -51,25 +67,14 @@ struct AvPacketHead {
     size: c_int,
 }
 
-struct H264 {
+pub struct H264 {
     ctx: *mut c_void,
     frame: *mut c_void,
     pkt: *mut c_void,
 }
 
-/// A decoded picture in YUV 4:2:0, copied out of FFmpeg.
-struct Yuv {
-    w: usize,
-    h: usize,
-    y: Vec<u8>,
-    u: Vec<u8>,
-    v: Vec<u8>,
-    ys: usize,
-    cs: usize,
-}
-
 impl H264 {
-    fn new() -> Option<H264> {
+    pub fn new() -> Option<H264> {
         unsafe {
             let codec = LK_avcodec_find_decoder(AV_CODEC_ID_H264);
             if codec.is_null() {
@@ -88,7 +93,7 @@ impl H264 {
     }
 
     /// Feeds one access unit (Annex B); returns the pictures that came out.
-    fn decode(&mut self, annexb: &[u8], pts: i64) -> Vec<Yuv> {
+    pub fn decode(&mut self, annexb: &[u8], pts: i64) -> Vec<Yuv> {
         let mut out = vec![];
         unsafe {
             if LK_av_new_packet(self.pkt, annexb.len() as c_int) < 0 {
@@ -110,7 +115,7 @@ impl H264 {
     }
 
     /// The pictures still held back at the end of the stream.
-    fn drain(&mut self) -> Vec<Yuv> {
+    pub fn drain(&mut self) -> Vec<Yuv> {
         let mut out = vec![];
         unsafe {
             let _ = LK_avcodec_send_packet(self.ctx, std::ptr::null());
@@ -123,7 +128,7 @@ impl H264 {
         out
     }
 
-    fn flush(&mut self) {
+    pub fn flush(&mut self) {
         unsafe { LK_avcodec_flush_buffers(self.ctx) }
     }
 
@@ -157,6 +162,45 @@ impl Drop for H264 {
         }
     }
 }
+}
+#[cfg(not(windows))]
+use ffmpeg::H264;
+
+// ------------------------------------------------------------------ Windows: OpenH264 (libwebrtc.lib there carries no decoder we can call)
+
+#[cfg(windows)]
+mod oh {
+    use super::Yuv;
+    use openh264::formats::YUVSource;
+
+    pub struct H264(openh264::decoder::Decoder);
+
+    fn copy(y: &openh264::decoder::DecodedYUV<'_>) -> Yuv {
+        let (w, h) = y.dimensions();
+        let (ys, us, _) = y.strides();
+        Yuv { w, h, y: y.y().to_vec(), u: y.u().to_vec(), v: y.v().to_vec(), ys, cs: us }
+    }
+
+    impl H264 {
+        pub fn new() -> Option<H264> {
+            openh264::decoder::Decoder::new().ok().map(H264)
+        }
+        pub fn decode(&mut self, annexb: &[u8], _pts: i64) -> Vec<Yuv> {
+            match self.0.decode(annexb) {
+                Ok(Some(y)) => vec![copy(&y)],
+                _ => vec![],
+            }
+        }
+        pub fn drain(&mut self) -> Vec<Yuv> {
+            self.0.flush_remaining().map(|v| v.iter().map(copy).collect()).unwrap_or_default()
+        }
+        pub fn flush(&mut self) {
+            let _ = self.0.flush_remaining();
+        }
+    }
+}
+#[cfg(windows)]
+use oh::H264;
 
 // ------------------------------------------------------------------ the player
 
