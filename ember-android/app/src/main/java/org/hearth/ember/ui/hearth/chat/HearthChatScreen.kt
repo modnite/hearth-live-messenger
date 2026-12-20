@@ -71,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -376,9 +377,26 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
             if (messages.isNotEmpty() && oldestShown >= lines.size - 5) app.repo.loadOlder(roomId)
         }
     }
+    val currentLines by rememberUpdatedState(lines)
+    // Scroll to a message and light it up: a pinned one, a quoted original, a search hit. One that is further back than what is loaded
+    // is fetched first, page by page (che, Dec 20: Show on a pinned message did nothing when it was older than the loaded history).
     fun jumpTo(id: String) {
-        val target = lines.indexOfFirst { it is Line.Msg && it.key == id }
-        if (target >= 0) scope.launch { following = false; listState.animateScrollToItem(lines.lastIndex - target); highlight = id; delay(1200); highlight = null }
+        scope.launch {
+            fun index() = currentLines.indexOfFirst { it is Line.Msg && it.key == id }
+            var pages = 0
+            while (index() < 0 && pages < 60) {
+                if (messages.none { it.id == id } && !app.repo.loadOlder(roomId)) break
+                pages++
+                // let the transcript take in what arrived
+                var waited = 0
+                while (index() < 0 && waited < 20) { delay(25); waited++ }
+            }
+            val target = index()
+            if (target < 0) return@launch
+            following = false
+            listState.animateScrollToItem(currentLines.lastIndex - target)
+            highlight = id; delay(1200); highlight = null
+        }
     }
 
     // Pictures, videos and files wait for a look before they go: from the gallery, the camera or the file picker.

@@ -1039,9 +1039,15 @@ impl Conv {
                 let room = self.room_id.clone();
                 let id = id.to_string();
                 tokio::spawn(async move {
-                    for _ in 0..20 {
+                    // up to 60 pages, as Android does
+                    let mut ended = false;
+                    for _ in 0..60 {
                         let page = s.load_older(&room, 50).await.unwrap_or_default();
-                        if page.is_empty() || s.messages(&room).iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
+                        if page.is_empty() {
+                            ended = true;
+                            break;
+                        }
+                        if s.messages(&room).iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
                             break;
                         }
                     }
@@ -1052,7 +1058,7 @@ impl Conv {
                             if c.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
                                 c.jump(app, &id);
                             } else {
-                                c.no_more_older.set(true);
+                                c.no_more_older.set(ended);
                                 c.rebuild(app);
                             }
                         }
@@ -1065,7 +1071,7 @@ impl Conv {
         self.rebuild(app);
         let w = Rc::downgrade(self);
         let a = Rc::downgrade(app);
-        slint::Timer::single_shot(std::time::Duration::from_millis(1400), move || {
+        slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || {
             if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
                 *c.jump_to.borrow_mut() = None;
                 c.rebuild(&app);
