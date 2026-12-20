@@ -2,6 +2,10 @@
 
 One entry per release. All dates are 2026.
 
+## 1.20.6 (20 Dec)
+- Beside the search bar: Add a contact, New group and a menu (Appearance, About, Sign out), the same as the desktop app. The Contacts tab's "Add +" moved into those buttons.
+- No more "Ember" anywhere: notifications, the connection notification's channel, calls, backups, updates and About all say Hearth.
+
 ## 1.20.5 (20 Dec)
 - Automatic Away: after 20 minutes without a touch or key in the app you show as Away, and as Available again the moment you use it (a call counts as using it). Busy, Away and Appear offline chosen by hand stay as they are. Needs server 1.4.0.
 

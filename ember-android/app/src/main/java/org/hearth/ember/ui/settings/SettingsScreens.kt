@@ -149,7 +149,7 @@ fun SettingsTab(nav: NavHostController) {
                 ActionRow(Icons.Filled.Lock, "Two-step sign-in", "A code from an authenticator app") { nav.navigate("settings/twostep") }
                 ActionRow(Icons.Filled.Backup, "Backup and encryption", "Automatic backups, restore, your key") { nav.navigate("settings/backup") }
                 SectionLabel("About")
-                ActionRow(Icons.Filled.Info, "About Ember", "Version ${org.hearth.ember.BuildConfig.VERSION_NAME}, the server, updates, source code") { nav.navigate("settings/about") }
+                ActionRow(Icons.Filled.Info, "About Hearth", "Version ${org.hearth.ember.BuildConfig.VERSION_NAME}, the server, updates, source code") { nav.navigate("settings/about") }
                 val crashReports by app.prefs.crashReports.collectAsState()
                 ToggleRow(Icons.Filled.BugReport, "Send crash reports", "To your Hearth server, so a fix can be made", crashReports) { on -> app.prefs.setCrashReports(on) }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -173,7 +173,7 @@ fun SettingsTab(nav: NavHostController) {
                 ActionRow(Icons.Filled.Lock, "Two-step sign-in", "A code from an authenticator app") { nav.navigate("settings/twostep") }
                 ActionRow(Icons.Filled.Backup, "Backup and encryption", "Automatic backups, restore, your key") { nav.navigate("settings/backup") }
                 SectionLabel("About")
-                ActionRow(Icons.Filled.Info, "About Ember", "Version ${org.hearth.ember.BuildConfig.VERSION_NAME}, the server, updates, source code") { nav.navigate("settings/about") }
+                ActionRow(Icons.Filled.Info, "About Hearth", "Version ${org.hearth.ember.BuildConfig.VERSION_NAME}, the server, updates, source code") { nav.navigate("settings/about") }
                 val crashReports by app.prefs.crashReports.collectAsState()
                 ToggleRow(Icons.Filled.BugReport, "Send crash reports", "To your Hearth server, so a fix can be made", crashReports) { on -> app.prefs.setCrashReports(on) }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -218,7 +218,7 @@ fun SettingsPage(nav: NavHostController, page: String) {
         "twostep" -> "Two-step sign-in"
         "account" -> "Username and password"
         "online" -> "Stickers"
-        "about" -> "About Ember"
+        "about" -> "About Hearth"
         else -> "Settings"
     }
     Column(Modifier.fillMaxSize()) {
@@ -265,7 +265,7 @@ private fun NotificationsPage() {
             ) { app.prefs.setInstantDelivery(it); Delivery.apply(app) }
             if (notifications) ToggleRow(Icons.Filled.Visibility, "Show message text", "Off shows only “New message” on the lock screen", previews) { app.prefs.setPreviews(it) }
             UpdateNotifyRow()
-            if (notifications) ActionRow(Icons.Filled.BatteryChargingFull, "Battery", "Let Ember run without being put to sleep") {
+            if (notifications) ActionRow(Icons.Filled.BatteryChargingFull, "Battery", "Let Hearth run without being put to sleep") {
                 val pm = context.getSystemService(PowerManager::class.java)
                 val intent = if (pm.isIgnoringBatteryOptimizations(context.packageName)) Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 else Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
@@ -301,7 +301,7 @@ private fun SoundsPage() {
                 .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true).putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
                 .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, current?.takeIf { it != "silent" }?.let { Uri.parse(it) })
             fun soundName(choice: String?, type: Int): String = when (choice) {
-                null -> "Ember"
+                null -> "Hearth"
                 "silent" -> "None"
                 else -> runCatching { android.media.RingtoneManager.getRingtone(context, Uri.parse(choice)).getTitle(context) }.getOrNull() ?: "Custom sound"
             }
@@ -311,7 +311,7 @@ private fun SoundsPage() {
             ActionRow(Icons.Filled.Call, "Ringtone", soundName(callSound, android.media.RingtoneManager.TYPE_RINGTONE)) {
                 pickCall.launch(picker(android.media.RingtoneManager.TYPE_RINGTONE, "Call ringtone", callSound))
             }
-            if (messageSound != null || callSound != null) ActionRow(Icons.Filled.Refresh, "Use Ember's own sounds", "Go back to the default chime and ringtone") {
+            if (messageSound != null || callSound != null) ActionRow(Icons.Filled.Refresh, "Use Hearth's own sounds", "Go back to the default chime and ringtone") {
                 app.prefs.setMessageSound(null); app.prefs.setCallSound(null); app.notifier.createChannels()
             }
             ActionRow(Icons.Filled.Notifications, "Try a message alert", "Shows one now, with your chosen sound") { app.notifier.test() }
@@ -328,7 +328,7 @@ private fun AppearancePage() {
             ActionRow(Icons.Filled.DarkMode, "Theme", when (theme) { ThemeMode.System -> "Same as the phone"; ThemeMode.Light -> "Light"; ThemeMode.Dark -> "Dark"; ThemeMode.Black -> "Black (saves power on OLED)" }) { themeDialog = true }
     AccentRow()
             if (Build.VERSION.SDK_INT >= 31) {
-                ToggleRow(Icons.Filled.Palette, "Use phone colours", "Take colours from your phone instead of Ember orange", dynamic) { app.prefs.setDynamicColor(it) }
+                ToggleRow(Icons.Filled.Palette, "Use phone colours", "Take colours from your phone instead of Hearth blue", dynamic) { app.prefs.setDynamicColor(it) }
             }
     SkinRows(false)
     var wallpaperDialog by remember { mutableStateOf(false) }

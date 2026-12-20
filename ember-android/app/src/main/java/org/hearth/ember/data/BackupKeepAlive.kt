@@ -83,7 +83,7 @@ class BackupKeepAliveService : Service() {
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
         val cancel = PendingIntent.getService(this, 1, Intent(this, BackupKeepAliveService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_ember).setContentTitle(if (activity.fraction != null) "Backing up Ember, ${(activity.fraction!! * 100).toInt()}%" else "Backing up Ember").setContentText(activity.text)
+            .setSmallIcon(R.drawable.ic_stat_ember).setContentTitle(if (activity.fraction != null) "Backing up Hearth, ${(activity.fraction!! * 100).toInt()}%" else "Backing up Hearth").setContentText(activity.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(activity.text))
             .setOngoing(true).setOnlyAlertOnce(true).setProgress(if (activity.total > 0) activity.total else 0, activity.done, activity.total == 0).setContentIntent(open)
             .addAction(0, "Cancel", cancel).build()
@@ -119,7 +119,7 @@ object BackupNotice {
         val cancel = PendingIntent.getService(context, 1, Intent(context, BackupKeepAliveService::class.java).setAction(BackupKeepAliveService.ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(context, BackupKeepAliveService.CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ember)
-            .setContentTitle((if (activity.restore) "Restoring Ember" else "Backing up Ember") + (activity.fraction?.let { ", ${(it * 100).toInt()}%" } ?: "")).setContentText(activity.text)
+            .setContentTitle((if (activity.restore) "Restoring Hearth" else "Backing up Hearth") + (activity.fraction?.let { ", ${(it * 100).toInt()}%" } ?: "")).setContentText(activity.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(activity.text))
             .setOngoing(true).setOnlyAlertOnce(true).setProgress(if (activity.total > 0) activity.total else 0, activity.done, activity.total == 0).setContentIntent(open)
             .apply { if (activity.canCancel) addAction(0, "Cancel", cancel) }.build()

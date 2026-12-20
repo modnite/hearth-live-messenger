@@ -89,7 +89,7 @@ class WebDav(private val client: OkHttpClient, url: String, private val user: St
             r.body?.string().orEmpty()
         }
         val newest = Regex("""ember-backup-[0-9-]+\.embkup""").findAll(listing).map { it.value }.distinct().maxOrNull()
-            ?: throw BackupException("No Ember backup found in that folder.")
+            ?: throw BackupException("No Hearth backup found in that folder.")
         return client.newCall(request("$base/$newest").build()).execute().use { r ->
             if (!r.isSuccessful) fail(r.code, r.message)
             r.body!!.bytes()

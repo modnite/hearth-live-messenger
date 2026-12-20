@@ -45,7 +45,7 @@ class Notifier(private val context: Context) {
     fun test() {
         if (!allowed()) return
         val n = NotificationCompat.Builder(context, messagesChannel)
-            .setSmallIcon(R.drawable.ic_stat_ember).setContentTitle("Ember").setContentText("This is a test notification")
+            .setSmallIcon(R.drawable.ic_stat_ember).setContentTitle("Hearth Live Messenger").setContentText("This is a test notification")
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
             .setColor(0xFF2F93C4.toInt()).setContentIntent(openChat(null)).build()
         manager.notify(TEST_ID, n)
@@ -82,7 +82,7 @@ class Notifier(private val context: Context) {
         system.deleteNotificationChannel("service")
         system.createNotificationChannel(
             NotificationChannel(CHANNEL_SERVICE, "Connection (hidden)", NotificationManager.IMPORTANCE_NONE).apply {
-                description = "Keeps Ember connected so messages arrive on time. Android shows it anyway, as quietly as it can; Settings, Notifications can turn it off for checks every 15 minutes."
+                description = "Keeps Hearth connected so messages arrive on time. Android shows it anyway, as quietly as it can; Settings, Notifications can turn it off for checks every 15 minutes."
                 setShowBadge(false)
             },
         )
@@ -96,7 +96,7 @@ class Notifier(private val context: Context) {
         )
         system.createNotificationChannel(
             NotificationChannel(CHANNEL_UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "When a newer version of Ember is ready to install"
+                description = "When a newer version of Hearth is ready to install"
             },
         )
         system.createNotificationChannel(
@@ -167,7 +167,7 @@ class Notifier(private val context: Context) {
         if (!allowed()) return
         val roomId = payload.roomId ?: return
         val id = roomId.hashCode()
-        val who = Person.Builder().setName(payload.title.ifBlank { "Ember" }).setKey(roomId).build()
+        val who = Person.Builder().setName(payload.title.ifBlank { "Hearth" }).setKey(roomId).build()
         val style = NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
         val previous = lines[roomId].orEmpty()
         val text = if (showText) payload.body else "New message"
@@ -229,7 +229,7 @@ class Notifier(private val context: Context) {
     /** The persistent notification the receiver service needs. Silent and minimal. */
     fun serviceNotification() = NotificationCompat.Builder(context, CHANNEL_SERVICE)
         .setSmallIcon(R.drawable.ic_stat_quiet)
-        .setContentTitle("Ember")
+        .setContentTitle("Hearth Live Messenger")
         .setContentText("Waiting for messages")
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setVisibility(NotificationCompat.VISIBILITY_SECRET)

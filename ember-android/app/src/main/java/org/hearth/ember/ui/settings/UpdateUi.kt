@@ -53,7 +53,7 @@ fun UpdateRow() {
     var status by remember { mutableStateOf<String?>(null) }
     var show by remember { mutableStateOf(false) }
 
-    val subtitle = status ?: available?.let { "Version ${it.version} is available. Tap to update." } ?: "You have Ember ${BuildConfig.VERSION_NAME}. Tap to look for a newer one."
+    val subtitle = status ?: available?.let { "Version ${it.version} is available. Tap to update." } ?: "You have Hearth ${BuildConfig.VERSION_NAME}. Tap to look for a newer one."
     ActionRow(if (available != null) Icons.Filled.SystemUpdate else Icons.Filled.Info, if (available != null) "Update available" else "Check for updates", subtitle) {
         if (available != null) show = true
         else scope.launch {
@@ -70,7 +70,7 @@ fun UpdateRow() {
 fun UpdateNotifyRow() {
     val app = LocalContext.current.ember
     var tell by remember { mutableStateOf(app.updater.notifyEnabled) }
-    ToggleRow(Icons.Filled.Notifications, "Tell me about updates", "A notification when a newer Ember is ready", tell) { tell = it; app.updater.notifyEnabled = it }
+    ToggleRow(Icons.Filled.Notifications, "Tell me about updates", "A notification when a newer Hearth is ready", tell) { tell = it; app.updater.notifyEnabled = it }
 }
 
 /** What an update offers: its notes, a download with progress, then Android's own installer. */

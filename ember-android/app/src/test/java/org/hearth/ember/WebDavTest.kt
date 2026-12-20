@@ -56,6 +56,6 @@ class WebDavTest {
     }
 
     @Test fun emptyFolderSaysSo() {
-        try { dav().latest(); fail() } catch (e: BackupException) { assertTrue(e.message!!.contains("No Ember backup")) }
+        try { dav().latest(); fail() } catch (e: BackupException) { assertTrue(e.message!!.contains("No Hearth backup")) }
     }
 }

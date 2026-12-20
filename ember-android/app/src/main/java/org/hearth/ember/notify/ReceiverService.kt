@@ -94,7 +94,7 @@ class ReceiverService : Service() {
 /** What happens to a notification event once the server has handed it over: shared by the always-on receiver and the 15 minute check. */
 object NotifyPump {
     suspend fun register(app: org.hearth.ember.EmberApp) {
-        val device = app.api.registerNotificationDevice(app.store.notifyDeviceId, "Ember for Android")
+        val device = app.api.registerNotificationDevice(app.store.notifyDeviceId, "Hearth for Android")
         app.store.notifyDeviceId = device.deviceId
         app.store.notifyToken = device.token
         app.store.notifyCursor = device.cursor

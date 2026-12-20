@@ -24,10 +24,9 @@ import org.hearth.ember.ui.contacts.SectionLabel
 
 /** Where the source of each part lives. */
 private val REPOS = listOf(
-    Triple("Ember for Android", "Source code of this app", "https://github.com/modnite/hearth-live-messenger"),
-    Triple("Ember web", "The page in the browser and inside the desktop app", "https://github.com/modnite/ember-web"),
-    Triple("Ember for desktop", "Windows, Mac and Linux", "https://github.com/modnite/ember-desktop"),
-    Triple("Hearth server", "The server Ember talks to", "https://github.com/modnite/hearth-server"),
+    Triple("Hearth for Android", "Source code of this app", "https://github.com/modnite/hearth-live-messenger"),
+    Triple("Hearth for Windows and Linux", "The desktop app", "https://github.com/modnite/hearth-live-messenger/releases"),
+    Triple("Hearth server", "The server Hearth talks to", "https://github.com/modnite/hearth-server"),
 )
 
 /** About Ember: the app and server versions, the update check, and links to the source of every part. */
@@ -41,7 +40,7 @@ fun AboutRows() {
         runCatching { app.api.serverInfo() }.onSuccess { info = it; failed = false }.onFailure { failed = true }
     }
     SectionLabel("Versions")
-    ActionRow(Icons.Filled.Info, "Ember for Android", "Version ${BuildConfig.VERSION_NAME}") {}
+    ActionRow(Icons.Filled.Info, "Hearth for Android", "Version ${BuildConfig.VERSION_NAME}") {}
     val server = info
     val serverLine = when {
         server != null -> listOfNotNull(server.name?.takeIf { it.isNotBlank() }, server.version?.takeIf { it.isNotBlank() }?.let { "version $it" }).joinToString(", ").ifBlank { "Answers, no version given" }

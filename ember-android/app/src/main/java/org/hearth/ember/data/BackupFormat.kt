@@ -85,7 +85,7 @@ object BackupFormat {
 
     private fun parse(file: ByteArray): JsonObject {
         val obj = runCatching { EmberJson.parseToJsonElement(String(file)).jsonObject }.getOrNull()
-        if (obj == null || obj["ember_backup"] == null) throw BackupException("This is not an Ember backup.")
+        if (obj == null || obj["ember_backup"] == null) throw BackupException("This is not a Hearth backup.")
         return obj
     }
 

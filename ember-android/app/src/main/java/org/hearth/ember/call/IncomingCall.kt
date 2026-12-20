@@ -65,7 +65,7 @@ fun IncomingCallScreen(onAnswer: (String) -> Unit) {
                 Avatar(call.fromName, user?.avatar, user?.let { parseColor(it.avatarColor) } ?: Color.Gray, 110.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(call.fromName, color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                Text("Ember call", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
+                Text("Hearth call", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(36.dp)) {
                 Action(Icons.Filled.CallEnd, "Decline", EmberTheme.colors.callDanger) {
@@ -78,7 +78,7 @@ fun IncomingCallScreen(onAnswer: (String) -> Unit) {
             Avatar(call.fromName, user?.avatar, user?.let { parseColor(it.avatarColor) } ?: Color.Gray, 140.dp)
             Spacer(Modifier.height(24.dp))
             Text(call.fromName, color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            Text("Ember call", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
+            Text("Hearth call", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth().padding(bottom = 40.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Action(Icons.Filled.CallEnd, "Decline", EmberTheme.colors.callDanger) {
