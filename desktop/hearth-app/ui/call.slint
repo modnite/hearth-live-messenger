@@ -59,7 +59,7 @@ component Tile inherits Rectangle {
                 fill: t.fill;
                 picture: t.picture;
                 has-picture: t.has-picture;
-                status: "";
+                status: "online";
             }
         }
     }
@@ -340,7 +340,7 @@ export component CallWindow inherits Window {
                     padding-left: 8px;
                     padding-right: 8px;
                     spacing: 9px;
-                    VerticalLayout { alignment: center; FramedTile { size: 20px; letter: t.letter; fill: t.fill; picture: t.picture; has-picture: t.has-picture; status: ""; } }
+                    VerticalLayout { alignment: center; FramedTile { size: 20px; letter: t.letter; fill: t.fill; picture: t.picture; has-picture: t.has-picture; status: "online"; } }
                     Text { text: t.name; color: T.call-text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                     if !t.mic-on || t.muted-for-me: Glyph { y: 11px; data: G.mic-off; size: 14px; colour: #e8a0a0; }
                     if t.speaking: Glyph { y: 11px; data: G.speaking; size: 14px; colour: #4cc04c; }

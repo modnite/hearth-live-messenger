@@ -68,6 +68,16 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         voice(false, "Mira says:", false, 0.0, "0:14"),
         voice(true, "You say:", true, 0.4, "0:03 / 0:08"),
     ];
+    crate::emoji::fill(&c);
+    if let Some(d) = std::env::args().find_map(|a| a.strip_prefix("--drawer=").and_then(|n| n.parse::<i32>().ok())) {
+        c.set_drawer(d);
+    }
+    if std::env::args().any(|a| a == "--picked") {
+        c.set_picked_count(1);
+        c.set_picked_own(true);
+        c.set_menu_index(9);
+        c.set_menu_at(slint::LogicalPosition::new(250.0, 300.0));
+    }
     if std::env::args().any(|a| a == "--recording") {
         c.set_recording(true);
         c.set_rec_time("0:07".into());

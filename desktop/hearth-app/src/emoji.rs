@@ -6,14 +6,82 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-const EMOJI: &str = "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💕 💞 💓 💗 💖 💘 💝 👋 🤚 ✋ 🖖 👌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 👀 🧠 🎉 🎊 🎈 🎁 🎂 🍰 ☕ 🍺 🍻 🥂 🍷 🍕 🍔 🍟 🌮 🍣 🍦 🍩 🍪 🍫 🍎 🍉 🍓 🔥 ✨ ⭐ 🌟 💫 ⚡ ☀️ 🌙 🌈 ☁️ ❄️ 🌧️ 🌸 🌹 🌻 🌲 🍀 🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦄 🐝 🦋 🐢 🐍 🐙 🐬 🐳 ⚽ 🏀 🏈 ⚾ 🎾 🎮 🎲 🎯 🎵 🎶 🎧 🎤 🎸 📷 📱 💻 ⌚ 💡 📌 📎 ✏️ 📝 📅 ✅ ❌ ❓ ❗ 💯 🆗 🚗 ✈️ 🚀 🏠 🌍 💰 🎓 💼 🛒 ⏰";
+/// Every emoji in its Unicode group with its name for search: Ember Android's list (res/raw/emoji_groups.txt),
+/// kept to what the bundled Noto Color Emoji draws.
+const GROUPS: &str = include_str!("../res/emoji_groups.txt");
+
+fn groups() -> &'static Vec<(String, Vec<(String, String)>)> {
+    static G: std::sync::OnceLock<Vec<(String, Vec<(String, String)>)>> = std::sync::OnceLock::new();
+    G.get_or_init(|| {
+        let mut out: Vec<(String, Vec<(String, String)>)> = vec![];
+        for line in GROUPS.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            if let Some(g) = line.strip_prefix('@') {
+                out.push((g.to_string(), vec![]));
+            } else if let Some(last) = out.last_mut() {
+                let (e, name) = line.split_once('\t').unwrap_or((line, ""));
+                last.1.push((e.to_string(), name.to_string()));
+            }
+        }
+        out.retain(|g| !g.1.is_empty());
+        out
+    })
+}
+
+/// The strip button for a group, as on Android.
+fn icon_of(group: &str, first: &str) -> String {
+    match group {
+        "Smileys & Emotion" => "😀",
+        "People & Body" => "👋",
+        "Animals & Nature" => "🐻",
+        "Food & Drink" => "🍔",
+        "Travel & Places" => "🚗",
+        "Activities" => "⚽",
+        "Objects" => "💡",
+        "Symbols" => "🔣",
+        "Flags" => "🏁",
+        _ => first,
+    }
+    .to_string()
+}
+
+fn item(e: &str) -> PickItem {
+    PickItem { key: e.into(), label: e.into(), ..Default::default() }
+}
 
 pub fn fill(win: &ConversationWindow) {
-    let items: Vec<PickItem> = EMOJI.split(' ').map(|e| PickItem { key: e.into(), label: e.into(), ..Default::default() }).collect();
-    win.global::<ConvState>().set_emoji(ModelRc::new(VecModel::from(items)));
+    search(win, "");
+}
+
+/// Fills the emoji drawer: every group, or the emoji whose names match the search.
+pub fn search(win: &ConversationWindow, query: &str) {
+    let q = query.trim().to_lowercase();
+    let list: Vec<EmojiGroup> = if q.is_empty() {
+        groups()
+            .iter()
+            .map(|(g, v)| EmojiGroup {
+                name: g.as_str().into(),
+                icon: icon_of(g, v.first().map(|x| x.0.as_str()).unwrap_or("•")).into(),
+                items: ModelRc::new(VecModel::from(v.iter().map(|(e, _)| item(e)).collect::<Vec<_>>())),
+            })
+            .collect()
+    } else {
+        let hits: Vec<PickItem> = groups().iter().flat_map(|(_, v)| v.iter()).filter(|(_, n)| n.contains(&q)).map(|(e, _)| item(e)).collect();
+        vec![EmojiGroup { name: "Results".into(), icon: "🔍".into(), items: ModelRc::new(VecModel::from(hits)) }]
+    };
+    win.global::<ConvState>().set_emoji_groups(ModelRc::new(VecModel::from(list)));
+}
+
+/// Where a group starts in the drawer, for the group strip (header 22 px, rows 36 px).
+pub fn group_y(gi: usize, cols: usize) -> f32 {
+    let cols = cols.max(1);
+    groups().iter().take(gi).map(|(_, v)| 22.0 + (v.len().div_ceil(cols) as f32) * 36.0).sum()
 }
 
 thread_local! {
+    static GIF_PAGE: RefCell<Vec<hearth_core::stickers::GifItem>> = RefCell::new(Vec::new());
     // the sticker/GIF behind each drawer cell, per window
     static STICKERS: RefCell<HashMap<String, hearth_core::stickers::Sticker>> = RefCell::new(HashMap::new());
     static GIFS: RefCell<HashMap<String, hearth_core::stickers::GifItem>> = RefCell::new(HashMap::new());
@@ -27,16 +95,8 @@ pub fn stickers(app: &App, win: &ConversationWindow) {
     let Some(s) = app.session() else { return };
     let svc = s.stickers().clone();
     let state = svc.state();
-    let mut list: Vec<hearth_core::stickers::Sticker> = vec![];
-    list.extend(state.recents.iter().cloned());
-    list.extend(state.favourites.iter().cloned());
-    for p in state.packs.iter().filter(|p| p.installed) {
-        list.extend(p.stickers.clone().unwrap_or_default());
-    }
-    list.extend(state.mine.iter().cloned());
-    let mut seen = std::collections::HashSet::new();
-    list.retain(|s| s.id.as_ref().map(|i| seen.insert(i.clone())).unwrap_or(false));
-    if list.is_empty() && !svc.loaded() {
+    let installed: Vec<&hearth_core::stickers::StickerPack> = state.packs.iter().filter(|p| p.installed).collect();
+    if state.recents.is_empty() && state.favourites.is_empty() && installed.is_empty() && !svc.loaded() {
         let room = win.get_room_id().to_string();
         tokio::spawn(async move {
             svc.refresh().await;
@@ -48,18 +108,65 @@ pub fn stickers(app: &App, win: &ConversationWindow) {
         });
         return;
     }
+    let picture = |st: &hearth_core::stickers::Sticker| {
+        let url = st.thumb.clone().or(st.url.clone()).unwrap_or_default();
+        let svc = s.stickers().clone();
+        let u = url.clone();
+        app.pictures.get(&picture_key(&url), 160, move || async move { svc.picture(&u).await.ok().flatten().map(|b| b.to_vec()) })
+    };
+    // the shelf strip, as on Android: recent, favourites, then each installed pack by its cover
+    let mut shelves = vec![
+        PickItem { key: "recent".into(), label: "🕘".into(), has_picture: false, picture: Default::default() },
+        PickItem { key: "fav".into(), label: "⭐".into(), has_picture: false, picture: Default::default() },
+    ];
+    for p in &installed {
+        let cover = p.cover.clone().or_else(|| p.stickers.as_ref().and_then(|l| l.first().cloned()));
+        let pic = cover.as_ref().and_then(|c| picture(c));
+        let title = p.title.clone().unwrap_or_default();
+        shelves.push(PickItem {
+            key: format!("pack:{}", p.id.clone().unwrap_or_default()).into(),
+            label: title.chars().next().map(|c| c.to_string()).unwrap_or_default().into(),
+            has_picture: pic.is_some(),
+            picture: pic.map(|p| p.0).unwrap_or_default(),
+        });
+    }
+    let mut shelf = win.get_sticker_shelf().to_string();
+    if shelf.is_empty() || !shelves.iter().any(|s| s.key == shelf.as_str()) {
+        shelf = if !state.recents.is_empty() { "recent".into() } else if !state.favourites.is_empty() || installed.is_empty() { "fav".into() } else { shelves[2].key.to_string() };
+        win.set_sticker_shelf(shelf.clone().into());
+    }
+    let q = win.get_sticker_query().trim().to_lowercase();
+    let mut list: Vec<hearth_core::stickers::Sticker> = if !q.is_empty() {
+        let mut all: Vec<_> = state.favourites.iter().chain(state.mine.iter()).cloned().collect();
+        for p in &installed {
+            all.extend(p.stickers.clone().unwrap_or_default());
+        }
+        all.retain(|s| {
+            s.emoji.as_deref().map(|e| e.contains(q.as_str())).unwrap_or(false)
+                || s.keywords.as_deref().map(|k| k.to_lowercase().contains(q.as_str())).unwrap_or(false)
+        });
+        all.truncate(60);
+        all
+    } else if shelf == "recent" {
+        state.recents.clone()
+    } else if shelf == "fav" {
+        state.favourites.clone()
+    } else {
+        let id = shelf.trim_start_matches("pack:");
+        installed.iter().find(|p| p.id.as_deref() == Some(id)).and_then(|p| p.stickers.clone()).unwrap_or_default()
+    };
+    let mut seen = std::collections::HashSet::new();
+    list.retain(|s| s.id.as_ref().map(|i| seen.insert(i.clone())).unwrap_or(false));
     let items: Vec<PickItem> = list
         .iter()
         .map(|st| {
             let id = st.id.clone().unwrap_or_default();
-            let url = st.thumb.clone().or(st.url.clone()).unwrap_or_default();
             STICKERS.with(|m| m.borrow_mut().insert(id.clone(), st.clone()));
-            let svc = s.stickers().clone();
-            let u = url.clone();
-            let pic = app.pictures.get(&picture_key(&url), 160, move || async move { svc.picture(&u).await.ok().flatten().map(|b| b.to_vec()) });
+            let pic = picture(st);
             PickItem { key: id.into(), label: st.emoji.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default() }
         })
         .collect();
+    win.global::<ConvState>().set_sticker_shelves(ModelRc::new(VecModel::from(shelves)));
     win.global::<ConvState>().set_stickers(ModelRc::new(VecModel::from(items)));
 }
 
@@ -71,21 +178,28 @@ pub fn gif_search(app: &App, win: &ConversationWindow, query: &str) {
         let kind = if q.trim().is_empty() { "trending" } else { "search" };
         let Ok(page) = s.stickers().api().search_gifs(kind, &q, 1).await else { return };
         ui(move |app| {
-            let Some(c) = app.convs.borrow().get(&room).cloned() else { return };
-            let items: Vec<PickItem> = page
-                .items
-                .iter()
-                .map(|g| {
-                    let id = g.id.clone().unwrap_or_default();
-                    GIFS.with(|m| m.borrow_mut().insert(id.clone(), g.clone()));
-                    let url = g.preview.as_ref().and_then(|p| p.url.clone()).unwrap_or_default();
-                    let pic = still(app, &url);
-                    PickItem { key: id.into(), label: g.title.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default() }
-                })
-                .collect();
-            c.win.global::<ConvState>().set_gifs(ModelRc::new(VecModel::from(items)));
+            GIF_PAGE.with(|g| *g.borrow_mut() = page.items.clone());
+            if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                show_gifs(app, &c.win);
+            }
         });
     });
+}
+
+/// The last GIF page in the drawer; shown again as its pictures arrive.
+pub fn show_gifs(app: &App, win: &ConversationWindow) {
+    let page = GIF_PAGE.with(|g| g.borrow().clone());
+    let items: Vec<PickItem> = page
+        .iter()
+        .map(|g| {
+            let id = g.id.clone().unwrap_or_default();
+            GIFS.with(|m| m.borrow_mut().insert(id.clone(), g.clone()));
+            let url = g.preview.as_ref().and_then(|p| p.url.clone()).unwrap_or_default();
+            let pic = still(app, &url);
+            PickItem { key: id.into(), label: g.title.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default() }
+        })
+        .collect();
+    win.global::<ConvState>().set_gifs(ModelRc::new(VecModel::from(items)));
 }
 
 fn still(app: &App, url: &str) -> Option<(slint::Image, f32)> {

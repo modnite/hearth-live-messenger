@@ -537,7 +537,8 @@ export component FramedTile inherits Rectangle {
     height: size + 6px;
     if T.tiles: Rectangle {
         border-radius: 8px;
-        background: (root.status == "online" || root.status == "busy" || root.status == "away") ? H.online : H.offline;
+        // the frame shows availability: green Available, red Busy, amber Away, grey offline
+        background: root.status == "online" ? H.online : root.status == "busy" ? H.sq-busy : root.status == "away" ? H.sq-away : H.offline;
         drop-shadow-blur: 4px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #0000004d;
