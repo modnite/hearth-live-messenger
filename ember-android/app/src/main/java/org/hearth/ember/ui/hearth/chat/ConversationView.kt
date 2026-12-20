@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -188,8 +189,9 @@ fun Bubble(
             if (attachment != null) Box(Modifier.padding(top = if (m.bare) 0.dp else 5.dp)) { attachment() }
             if (m.mine || m.pinned || m.edited) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 if (m.pinned) Icon(Icons.Filled.PushPin, "Pinned", tint = ink.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
-                val meta = listOfNotNull(if (m.edited) "edited" else null, if (m.mine) m.time else null, m.ticks.ifEmpty { null }).joinToString(" ")
-                if (meta.isNotEmpty()) Text(meta, style = H.body.copy(fontSize = 10.5.sp, lineHeight = 14.sp, color = ink.copy(alpha = 0.7f)))
+                val words = listOfNotNull(if (m.edited) "edited" else null, if (m.mine) m.time else null).joinToString(" ")
+                if (words.isNotEmpty()) Text(words, style = H.body.copy(fontSize = 10.5.sp, lineHeight = 14.sp, color = ink.copy(alpha = 0.7f)))
+                if (m.ticks.isNotEmpty()) TickMark(m.ticks.length > 1, ink.copy(alpha = 0.7f), Modifier.padding(start = 3.dp))
             }
         }
     }
@@ -334,5 +336,19 @@ private fun NudgeButton(onNudge: () -> Unit, enabled: Boolean, tall: androidx.co
             Modifier.size(size).graphicsLayer { alpha = if (resting) 0.4f else 1f }.clip(CircleShape).background(H.Surface).border(1.dp, H.InputLine, CircleShape),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filled.Vibration, "Nudge", tint = H.Section, modifier = Modifier.size(20.dp)) }
+    }
+}
+
+/** ✓ sent, ✓✓ read: one drawn glyph, 13 dp, the same Material/MDI shapes the desktop app draws, so the two ticks sit tight on every client (che, Dec 20). */
+private val TickPath = androidx.compose.ui.graphics.vector.PathParser().parsePathString("M9,16.17L4.83,12L3.41,13.41L9,19L21,7L19.59,5.59L9,16.17Z").toPath()
+private val DoubleTickPath = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+    "M18,7L16.59,5.59L10.25,11.93L11.66,13.34L18,7M22.24,5.59L11.66,16.17L7.48,12L6.07,13.41L11.66,19L23.66,7L22.24,5.59M0.41,13.41L6,19L7.41,17.59L1.83,12L0.41,13.41Z",
+).toPath()
+
+@Composable
+fun TickMark(double: Boolean, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.size(13.dp)) {
+        val k = size.width / 24f
+        scale(k, k, pivot = androidx.compose.ui.geometry.Offset.Zero) { drawPath(if (double) DoubleTickPath else TickPath, color) }
     }
 }
