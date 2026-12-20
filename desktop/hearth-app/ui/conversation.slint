@@ -40,6 +40,8 @@ export struct Msg {
     reactions: [Reaction],
     attachments: [Attachment],
     highlight: bool,
+    has-link: bool,     // the body holds a web link: shown as rich text with clickable links
+    rich: styled-text,
 }
 
 export struct Member { id: string, name: string, status: string, letter: string, fill: color, picture: image, has-picture: bool, role: string }
@@ -72,6 +74,7 @@ component Bubble inherits Rectangle {
     callback menu(Point);
     callback tap(Point);
     callback open-reply();
+    callback open-link(string);
     property <length> pad-x: 13px;
     width: min(max-w, max(body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width) + 2 * pad-x);
     height: lay.preferred-height;
@@ -115,7 +118,7 @@ component Bubble inherits Rectangle {
         body := Text {
             text: m.body + (m.edited ? "  (edited)" : "");
             font-size: 13px;
-            color: m.own ? H.out-text : H.text;
+            color: m.has-link ? transparent : m.own ? H.out-text : H.text;
             wrap: word-wrap;
         }
     }
@@ -127,6 +130,18 @@ component Bubble inherits Rectangle {
                 root.menu({ x: self.mouse-x, y: self.mouse-y });
             }
         }
+    }
+    // links in the text open in the browser; the rest of the bubble still picks the message
+    if m.has-link: StyledText {
+        x: lay.x + body.x;
+        y: lay.y + body.y;
+        width: body.width;
+        height: body.height;
+        text: m.rich;
+        default-font-size: 13px;
+        default-color: m.own ? H.out-text : H.text;
+        link-color: m.own ? H.out-text : H.link;
+        link-clicked(u) => { root.open-link(u); }
     }
 }
 
@@ -245,6 +260,7 @@ component MessageView inherits VerticalLayout {
     in property <Msg> m;
     in property <length> list-width;
     callback menu(Point);
+    callback open-link(string);
     callback tap(Point);
     callback react(string);
     callback open-attachment(int);
@@ -283,6 +299,7 @@ component MessageView inherits VerticalLayout {
             max-w: root.max-w;
             menu(p) => { root.menu({ x: p.x + self.x, y: p.y }); }
             tap(p) => { root.tap({ x: p.x + self.x, y: p.y }); }
+            open-link(u) => { root.open-link(u); }
         }
     }
     for a[i] in m.attachments: HorizontalLayout {
@@ -364,6 +381,7 @@ export component ConversationWindow inherits Window {
     in-out property <int> picked-count: 0;
     in-out property <bool> picked-own: false;
     callback message-tapped(int, Point);
+    callback open-link(string);
     callback picked-action(string);   // reply, copy, forward, delete
     callback clear-picks();
     property <string> gif-query;
@@ -602,6 +620,7 @@ export component ConversationWindow inherits Window {
                             for m[i] in root.messages: MessageView {
                                 m: m;
                                 list-width: transcript.width - 24px;
+                                open-link(u) => { root.open-link(u); }
                                 menu(p) => {
                                     root.clear-picks();
                                     root.menu-top = -1px;
