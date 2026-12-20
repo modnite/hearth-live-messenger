@@ -8,10 +8,12 @@ across Windows, Linux and Android.
 
 Windows and Linux builds are on the [Releases](https://github.com/modnite/hearth-live-messenger/releases) page.
 
-- **Windows:** unzip and run `Hearth Live Messenger.exe`. The exe is not signed yet, so
-  Windows may warn about an unknown publisher: "More info", then "Run anyway".
-- **Linux (x64):** `tar xzf hearth-live-messenger-linux-x64.tar.gz` and run
-  `hearth-live-messenger`. It adds its own menu entry on first start.
+- **Windows:** run `Hearth-Live-Messenger-Setup.exe`. It installs for your user only (no admin),
+  and updates an earlier install in place. The installer is not signed yet, so Windows may warn
+  about an unknown publisher: "More info", then "Run anyway". Uninstall from Apps in Settings.
+- **Arch Linux:** `sudo pacman -U hearth-live-messenger-*.pkg.tar.zst`.
+- **Other Linux (x64):** `chmod +x Hearth-Live-Messenger-x86_64.AppImage` and run it. It adds its
+  own menu entry on first start.
 
 Sign in with your Hearth server address.
 

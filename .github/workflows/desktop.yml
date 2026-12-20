@@ -19,11 +19,17 @@ jobs:
       - name: Build
         working-directory: desktop
         run: cargo build --release -p hearth-app
+      - name: Installer
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
+          cargo build --release -p hearth-setup
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item desktop/target/release/hearth-app.exe "out/Hearth Live Messenger.exe"
+          Copy-Item desktop/target/release/hearth-setup.exe "out/Hearth-Live-Messenger-Setup.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: hearth-windows-x64
@@ -51,12 +57,49 @@ jobs:
           CC: clang-21
           CXX: clang++-21
         run: cargo build --release -p hearth-app
-      - name: Package
+      - name: AppImage
         run: |
-          mkdir -p out
-          cp desktop/target/release/hearth-app out/hearth-live-messenger
-          tar -C out -czf hearth-linux-x64.tar.gz hearth-live-messenger
+          set -e
+          V=$(grep -m1 '^version' desktop/Cargo.toml | cut -d'"' -f2)
+          mkdir -p out pkg AppDir/usr/bin
+          cp desktop/target/release/hearth-app pkg/hearth-live-messenger
+          cp desktop/hearth-app/ui/icons/hearth-256.png pkg/hearth-live-messenger.png
+          cp desktop/packaging/linux/hearth-live-messenger.desktop desktop/packaging/linux/PKGBUILD pkg/
+          sed -i "s/^pkgver=.*/pkgver=$V/" pkg/PKGBUILD
+          cp pkg/hearth-live-messenger AppDir/usr/bin/
+          cp pkg/hearth-live-messenger.desktop pkg/hearth-live-messenger.png AppDir/
+          cp desktop/packaging/linux/AppRun AppDir/
+          ln -s hearth-live-messenger.png AppDir/.DirIcon
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool-x86_64.AppImage AppDir out/Hearth-Live-Messenger-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: hearth-linux-x64
-          path: hearth-linux-x64.tar.gz
+          path: out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hearth-arch-input
+          path: pkg/
+
+  arch:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hearth-arch-input
+          path: pkg
+      - name: Arch package
+        run: |
+          set -e
+          pacman -Syu --noconfirm --needed base-devel
+          useradd -m builder
+          chown -R builder pkg
+          cd pkg && su builder -c "PKGDEST=$PWD/out makepkg --nodeps --noconfirm"
+          ls out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hearth-arch-x64
+          path: pkg/out/*.pkg.tar.zst

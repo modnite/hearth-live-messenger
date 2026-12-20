@@ -1,0 +1,213 @@
+// The Hearth installer: the hearth's flame fills with fire as it installs, and the hearth is lit when it is done.
+import { CheckBox } from "std-widgets.slint";
+
+global C {
+    out property <color> ink: #1d3f63;
+    out property <color> navy: #1F4F6E;
+    out property <color> tile: #D7E6F0;
+    out property <color> accent: #2F93C4;
+    out property <color> line: #CFE3EF;
+    out property <color> soft: #355A88;
+    out property <color> flame: #F2781E;
+}
+
+// the Hearth icon drawn from its paths, with the flame lit up to `level` (0..1) from the bottom
+component Hearth inherits Rectangle {
+    in property <float> level: 1;
+    in property <bool> glow: false;
+    property <length> u: self.width / 256;      // icon units
+    property <float> flicker: root.glow ? (sin(animation-tick() / 1ms * 0.9deg) * 0.5 + sin(animation-tick() / 1ms * 2.3deg) * 0.5) : 0;
+    width: 120px;
+    height: 120px;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000033;
+    border-radius: 54 * root.u;
+    background: C.tile;
+    // everything inside the 24-unit glyph box: translate(22.4 10.5) scale(8.8)
+    glyph := Rectangle {
+        x: 22.4 * root.u;
+        y: 10.5 * root.u;
+        width: 24 * 8.8 * root.u;
+        height: 24 * 8.8 * root.u;
+        property <length> g: self.width / 24;
+        Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 24; viewbox-height: 24;
+            fill: C.navy;
+            commands: "M5,19 V11.5 A7,7 0 0 1 19,11.5 V19 Z";
+        }
+        if root.glow: Rectangle {
+            x: 6 * glyph.g; y: 9 * glyph.g; width: 12 * glyph.g; height: 12 * glyph.g;
+            border-radius: self.width / 2;
+            background: @radial-gradient(circle, #FFB547aa 0%, #FFB54755 40%, #FFB54700 70%);
+            opacity: 0.85 + root.flicker * 0.15;
+        }
+        // the unlit flame: the tile colour, as the icon's cut-out
+        Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 24; viewbox-height: 24;
+            fill: C.tile;
+            commands: "M12,10.3 C12,10.3 9.3,12.8 9.3,15.1 C9.3,16.6 10.5,17.7 12,17.7 C13.5,17.7 14.7,16.6 14.7,15.1 C14.7,13.9 14.1,13 13.4,12.3 C13.4,13.3 12.9,13.8 12.4,13.8 C12.7,12.7 12.4,11.4 12,10.3 Z";
+        }
+        // the fire, rising with the progress
+        Rectangle {
+            property <length> top: (17.7 - 7.4 * root.level) * glyph.g;
+            y: self.top;
+            height: parent.height - self.top;
+            clip: true;
+            Path {
+                y: -parent.top;
+                width: glyph.width; height: glyph.height;
+                viewbox-width: 24; viewbox-height: 24;
+                fill: @linear-gradient(0deg, #E8501F 0%, #F58A1F 60%, #FFD15A 100%);
+                commands: "M12,10.3 C12,10.3 9.3,12.8 9.3,15.1 C9.3,16.6 10.5,17.7 12,17.7 C13.5,17.7 14.7,16.6 14.7,15.1 C14.7,13.9 14.1,13 13.4,12.3 C13.4,13.3 12.9,13.8 12.4,13.8 C12.7,12.7 12.4,11.4 12,10.3 Z";
+            }
+        }
+        Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 24; viewbox-height: 24;
+            fill: C.navy;
+            commands: "M4,20.2 H20 A1,1 0 0 1 21,21.2 A1,1 0 0 1 20,22.2 H4 A1,1 0 0 1 3,21.2 A1,1 0 0 1 4,20.2 Z";
+        }
+    }
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 36px;
+    min-width: t.preferred-width + 52px;
+    border-radius: 18px;
+    background: @linear-gradient(180deg, #4aaee0 0%, #2F93C4 100%);
+    opacity: root.enabled ? (ta.pressed ? 0.85 : 1) : 0.45;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: #2F93C455;
+    t := Text { text: root.text; color: white; font-size: 14px; font-weight: 600; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Word inherits Text {
+    callback clicked();
+    color: C.accent;
+    font-size: 13px;
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component SetupWindow inherits Window {
+    // 0 welcome, 1 options, 2 installing, 3 done, 4 failed, 5 uninstall, 6 uninstalled
+    in-out property <int> page: 0;
+    in-out property <float> progress: 0;
+    in-out property <string> folder;
+    in-out property <bool> desktop-shortcut: true;
+    in-out property <bool> start-with-windows: false;
+    in property <string> version;
+    in property <string> error;
+    callback install();
+    callback open-app();
+    callback uninstall();
+    callback close-setup();
+    callback drag(length, length);
+
+    title: "Hearth Live Messenger Setup";
+    icon: @image-url("hearth-256.png");
+    width: 520px;
+    height: 360px;
+    no-frame: true;
+    background: transparent;
+    default-font-size: 13px;
+
+    Rectangle {
+        border-radius: 12px;
+        clip: true;
+        border-width: 1px;
+        border-color: #00000022;
+        background: @linear-gradient(180deg, #5fb6e3 0%, #8FD0EE 55%, #E8F5FB 100%);
+
+        // drag the window by its sky
+        TouchArea {
+            moved => { if (self.pressed) { root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); } }
+        }
+        if root.page != 2: Text {
+            x: parent.width - 30px; y: 6px; width: 24px; height: 24px;
+            text: "✕"; color: C.ink; font-size: 15px;
+            horizontal-alignment: center; vertical-alignment: center;
+            TouchArea { mouse-cursor: pointer; clicked => { root.close-setup(); } }
+        }
+
+        VerticalLayout {
+            padding-top: 38px;
+            if root.page != 1: VerticalLayout {
+                alignment: start;
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: center;
+                    Hearth {
+                        level: root.page == 2 ? root.progress : (root.page == 3 ? 1 : (root.page >= 5 ? 0 : 0));
+                        glow: root.page == 3;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text { text: "Hearth"; font-size: 20px; font-weight: 300; color: C.ink; }
+                    Text { text: "Live Messenger"; font-size: 20px; font-weight: 600; color: C.ink; }
+                }
+                if root.page == 0: Text { text: root.version; font-size: 12px; color: C.soft; horizontal-alignment: center; }
+                if root.page == 2: Text { text: round(root.progress * 100) + "%"; font-size: 12px; color: C.soft; horizontal-alignment: center; }
+                if root.page == 4: Text { text: root.error; font-size: 12px; color: #B3261E; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            if root.page == 1: VerticalLayout {
+                alignment: start;
+                padding-left: 34px;
+                padding-right: 34px;
+                spacing: 14px;
+                Text { text: "Options"; font-size: 15px; font-weight: 600; color: C.soft; }
+                Rectangle {
+                    height: 32px;
+                    border-radius: 16px;
+                    background: #EAF5FB;
+                    border-width: 1px;
+                    border-color: C.line;
+                    TextInput {
+                        x: 12px; width: parent.width - 24px;
+                        text <=> root.folder;
+                        font-size: 12px;
+                        color: #333;
+                        vertical-alignment: center;
+                        single-line: true;
+                    }
+                }
+                CheckBox { text: "Desktop shortcut"; checked <=> root.desktop-shortcut; }
+                CheckBox { text: "Start Hearth when I sign in to Windows"; checked <=> root.start-with-windows; }
+            }
+        }
+
+        // the white footer with the buttons
+        Rectangle {
+            y: parent.height - 66px;
+            height: 66px;
+            background: white;
+            Rectangle { y: 0; height: 1px; background: C.line; }
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 22px;
+                alignment: space-between;
+                if root.page == 0: Word { text: "Options"; vertical-alignment: center; clicked => { root.page = 1; } }
+                if root.page == 1: Word { text: "Back"; vertical-alignment: center; clicked => { root.page = 0; } }
+                if root.page >= 2: Rectangle { }
+                VerticalLayout {
+                    alignment: center;
+                    if root.page <= 1: Pill { text: "Install"; clicked => { root.install(); } }
+                    if root.page == 2: Pill { text: "Open Hearth"; enabled: false; }
+                    if root.page == 3: Pill { text: "Open Hearth"; clicked => { root.open-app(); } }
+                    if root.page == 4: Pill { text: "Try again"; clicked => { root.install(); } }
+                    if root.page == 5: Pill { text: "Uninstall"; clicked => { root.uninstall(); } }
+                    if root.page == 6: Pill { text: "Close"; clicked => { root.close-setup(); } }
+                }
+            }
+        }
+    }
+}

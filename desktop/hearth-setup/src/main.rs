@@ -1,0 +1,388 @@
+//! Hearth Live Messenger installer (Windows). One exe that carries the app (deflate-packed by build.rs), installs it
+//! per user (no admin), adds shortcuts and an Apps & features entry, and copies itself in as the uninstaller
+//! (`--uninstall`). Built without a payload (or on Linux) it only plays the screens, for trying the look.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+static REMOVED: AtomicBool = AtomicBool::new(false);
+
+slint::include_modules!();
+
+static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.bin"));
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone)]
+#[allow(dead_code)]
+struct Choice {
+    folder: String,
+    desktop: bool,
+    autostart: bool,
+}
+
+fn main() -> anyhow::Result<()> {
+    let mut sel = slint::BackendSelector::new().backend_name("winit".into());
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        sel = sel.renderer_name("software".into());
+    }
+    sel.select()?;
+
+    let uninstall = std::env::args().any(|a| a == "--uninstall");
+    let ui = SetupWindow::new()?;
+    ui.set_version(VERSION.into());
+    let existing = sys::existing();
+    ui.set_folder(existing.folder.clone().into());
+    ui.set_desktop_shortcut(existing.desktop);
+    ui.set_start_with_windows(existing.autostart);
+    if uninstall {
+        ui.set_page(5);
+    }
+    // demo: `--page=N` shows a page as is (for screenshots)
+    if let Some(p) = std::env::args().find_map(|a| a.strip_prefix("--page=").and_then(|v| v.parse::<i32>().ok())) {
+        ui.set_page(p);
+        if p == 2 {
+            ui.set_progress(0.55);
+        }
+        if p == 4 {
+            ui.set_error("Hearth is still open. Close it and try again.".into());
+        }
+    }
+
+    let w = ui.as_weak();
+    ui.on_close_setup(move || {
+        if let Some(ui) = w.upgrade() {
+            let _ = ui.hide();
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_drag(move |dx, dy| {
+        let Some(ui) = w.upgrade() else { return };
+        let win = ui.window();
+        let s = win.scale_factor();
+        let p = win.position();
+        win.set_position(slint::PhysicalPosition::new(p.x + (dx * s) as i32, p.y + (dy * s) as i32));
+    });
+
+    let w = ui.as_weak();
+    ui.on_install(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let choice = Choice {
+            folder: ui.get_folder().trim().to_string(),
+            desktop: ui.get_desktop_shortcut(),
+            autostart: ui.get_start_with_windows(),
+        };
+        ui.set_progress(0.0);
+        ui.set_page(2);
+        let w = w.clone();
+        std::thread::spawn(move || {
+            let report = {
+                let w = w.clone();
+                move |f: f32| {
+                    let w = w.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.set_progress(f.clamp(0.0, 1.0));
+                        }
+                    });
+                }
+            };
+            let result = install(&choice, &report);
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                match result {
+                    Ok(()) => {
+                        ui.set_progress(1.0);
+                        ui.set_page(3);
+                    }
+                    Err(e) => {
+                        ui.set_error(e.to_string().into());
+                        ui.set_page(4);
+                    }
+                }
+            });
+        });
+    });
+
+    let w = ui.as_weak();
+    ui.on_open_app(move || {
+        if let Some(ui) = w.upgrade() {
+            sys::launch(ui.get_folder().trim());
+            let _ = ui.hide();
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_uninstall(move || {
+        let Some(ui) = w.upgrade() else { return };
+        match sys::uninstall() {
+            Ok(()) => {
+                REMOVED.store(true, Ordering::SeqCst);
+                ui.set_page(6);
+            }
+            Err(e) => {
+                ui.set_error(e.to_string().into());
+                ui.set_page(4);
+            }
+        }
+    });
+
+    ui.run()?;
+    if uninstall && REMOVED.load(Ordering::SeqCst) {
+        sys::remove_self_later();
+    }
+    Ok(())
+}
+
+/// Unpacks and writes the app, then the shortcuts and registry. Takes at least about a second and a half so the
+/// hearth visibly fills.
+fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let pace = |f: f32| {
+        // keep the fill moving at a readable speed
+        let want = Duration::from_millis((f * 1500.0) as u64);
+        if let Some(rest) = want.checked_sub(started.elapsed()) {
+            std::thread::sleep(rest);
+        }
+        report(f);
+    };
+    if c.folder.is_empty() {
+        anyhow::bail!("Pick a folder to install into.");
+    }
+    pace(0.05);
+    let app = if PAYLOAD.is_empty() {
+        vec![]
+    } else {
+        miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("The installer is damaged ({e:?})."))?
+    };
+    pace(0.3);
+    sys::write_app(&c.folder, &app, &|f| pace(0.3 + 0.55 * f))?;
+    pace(0.9);
+    sys::register(c, app.len() as u64)?;
+    pace(1.0);
+    Ok(())
+}
+
+/// What an earlier install chose, so an update keeps it.
+struct Existing {
+    folder: String,
+    desktop: bool,
+    autostart: bool,
+}
+
+#[cfg(not(windows))]
+mod sys {
+    use super::*;
+    pub fn existing() -> Existing {
+        Existing { folder: "~/.local/share/hearth-live-messenger".into(), desktop: true, autostart: false }
+    }
+    pub fn write_app(_folder: &str, _app: &[u8], report: &dyn Fn(f32)) -> anyhow::Result<()> {
+        for i in 0..=20 {
+            report(i as f32 / 20.0);
+        }
+        Ok(())
+    }
+    pub fn register(_c: &Choice, _size: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
+    pub fn launch(_folder: &str) {}
+    pub fn uninstall() -> anyhow::Result<()> {
+        Ok(())
+    }
+    pub fn remove_self_later() {}
+}
+
+#[cfg(windows)]
+mod sys {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    const EXE: &str = "Hearth Live Messenger.exe";
+    const UNINSTALLER: &str = "Uninstall Hearth.exe";
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\HearthLiveMessenger";
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const RUN_NAME: &str = "Hearth Live Messenger";
+    const LINK: &str = "Hearth Live Messenger.lnk";
+    const DETACHED: u32 = 0x0000_0008 | 0x0800_0000; // DETACHED_PROCESS | CREATE_NO_WINDOW
+
+    fn hkcu() -> RegKey {
+        RegKey::predef(HKEY_CURRENT_USER)
+    }
+
+    fn default_folder() -> String {
+        let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
+        base.join("Programs").join("Hearth").to_string_lossy().into_owned()
+    }
+
+    pub fn existing() -> Existing {
+        let key = hkcu().open_subkey(KEY).ok();
+        let folder = key
+            .as_ref()
+            .and_then(|k| k.get_value::<String, _>("InstallLocation").ok())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(default_folder);
+        let desktop = key
+            .as_ref()
+            .map(|k| k.get_value::<String, _>("DesktopLink").map(|p| !p.is_empty()).unwrap_or(false))
+            .unwrap_or(true);
+        let autostart =
+            hkcu().open_subkey(RUN).ok().and_then(|k| k.get_value::<String, _>(RUN_NAME).ok()).is_some();
+        Existing { folder, desktop, autostart }
+    }
+
+    fn start_menu() -> Option<PathBuf> {
+        dirs::data_dir().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs"))
+    }
+
+    pub fn write_app(folder: &str, app: &[u8], report: &dyn Fn(f32)) -> anyhow::Result<()> {
+        let dir = Path::new(folder);
+        std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("Can't use that folder ({e})."))?;
+        let exe = dir.join(EXE);
+        // leftovers from an update made while Hearth was running
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                if e.path().extension().is_some_and(|x| x == "old") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        if !app.is_empty() {
+            // a running exe can't be overwritten but can be renamed
+            if exe.exists() && std::fs::remove_file(&exe).is_err() {
+                let old = dir.join(format!("{EXE}.{}.old", std::process::id()));
+                std::fs::rename(&exe, &old).map_err(|_| anyhow::anyhow!("Hearth is still open. Close it and try again."))?;
+            }
+            let tmp = dir.join(format!("{EXE}.part"));
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp)?;
+                let chunk = 1 << 20;
+                let n = app.len().div_ceil(chunk).max(1);
+                for (i, part) in app.chunks(chunk).enumerate() {
+                    f.write_all(part)?;
+                    report((i + 1) as f32 / n as f32);
+                }
+                f.sync_all()?;
+            }
+            std::fs::rename(&tmp, &exe)?;
+        }
+        // this exe becomes the uninstaller
+        if let Ok(me) = std::env::current_exe() {
+            let target = dir.join(UNINSTALLER);
+            if me != target {
+                let _ = std::fs::copy(&me, &target);
+            }
+        }
+        Ok(())
+    }
+
+    fn link(target: &Path, at: &Path) -> anyhow::Result<()> {
+        if let Some(p) = at.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        let mut l = mslnk::ShellLink::new(target)?;
+        l.set_working_dir(target.parent().map(|p| p.to_string_lossy().into_owned()));
+        l.set_icon_location(Some(target.to_string_lossy().into_owned()));
+        l.create_lnk(at)?;
+        Ok(())
+    }
+
+    pub fn register(c: &Choice, size: u64) -> anyhow::Result<()> {
+        let dir = Path::new(&c.folder);
+        let exe = dir.join(EXE);
+        let (key, _) = hkcu().create_subkey(KEY)?;
+        let old_desktop: String = key.get_value("DesktopLink").unwrap_or_default();
+
+        if let Some(sm) = start_menu() {
+            let _ = link(&exe, &sm.join(LINK));
+        }
+        // desktop shortcut: don't overwrite one that isn't ours (the older Windows client uses the same name)
+        let mut desktop_link = String::new();
+        if let Some(desk) = dirs::desktop_dir() {
+            let plain = desk.join(LINK);
+            let path = if !old_desktop.is_empty() {
+                PathBuf::from(&old_desktop)
+            } else if plain.exists() {
+                desk.join("Hearth.lnk")
+            } else {
+                plain
+            };
+            if c.desktop {
+                if link(&exe, &path).is_ok() {
+                    desktop_link = path.to_string_lossy().into_owned();
+                }
+            } else if !old_desktop.is_empty() {
+                let _ = std::fs::remove_file(&old_desktop);
+            }
+        }
+
+        let (run, _) = hkcu().create_subkey(RUN)?;
+        if c.autostart {
+            run.set_value(RUN_NAME, &format!("\"{}\"", exe.display()))?;
+        } else {
+            let _ = run.delete_value(RUN_NAME);
+        }
+
+        let uninst = dir.join(UNINSTALLER);
+        key.set_value("DisplayName", &"Hearth Live Messenger")?;
+        key.set_value("DisplayVersion", &VERSION)?;
+        key.set_value("Publisher", &"Hearth")?;
+        key.set_value("DisplayIcon", &exe.to_string_lossy().into_owned())?;
+        key.set_value("InstallLocation", &c.folder)?;
+        key.set_value("UninstallString", &format!("\"{}\" --uninstall", uninst.display()))?;
+        key.set_value("DesktopLink", &desktop_link)?;
+        key.set_value("NoModify", &1u32)?;
+        key.set_value("NoRepair", &1u32)?;
+        key.set_value("EstimatedSize", &((size / 1024) as u32))?;
+        Ok(())
+    }
+
+    pub fn launch(folder: &str) {
+        let exe = Path::new(folder).join(EXE);
+        let _ = std::process::Command::new(&exe).current_dir(folder).creation_flags(DETACHED).spawn();
+    }
+
+    pub fn uninstall() -> anyhow::Result<()> {
+        let Ok(key) = hkcu().open_subkey(KEY) else { return Ok(()) };
+        let folder: String = key.get_value("InstallLocation").unwrap_or_default();
+        let desktop: String = key.get_value("DesktopLink").unwrap_or_default();
+        if !folder.is_empty() {
+            let exe = Path::new(&folder).join(EXE);
+            if exe.exists() && std::fs::remove_file(&exe).is_err() {
+                anyhow::bail!("Hearth is still open. Close it and try again.");
+            }
+        }
+        if !desktop.is_empty() {
+            let _ = std::fs::remove_file(&desktop);
+        }
+        if let Some(sm) = start_menu() {
+            let _ = std::fs::remove_file(sm.join(LINK));
+        }
+        if let Ok(run) = hkcu().open_subkey_with_flags(RUN, KEY_WRITE) {
+            let _ = run.delete_value(RUN_NAME);
+        }
+        let _ = hkcu().delete_subkey_all(KEY);
+        Ok(())
+    }
+
+    /// The uninstaller can't delete itself while running: a hidden cmd waits a moment, then removes it and the folder
+    /// (only if empty of anything else).
+    pub fn remove_self_later() {
+        let Ok(me) = std::env::current_exe() else { return };
+        if me.file_name().is_none_or(|n| n != UNINSTALLER) {
+            return;
+        }
+        let Some(dir) = me.parent() else { return };
+        let script = format!(
+            "ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & del /f /q \"{}\\*.old\" & rmdir \"{}\"",
+            me.display(),
+            dir.display(),
+            dir.display()
+        );
+        let _ = std::process::Command::new("cmd").args(["/C", &script]).creation_flags(DETACHED).spawn();
+    }
+}
