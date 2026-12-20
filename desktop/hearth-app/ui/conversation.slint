@@ -133,10 +133,11 @@ component Bubble inherits Rectangle {
             spacing: 3px;
             if m.pinned: VerticalLayout { alignment: center; Glyph { data: G.pin; size: 10px; colour: (m.own ? H.out-text : H.text).with-alpha(0.7); } }
             Text {
-                text: (m.edited ? "edited " : "") + (m.own ? m.time : "") + (m.ticks != "" ? " " + m.ticks : "");
+                text: (m.edited ? "edited " : "") + (m.own ? m.time : "");
                 font-size: 10.5px;
                 color: (m.own ? H.out-text : H.text).with-alpha(0.7);
             }
+            if m.ticks != "": VerticalLayout { alignment: center; Glyph { data: m.ticks == "✓✓" ? G.ticks : G.tick; size: 13px; colour: (m.own ? H.out-text : H.text).with-alpha(0.7); } }
         }
     }
     TouchArea {
@@ -335,7 +336,9 @@ component MessageView inherits VerticalLayout {
     if m.kind == "msg" && m.own && m.body == "" && m.reply == "" && !m.forwarded && !m.deleted && m.attachments.length > 0: HorizontalLayout {
         alignment: end;
         padding-right: 6px;
-        Text { text: (m.edited ? "edited " : "") + m.time + (m.ticks != "" ? " " + m.ticks : ""); font-size: 10.5px; color: H.text-soft; }
+        spacing: 3px;
+        Text { text: (m.edited ? "edited " : "") + m.time; font-size: 10.5px; color: H.text-soft; }
+        if m.ticks != "": VerticalLayout { alignment: center; Glyph { data: m.ticks == "✓✓" ? G.ticks : G.tick; size: 13px; colour: H.text-soft; } }
     }
     if m.kind == "msg" && m.reactions.length > 0: HorizontalLayout {
         alignment: m.own ? end : start;

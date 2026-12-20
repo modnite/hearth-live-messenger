@@ -68,7 +68,7 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     replied.reply = "You: I'll book a table".into();
     let mut deleted = msg(false, "", "This message was deleted.");
     deleted.deleted = true;
-    let mut liked = mine("You say:", "Sending the menu now", "13:58", "✓");
+    let mut liked = mine("You say:", "Sending the menu now", "13:58", "✓✓");
     liked.reactions = ModelRc::new(VecModel::from(vec![Reaction { emoji: "👍".into(), count: 1, mine: false }]));
     let msgs = vec![
         Msg { kind: "day".into(), body: "Yesterday".into(), ..Default::default() },
