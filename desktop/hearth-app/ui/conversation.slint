@@ -348,6 +348,8 @@ export component ConversationWindow inherits Window {
     in-out property <string> sticker-shelf;
     in-out property <string> sticker-query;
     in-out property <int> react-index: -1;   // reacting to this row with the emoji drawer ("+" in the message menu)
+    // a closed drawer forgets the reaction it was opened for, so Stickers and GIFs come back next time
+    changed drawer => { if (self.drawer == 0) { self.react-index = -1; } }
     in-out property <bool> recording: false;
     in-out property <string> rec-time: "0:00";
     in-out property <[float]> rec-levels;
@@ -666,7 +668,7 @@ export component ConversationWindow inherits Window {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                if (root.drawer >= 1 && root.drawer <= 3) { root.drawer = 0; composer.focus(); } else { root.drawer = 1; }
+                                if (root.drawer >= 1 && root.drawer <= 3) { root.drawer = 0; composer.focus(); } else { root.react-index = -1; root.drawer = 1; }
                             }
                         }
                     }
@@ -712,7 +714,7 @@ export component ConversationWindow inherits Window {
                         height: 52px;
                         visible: !root.recording;
                         Glyph { data: G.paperclip; size: 22px; colour: H.section; transform-rotation: 45deg; }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.drawer = root.drawer == 4 ? 0 : 4; } }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.react-index = -1; root.drawer = root.drawer == 4 ? 0 : 4; } }
                     }
                     // the round button: records a voice note while the box is empty, sends once something is typed
                     Rectangle {

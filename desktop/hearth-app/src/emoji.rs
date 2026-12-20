@@ -175,8 +175,13 @@ pub fn gif_search(app: &App, win: &ConversationWindow, query: &str) {
     let room = win.get_room_id().to_string();
     let q = query.to_string();
     tokio::spawn(async move {
-        let kind = if q.trim().is_empty() { "trending" } else { "search" };
-        let Ok(page) = s.stickers().api().search_gifs(kind, &q, 1).await else { return };
+        let page = match s.stickers().api().search_gifs("gif", &q, 1).await {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!("gif search failed: {e}");
+                return;
+            }
+        };
         ui(move |app| {
             GIF_PAGE.with(|g| *g.borrow_mut() = page.items.clone());
             if let Some(c) = app.convs.borrow().get(&room).cloned() {
@@ -207,19 +212,9 @@ fn still(app: &App, url: &str) -> Option<(slint::Image, f32)> {
         return None;
     }
     let u = url.to_string();
-    let s = app.session()?;
-    app.pictures.get(&format!("gif:{url}"), 200, move || async move {
-        if u.starts_with("http") {
-            reqwest_get(&u).await
-        } else {
-            s.api().get_bytes(&u, None).await.ok()
-        }
-    })
-}
-
-async fn reqwest_get(url: &str) -> Option<Vec<u8>> {
-    let r = reqwest::get(url).await.ok()?;
-    r.bytes().await.ok().map(|b| b.to_vec())
+    let svc = app.session()?.stickers().clone();
+    // the sticker service fetch has a user agent, a timeout and a size cap; bare third-party fetches often came back blank
+    app.pictures.get(&format!("gif:{url}"), 200, move || async move { svc.picture(&u).await.ok().flatten().map(|b| b.to_vec()) })
 }
 
 pub fn send_sticker(app: &App, conv: &Conv, key: &str) {
@@ -238,7 +233,7 @@ pub fn send_gif(app: &App, conv: &Conv, key: &str) {
     tokio::spawn(async move {
         let url = g.full.as_ref().and_then(|f| f.url.clone()).unwrap_or_default();
         let mime = g.full.as_ref().and_then(|f| f.mime.clone()).unwrap_or_else(|| "image/gif".into());
-        let bytes = if url.starts_with("http") { reqwest_get(&url).await } else { s.api().get_bytes(&url, None).await.ok() };
+        let bytes = s.stickers().picture(&url).await.ok().flatten().map(|b| b.to_vec());
         if let Some(b) = bytes {
             let _ = s.send_file(&room, b, &g.file_name(), &mime, None).await;
         }
