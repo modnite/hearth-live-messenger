@@ -1,4 +1,5 @@
 using System;
+using HearthLiveMessenger.App.Hearth;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -162,10 +163,10 @@ namespace HearthLiveMessenger.App
             var window = new Window
             {
                 Title = "Add a place to back up to", Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height, Width = 460,
-                ResizeMode = ResizeMode.NoResize, Background = Brush("#EEF4F8"), FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), FontSize = 12,
+                ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Style = HearthParts.S("Window"),
             };
             var panel = new StackPanel { Margin = new Thickness(16, 14, 16, 14) };
-            panel.Children.Add(new TextBlock { Text = "Add a place", FontSize = 18, Foreground = Brush("#355A88"), Margin = new Thickness(0, 0, 0, 8) });
+            panel.Children.Add(new TextBlock { Text = "Add a place", FontSize = 16, Margin = new Thickness(0, 0, 0, 10) }.Res(TextBlock.ForegroundProperty, "Section"));
             var kind = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
             var kinds = new[]
             {
@@ -178,8 +179,8 @@ namespace HearthLiveMessenger.App
             panel.Children.Add(kind);
             var fields = new StackPanel();
             panel.Children.Add(fields);
-            var label = new TextBox { Height = 24 }; var address = new TextBox { Height = 24 }; var user = new TextBox { Height = 24 }; var pass = new PasswordBox { Height = 24 };
-            var region = new TextBox { Height = 24, Text = "us-east-1" }; var bucket = new TextBox { Height = 24 }; var sub = new TextBox { Height = 24 };
+            var label = new TextBox(); var address = new TextBox(); var user = new TextBox(); var pass = new PasswordBox();
+            var region = new TextBox { Text = "us-east-1" }; var bucket = new TextBox(); var sub = new TextBox();
             Action layout = () =>
             {
                 fields.Children.Clear();
@@ -208,10 +209,10 @@ namespace HearthLiveMessenger.App
             };
             kind.SelectionChanged += (s, e) => layout();
             layout();
-            var ok = new Button { Content = "Add", Width = 72, Height = 23, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-            var cancel = new Button { Content = "Cancel", Width = 72, Height = 23, IsCancel = true };
+            var ok = new Button { Content = "Add", MinWidth = 72, IsDefault = true, Style = HearthParts.S("Primary") };
+            var cancel = new Button { Content = "Cancel", MinWidth = 72, IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
             ok.Click += (s, e) => window.DialogResult = true;
-            panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), Children = { ok, cancel } });
+            panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), Children = { cancel, ok } });
             window.Content = panel;
             if (window.ShowDialog() != true) return null;
             var chosen = kinds[Math.Max(0, kind.SelectedIndex)].Item1;

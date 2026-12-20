@@ -57,7 +57,6 @@ namespace HearthLiveMessenger.App
             _settings = LocalSettings.Load();
             Sounds.Enabled = _settings.SoundsEnabled;
             Hearth.HearthResources.ApplyFrom(_settings);
-            Rendering.DpiArt.Register();
 
             _account = CreateAccount();
 
