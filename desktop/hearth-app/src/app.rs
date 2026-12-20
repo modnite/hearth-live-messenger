@@ -1241,8 +1241,10 @@ impl App {
                 }
             }
             (RowRef::Chat(id), "leave") => {
-                let name = session.room(&id).map(|r| r.title(&self.me_id())).unwrap_or_default();
-                self.confirm(&format!("leave:{id}"), &format!("Leave {name}?"), "", "Leave");
+                self.confirm(&format!("leave:{id}"), "Leave group?", "", "Leave");
+            }
+            (RowRef::Chat(id), "delete") => {
+                self.confirm(&format!("deletechat:{id}"), "Delete chat?", "", "Delete");
             }
             _ => {}
         }
@@ -1450,6 +1452,21 @@ impl App {
             "remove" => {
                 busy(&s);
                 tokio::spawn(async move { finish(session.api().remove_contact(&arg).await.map_err(|e| friendly(&e))) });
+            }
+            "deletechat" => {
+                busy(&s);
+                let room = arg.clone();
+                tokio::spawn(async move {
+                    let r = session.api().delete_room_for_me(&arg).await.map_err(|e| friendly(&e));
+                    let _ = session.refresh_rooms().await;
+                    finish(r);
+                    ui(move |app| {
+                        if let Some(c) = app.convs.borrow_mut().remove(&room) {
+                            let _ = c.win.hide();
+                        }
+                        app.schedule_rebuild();
+                    });
+                });
             }
             "leave" => {
                 busy(&s);

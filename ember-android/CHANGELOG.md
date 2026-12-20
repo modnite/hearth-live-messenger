@@ -4,8 +4,13 @@ One entry per release. All dates are 2026.
 
 ## Next
 - Automatic Away: after 20 minutes without a touch or key in the app you show as Away, and as Available again the moment you use it (a call counts as using it). Busy, Away and Appear offline chosen by hand stay as they are. Needs server 1.4.0.
+
+## 1.20.4 (20 Dec)
 - Chat list menu: "Delete chat" on one-to-one chats (gone from your list and its history hidden for you only; needs server 1.3.3), "Leave group" on groups. Both ask first.
 - Contacts: Available, Busy, Away, Offline and Requests fold and unfold with a tap on their heading, remembered between launches.
+- Read ticks: ✓ and ✓✓ are one drawn mark, the two ticks tight together, the same shape as the desktop app.
+- Leaving the app from the chat list takes two Backs (or swipes) in a row.
+- When the server ends the session, the app goes back to the sign-in screen and says so there.
 
 ## 1.20.3 (20 Dec)
 - The app icon's flame is orange (flat, #F2781E), matching the desktop app.
