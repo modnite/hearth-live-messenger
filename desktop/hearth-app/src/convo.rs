@@ -4,7 +4,7 @@ use crate::pictures::{letter, name_colour};
 use crate::*;
 use chrono::{Local, TimeZone};
 use hearth_core::models::{Attachment as CoreAttachment, Message, Room};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,6 +26,33 @@ pub struct Conv {
     pinned: RefCell<Vec<Message>>,
     list_targets: RefCell<Vec<String>>,
     no_more_older: Cell<bool>,
+    /// voice notes in this chat: attachment id -> (size, mime), for their length before they play
+    voice_info: RefCell<HashMap<String, (i64, String)>>,
+    voice_seen: RefCell<crate::voice::PlayState>,
+    recorder: RefCell<Option<crate::voice::Recorder>>,
+    rec_levels: RefCell<Vec<f32>>,
+}
+
+/// Fills a voice note's play state: playing/loading, how far, the time line and the speed.
+fn voice_fields(att: &mut Attachment, info: &HashMap<String, (i64, String)>, st: &crate::voice::PlayState) {
+    let key = att.key.to_string();
+    let this = st.id == key && !key.is_empty();
+    let speed = if this { st.speed } else { 1.0 };
+    att.speed = format!("{}×", if speed == 1.0 { "1".to_string() } else { format!("{speed}") }).into();
+    att.playing = this && st.playing;
+    att.busy = this && st.loading;
+    att.fraction = if this && st.dur > 0.0 { (st.pos / st.dur).clamp(0.0, 1.0) } else { 0.0 };
+    let (size, mime) = info.get(&key).cloned().unwrap_or_default();
+    let guess = crate::voice::guess_secs(size, &mime);
+    att.detail = if this && st.failed {
+        "Could not play".into()
+    } else if this && st.dur > 0.0 {
+        format!("{} / {}", crate::voice::clock(st.pos), crate::voice::clock(st.dur)).into()
+    } else if guess > 0.0 {
+        crate::voice::clock(guess).into()
+    } else {
+        "Voice message".into()
+    };
 }
 
 fn time_of(ms: i64) -> chrono::DateTime<Local> {
@@ -91,6 +118,10 @@ impl Conv {
             pinned: RefCell::new(vec![]),
             list_targets: RefCell::new(vec![]),
             no_more_older: Cell::new(false),
+            voice_info: RefCell::new(HashMap::new()),
+            voice_seen: RefCell::new(Default::default()),
+            recorder: RefCell::new(None),
+            rec_levels: RefCell::new(vec![]),
         });
         c.wire(app);
         c.refresh_header(app);
@@ -109,6 +140,14 @@ impl Conv {
                     ui(|_| {});
                     c.win.set_typing_line(SharedString::new());
                 }
+            }
+        });
+        std::mem::forget(t);
+        let w = Rc::downgrade(&c);
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+            if let Some(c) = w.upgrade() {
+                c.voice_tick();
             }
         });
         std::mem::forget(t);
@@ -148,7 +187,33 @@ impl Conv {
             *c.search.borrow_mut() = t.to_string();
             c.rebuild(&app);
         });
-        on!(on_attach, |c, app| c.attach(&app));
+        on!(on_attach, |c, app| c.attach(&app, false));
+        on!(on_attach_photos, |c, app| c.attach(&app, true));
+        on!(on_mic_start, |c, app| c.mic_start(&app));
+        on!(on_mic_discard, |c, app| {
+            let _ = &app;
+            if let Some(r) = c.recorder.borrow_mut().take() {
+                r.cancel();
+            }
+            c.win.set_recording(false);
+        });
+        on!(on_mic_send, |c, app| c.mic_send(&app));
+        on!(on_voice_seek, |c, app, i, j, f| {
+            if let Some(key) = c.attachment_key(&app, i as usize, j as usize) {
+                if crate::voice::player().state().id == key {
+                    crate::voice::player().seek(f);
+                }
+            }
+        });
+        on!(on_voice_speed, |c, app, i, j| {
+            if let Some(key) = c.attachment_key(&app, i as usize, j as usize) {
+                let p = crate::voice::player();
+                if p.state().id != key {
+                    c.open_attachment(&app, i as usize, j as usize, false);
+                }
+                p.next_speed();
+            }
+        });
         on!(on_nudge, |c, app| {
             if let Some(s) = c.session(&app) {
                 let room = c.room_id.clone();
@@ -465,7 +530,9 @@ impl Conv {
                         (Some(w), Some(h)) if w > 0 && h > 0 => w as f32 / h as f32,
                         _ => pic.as_ref().map(|p| p.1).unwrap_or(1.33),
                     };
-                    Attachment {
+                    let key = a.id.clone().unwrap_or_default();
+                    let mime = a.real_mime().unwrap_or_default();
+                    let mut att = Attachment {
                         kind: kind.into(),
                         name: a.filename.clone().unwrap_or_else(|| "file".into()).into(),
                         detail: size_text(a.size).into(),
@@ -473,7 +540,14 @@ impl Conv {
                         picture: pic.map(|p| p.0).unwrap_or_default(),
                         aspect,
                         progress: -1.0,
+                        key: key.clone().into(),
+                        ..Default::default()
+                    };
+                    if kind == "voice" {
+                        self.voice_info.borrow_mut().insert(key, (a.size, mime.to_string()));
+                        voice_fields(&mut att, &self.voice_info.borrow(), &crate::voice::player().state());
                     }
+                    att
                 })
                 .collect();
             // a body that only names an attached sticker/GIF does not need its own bubble
@@ -635,11 +709,15 @@ impl Conv {
         });
     }
 
-    fn attach(self: &Rc<Self>, app: &Rc<App>) {
+    fn attach(self: &Rc<Self>, app: &Rc<App>, photos: bool) {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
         tokio::spawn(async move {
-            let Some(files) = rfd::AsyncFileDialog::new().set_title("Send a file").pick_files().await else { return };
+            let mut dialog = rfd::AsyncFileDialog::new().set_title(if photos { "Send photos and videos" } else { "Send a file" });
+            if photos {
+                dialog = dialog.add_filter("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v"]);
+            }
+            let Some(files) = dialog.pick_files().await else { return };
             for f in files {
                 let path = f.path().to_path_buf();
                 let name = f.file_name();
@@ -934,7 +1012,99 @@ impl Conv {
         let Some(id) = self.message_id(i) else { return };
         let Some(m) = self.message(&id) else { return };
         let Some(a) = m.attachments.and_then(|v| v.get(j).cloned()) else { return };
+        if !save && kind_of(&a) == "voice" {
+            self.play_voice(app, a);
+            return;
+        }
         open_file(app, &self.room_id, a, save);
+    }
+
+    fn attachment_key(&self, _app: &App, i: usize, j: usize) -> Option<String> {
+        let id = self.message_id(i)?;
+        self.message(&id)?.attachments?.get(j)?.id.clone()
+    }
+
+    /// Plays or pauses a voice note; another one that was playing stops.
+    fn play_voice(&self, app: &App, a: CoreAttachment) {
+        let Some(key) = a.id.clone() else { return };
+        let p = crate::voice::player();
+        let st = p.state();
+        if st.id == key && !st.failed {
+            if !st.loading {
+                p.toggle();
+            }
+            return;
+        }
+        let Some(s) = app.session() else { return };
+        p.loading(&key);
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            match s.download_attachment(&room, &a).await {
+                Ok(Some(bytes)) => crate::voice::player().load(&key, bytes),
+                _ => crate::voice::player().failed(&key),
+            }
+        });
+    }
+
+    /// Every 100 ms: the recording's time and bars, and the voice notes' play state.
+    fn voice_tick(&self) {
+        if let Some(r) = self.recorder.borrow().as_ref() {
+            let mut lv = self.rec_levels.borrow_mut();
+            lv.push(r.take_level());
+            if lv.len() > 120 {
+                lv.remove(0);
+            }
+            self.win.set_rec_levels(ModelRc::new(VecModel::from(lv.clone())));
+            self.win.set_rec_time(crate::voice::clock(r.started.elapsed().as_secs_f32().floor()).into());
+        }
+        let st = crate::voice::player().state();
+        let before = self.voice_seen.borrow().clone();
+        if st == before {
+            return;
+        }
+        *self.voice_seen.borrow_mut() = st.clone();
+        let info = self.voice_info.borrow();
+        for i in 0..self.model.row_count() {
+            let Some(m) = self.model.row_data(i) else { continue };
+            for j in 0..m.attachments.row_count() {
+                let Some(mut a) = m.attachments.row_data(j) else { continue };
+                if a.kind != "voice" || (a.key != st.id.as_str() && a.key != before.id.as_str()) {
+                    continue;
+                }
+                voice_fields(&mut a, &info, &st);
+                m.attachments.set_row_data(j, a);
+            }
+        }
+    }
+
+    fn mic_start(&self, app: &App) {
+        let _ = app;
+        if self.recorder.borrow().is_some() {
+            return;
+        }
+        match crate::voice::Recorder::start() {
+            Ok(r) => {
+                self.rec_levels.borrow_mut().clear();
+                self.win.set_rec_levels(ModelRc::default());
+                self.win.set_rec_time("0:00".into());
+                *self.recorder.borrow_mut() = Some(r);
+                self.win.set_recording(true);
+            }
+            Err(e) => {
+                log::warn!("microphone: {e}");
+                self.win.set_notice("The microphone could not start.".into());
+            }
+        }
+    }
+
+    fn mic_send(&self, app: &App) {
+        let Some(r) = self.recorder.borrow_mut().take() else { return };
+        self.win.set_recording(false);
+        if let Some(wav) = r.finish() {
+            let name = format!("voice-{}.wav", chrono::Utc::now().timestamp_millis());
+            self.send_bytes(app, wav, name, "audio/wav".into());
+            self.win.invoke_scroll_to_end();
+        }
     }
 
     pub fn start_call(self: &Rc<Self>, app: &Rc<App>) {

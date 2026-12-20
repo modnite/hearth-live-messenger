@@ -13,6 +13,8 @@ mod options;
 mod pictures;
 mod prefs;
 mod shake;
+mod tray;
+mod voice;
 
 use slint::ComponentHandle;
 
@@ -20,10 +22,12 @@ fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
+    select_backend();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
-    if has("--demo-call") {
-        demo::demo_call()?.run()?;
+    if has("--demo-call") || has("--demo-group-call") {
+        let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
+        demo::demo_call(has("--demo-group-call"), people, has("--focus"))?.run()?;
     } else if has("--demo-conv") || has("--demo-group") {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
@@ -35,4 +39,27 @@ fn main() -> anyhow::Result<()> {
     }
     rt.shutdown_timeout(std::time::Duration::from_secs(2));
     Ok(())
+}
+
+/// winit with the Hearth icon on every window (the taskbar's big icon on Windows) and, on Linux, the app id that
+/// matches the installed app entry so the dock shows the Hearth icon.
+fn select_backend() {
+    let icon = tray::winit_icon();
+    let sel = slint::BackendSelector::new().backend_name("winit".into()).with_winit_window_attributes_hook(move |a| {
+        let a = a.with_window_icon(icon.clone());
+        #[cfg(windows)]
+        let a = {
+            use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+            a.with_taskbar_icon(icon.clone())
+        };
+        #[cfg(target_os = "linux")]
+        let a = {
+            use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
+            a.with_name("hearth-live-messenger", "hearth-live-messenger")
+        };
+        a
+    });
+    if let Err(e) = sel.select() {
+        log::warn!("backend: {e}");
+    }
 }

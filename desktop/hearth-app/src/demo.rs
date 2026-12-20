@@ -39,6 +39,11 @@ fn msg(own: bool, says: &str, body: &str) -> Msg {
     Msg { id: "".into(), kind: "msg".into(), own, says: says.into(), body: body.into(), ..Default::default() }
 }
 
+fn voice(own: bool, says: &str, playing: bool, fraction: f32, detail: &str) -> Msg {
+    let a = crate::Attachment { kind: "voice".into(), name: "voice.aac".into(), detail: detail.into(), playing, fraction, speed: "1×".into(), key: "v".into(), progress: -1.0, ..Default::default() };
+    Msg { kind: "msg".into(), own, says: says.into(), attachments: ModelRc::new(VecModel::from(vec![a])), ..msg(own, says, "") }
+}
+
 pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     let c = ConversationWindow::new()?;
     c.set_peer_name(if group { "Weekend plans".into() } else { "Mira".into() });
@@ -60,7 +65,15 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         msg(true, "You say:", "Perfect. I will write up the spec while I wait."), liked,
         replied,
         msg(true, "You say:", "Friday works. The usual place?"),
+        voice(false, "Mira says:", false, 0.0, "0:14"),
+        voice(true, "You say:", true, 0.4, "0:03 / 0:08"),
     ];
+    if std::env::args().any(|a| a == "--recording") {
+        c.set_recording(true);
+        c.set_rec_time("0:07".into());
+        let lv: Vec<f32> = (0..90).map(|i| ((i as f32 * 0.7).sin().abs() * 0.8 + (i % 5) as f32 * 0.04).min(1.0)).collect();
+        c.set_rec_levels(ModelRc::new(VecModel::from(lv)));
+    }
     c.set_messages(ModelRc::new(VecModel::from(msgs)));
     if group {
         let m = |n: &str, st: &str| Member { id: n.into(), name: n.into(), status: st.into(), letter: n[..1].into(), fill: slint::Color::from_rgb_u8(0x4F, 0xB2, 0x86), role: "".into(), ..Default::default() };
@@ -74,14 +87,23 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     Ok(c)
 }
 
-pub fn demo_call() -> anyhow::Result<CallWindow> {
+pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<CallWindow> {
     let c = CallWindow::new()?;
-    c.set_call_title("Mira".into());
+    c.set_call_title(if group { "Weekend crew" } else { "Mira" }.into());
     c.set_connected(true);
-    c.set_state_line("2 connected · 3:12".into());
+    c.set_state_line(if group { format!("{people} connected · 12:40") } else { "2 connected · 3:12".into() }.into());
     let t = |n: &str, local: bool, mic: bool, sp: bool| CallTile { id: n.into(), name: n.into(), letter: n[..1].to_uppercase().into(),
-        fill: slint::Color::from_rgb_u8(0x5D, 0xA9, 0xD6), mic_on: mic, speaking: sp, is_local: local, ..Default::default() };
-    c.set_tiles(ModelRc::new(VecModel::from(vec![t("Mira", false, true, true), t("b", true, false, false)])));
+        fill: crate::pictures::name_colour(n, None), mic_on: mic, speaking: sp, is_local: local, ..Default::default() };
+    let tiles = if group {
+        let names = ["Mira", "Jonas", "Priya", "Tomas", "Ana", "Kofi", "Lena", "Ravi", "Sofia", "Marcus", "Yuki", "Dev"];
+        let mut v: Vec<CallTile> = (0..people.saturating_sub(1)).map(|i| t(names[i % names.len()], false, i % 3 != 2, i == 0)).collect();
+        v.push(t("You", true, true, false));
+        v
+    } else {
+        vec![t("Mira", false, true, true), t("b", true, false, false)]
+    };
+    c.set_tiles(ModelRc::new(VecModel::from(tiles)));
+    c.set_focus_layout(focus);
     c.set_mic_on(false);
     Ok(c)
 }

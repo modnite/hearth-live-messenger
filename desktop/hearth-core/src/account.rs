@@ -58,13 +58,24 @@ impl RememberChoice {
 
 /// `scheme://host[:port][/path]` without a trailing slash.
 pub fn normalize_server_url(server_url: &str) -> Result<String> {
-    let parsed = url::Url::parse(server_url.trim()).map_err(|e| Error::InvalidArgument(format!("not a server address: {e}")))?;
+    let parsed = url::Url::parse(&with_scheme(server_url)).map_err(|e| Error::InvalidArgument(format!("not a server address: {e}")))?;
     if parsed.host_str().is_none() {
         return Err(Error::InvalidArgument("the server address has no host".into()));
     }
     let origin = parsed.origin().ascii_serialization();
     let path = parsed.path().trim_end_matches('/');
     Ok(if path.is_empty() { origin } else { format!("{origin}{path}") })
+}
+
+/// "call.cdsrv.com" means https://call.cdsrv.com; a local address without a scheme means http.
+pub fn with_scheme(server_url: &str) -> String {
+    let t = server_url.trim();
+    if t.is_empty() || t.contains("://") {
+        return t.to_string();
+    }
+    let host = t.split(['/', ':']).next().unwrap_or("");
+    let local = host == "localhost" || host.starts_with("127.") || host.starts_with("192.168.") || host.starts_with("10.");
+    format!("{}://{t}", if local { "http" } else { "https" })
 }
 
 fn machine_name() -> String {
@@ -396,5 +407,17 @@ mod tests {
     fn remember_me_implies_everything() {
         let r = RememberChoice::remember_me(true);
         assert!(r.username && r.password && r.sign_in_automatically);
+    }
+}
+
+#[cfg(test)]
+mod scheme_tests {
+    use super::*;
+    #[test]
+    fn bare_host_gets_https() {
+        assert_eq!(normalize_server_url("call.cdsrv.com").unwrap(), "https://call.cdsrv.com");
+        assert_eq!(normalize_server_url(" call.cdsrv.com/ ").unwrap(), "https://call.cdsrv.com");
+        assert_eq!(normalize_server_url("localhost:8080").unwrap(), "http://localhost:8080");
+        assert_eq!(normalize_server_url("http://127.0.0.1:8080").unwrap(), "http://127.0.0.1:8080");
     }
 }

@@ -89,7 +89,21 @@ pub fn run() -> anyhow::Result<()> {
     app.apply_look();
     app.wire();
     app.load_saved();
-    app.main.run()?;
+    app.main.show()?;
+    crate::tray::start();
+    {
+        // closing the contact list keeps Hearth in the tray (when a tray is showing and "Keep running" is on)
+        let a = Rc::downgrade(&app);
+        app.main.window().on_close_requested(move || {
+            let keep = a.upgrade().map(|app| app.prefs.borrow().keep_running).unwrap_or(false);
+            if !(keep && crate::tray::visible()) {
+                let _ = slint::quit_event_loop();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    slint::run_event_loop_until_quit()?;
+    crate::tray::stop();
     // the window closed: leave any call cleanly, sign the socket off
     if let Some(c) = app.call.borrow().clone() {
         c.leave_now();
@@ -342,6 +356,35 @@ impl App {
             let _ = acc.session().set_presence(&st, msg.as_deref()).await;
             ui(|app| app.reload_everything());
         });
+    }
+
+    /// The tray's Open: bring the contact list back.
+    pub fn show_main(&self) {
+        let _ = self.main.show();
+        self.main.window().set_minimized(false);
+    }
+
+    pub fn tray_status(self: &Rc<Self>, st: &str) {
+        if self.main.global::<MainState>().get_signed_in() {
+            self.set_status(st);
+        } else {
+            self.show_main();
+        }
+    }
+
+    pub fn tray_sign_out(self: &Rc<Self>) {
+        if self.main.global::<MainState>().get_signed_in() {
+            self.sign_out();
+        }
+        self.show_main();
+    }
+
+    /// The tray's Exit: leave any call and quit.
+    pub fn exit(&self) {
+        if let Some(c) = self.call.borrow().clone() {
+            c.leave_now();
+        }
+        let _ = slint::quit_event_loop();
     }
 
     fn sign_out(self: &Rc<Self>) {
