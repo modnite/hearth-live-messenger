@@ -279,7 +279,7 @@ namespace HearthLiveMessenger.App.ContactList
             }, link: true);
             review.Margin = new Thickness(4, 0, 0, 0);
             line.Children.Add(review);
-            return new Border { Child = line, Margin = new Thickness(7, 6, 7, 2), Padding = new Thickness(9, 3, 9, 3), Style = HearthParts.S("Notice") };
+            return new Border { Child = line, Margin = new Thickness(7, 6, 7, 2), Padding = new Thickness(9, 3, 9, 3), Style = HearthParts.S("NoticeStyle") };
         }
 
         private void AddBucket(string title, List<Contact> contacts)

@@ -98,6 +98,8 @@ namespace HearthLiveMessenger.App
             e.Cancel = true;
             if (_closing) return;
             _closing = true;
+            // Close() throws while this event is still running, which it is when the work below finishes at once.
+            await System.Windows.Threading.Dispatcher.Yield();
             await CleanupAsync().ConfigureAwait(true);
             _leftCleanly = true;
             Close();

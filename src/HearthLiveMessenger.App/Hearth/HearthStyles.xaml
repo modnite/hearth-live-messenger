@@ -81,7 +81,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource H.OutLine}" />
     <Setter Property="Foreground" Value="{DynamicResource H.GlossyText}" />
   </Style>
-  <Style x:Key="H.Danger" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+  <Style x:Key="H.DangerStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="BorderBrush" Value="{DynamicResource H.DangerLine}" />
     <Setter Property="Foreground" Value="{DynamicResource H.Danger}" />
   </Style>
@@ -98,12 +98,12 @@
   <Style x:Key="H.WordDanger" TargetType="Button" BasedOn="{StaticResource H.Word}">
     <Setter Property="Foreground" Value="{DynamicResource H.Danger}" />
   </Style>
-  <Style x:Key="H.Link" TargetType="Button" BasedOn="{StaticResource H.Word}">
+  <Style x:Key="H.LinkStyle" TargetType="Button" BasedOn="{StaticResource H.Word}">
     <Setter Property="Foreground" Value="{DynamicResource H.Link}" />
     <Setter Property="Padding" Value="3,1" />
   </Style>
   <!-- Words on the blue strip under a chat window's title. -->
-  <Style x:Key="H.Bar" TargetType="Button" BasedOn="{StaticResource H.Word}">
+  <Style x:Key="H.BarStyle" TargetType="Button" BasedOn="{StaticResource H.Word}">
     <Setter Property="Foreground" Value="{DynamicResource H.OnBar}" />
     <Setter Property="Padding" Value="7,3" />
     <Setter Property="h:HA.Radius" Value="5" />
@@ -583,7 +583,7 @@
   </Style>
 
   <!-- ===================================================== Surfaces -->
-  <Style x:Key="H.Card" TargetType="Border">
+  <Style x:Key="H.CardStyle" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource H.Card}" />
     <Setter Property="BorderBrush" Value="{DynamicResource H.CardLine}" />
     <Setter Property="BorderThickness" Value="1" />
@@ -591,7 +591,7 @@
     <Setter Property="Padding" Value="13,11" />
   </Style>
   <!-- Sky band, clean edge: Sky2 to Sky3, ending in a 1 px Line. -->
-  <Style x:Key="H.Sky" TargetType="Border">
+  <Style x:Key="H.SkyStyle" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource H.SkyBand}" />
     <Setter Property="BorderBrush" Value="{DynamicResource H.Line}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
@@ -606,7 +606,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource H.Line}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
   </Style>
-  <Style x:Key="H.Notice" TargetType="Border">
+  <Style x:Key="H.NoticeStyle" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource H.NoticeFill}" />
     <Setter Property="BorderBrush" Value="{DynamicResource H.NoticeEdge}" />
     <Setter Property="BorderThickness" Value="1" />

@@ -120,6 +120,8 @@ namespace HearthLiveMessenger.App
             if (_closing) return;
             e.Cancel = true;
             _closing = true;
+            // Close() throws while this event is still running, which it is when the work below finishes at once.
+            await System.Windows.Threading.Dispatcher.Yield();
             await ApplyAllAsync();
             Close();
         }
@@ -211,7 +213,7 @@ namespace HearthLiveMessenger.App
                 if (f != null && f.Margin == default(Thickness)) f.Margin = new Thickness(14, 9, 14, 9);
                 stack.Children.Add(r);
             }
-            outer.Children.Add(new Border { Style = HearthParts.S("Card"), Padding = new Thickness(0, 4, 0, 4), Child = stack });
+            outer.Children.Add(new Border { Style = HearthParts.S("CardStyle"), Padding = new Thickness(0, 4, 0, 4), Child = stack });
             return outer;
         }
 

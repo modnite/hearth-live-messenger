@@ -86,7 +86,7 @@ namespace HearthLiveMessenger.App.Hearth
         /// <summary>A word link ("Accept", "Review") that runs an action.</summary>
         public static Button Word(string text, Action onClick, bool danger = false, bool link = false)
         {
-            var b = new Button { Content = text, Style = S(danger ? "WordDanger" : link ? "Link" : "Word") };
+            var b = new Button { Content = text, Style = S(danger ? "WordDanger" : link ? "LinkStyle" : "Word") };
             b.Click += (s, e) => { e.Handled = true; onClick(); };
             return b;
         }
@@ -95,14 +95,14 @@ namespace HearthLiveMessenger.App.Hearth
         {
             var b = new Button { Content = text };
             if (primary) b.Style = S("Primary");
-            else if (danger) b.Style = S("Danger");
+            else if (danger) b.Style = S("DangerStyle");
             b.Click += (s, e) => onClick();
             return b;
         }
 
         public static void SetPrimary(Button b, bool primary)
         {
-            b.Style = primary ? S("Primary") : null;
+            b.Style = primary ? S("Primary") : Application.Current.TryFindResource(typeof(Button)) as Style;
         }
 
         /// <summary>A small vector glyph (Material-style 24-unit path) in a colour resource.</summary>

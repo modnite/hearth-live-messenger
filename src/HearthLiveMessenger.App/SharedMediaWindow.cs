@@ -43,7 +43,7 @@ namespace HearthLiveMessenger.App
             Style = HearthParts.S("Window");
             KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
 
-            var band = new Border { Style = HearthParts.S("Sky"), Padding = new Thickness(16, 12, 16, 12) };
+            var band = new Border { Style = HearthParts.S("SkyStyle"), Padding = new Thickness(16, 12, 16, 12) };
             var head = new DockPanel();
             head.Children.Add(HearthParts.Text("Shared", 19));
             var tabs = new HStack { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };

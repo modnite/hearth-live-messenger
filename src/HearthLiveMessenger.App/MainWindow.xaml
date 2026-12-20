@@ -16,12 +16,12 @@
         <RowDefinition Height="*" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
-      <Border Grid.Row="0" Style="{StaticResource H.Sky}" Height="74" />
+      <Border Grid.Row="0" Style="{StaticResource H.SkyStyle}" Height="74" />
       <ScrollViewer Grid.Row="0" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="24,30,24,16">
           <Border x:Name="SignInTileHost" HorizontalAlignment="Center" />
           <TextBlock Text="Sign in" Style="{StaticResource H.TitleText}" HorizontalAlignment="Center" Margin="0,12,0,12" />
-          <Border Style="{StaticResource H.Card}">
+          <Border Style="{StaticResource H.CardStyle}">
             <StackPanel>
               <TextBox x:Name="Username" h:HA.Watermark="Hearth username" />
               <PasswordBox x:Name="Password" h:HA.Watermark="Password" Margin="0,9,0,0" />
@@ -41,14 +41,14 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="ForgotLink" Style="{StaticResource H.Link}" Content="Forgot your password?" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                <Button x:Name="ForgotLink" Style="{StaticResource H.LinkStyle}" Content="Forgot your password?" HorizontalAlignment="Left" VerticalAlignment="Center" />
                 <Button x:Name="SignInButton" Grid.Column="1" Style="{StaticResource H.Primary}" Content="Sign in" IsDefault="True" />
               </Grid>
             </StackPanel>
           </Border>
           <TextBlock x:Name="SignInStatus" FontSize="12" Foreground="{DynamicResource H.Danger}" Margin="0,12,0,0"
                      TextWrapping="Wrap" Visibility="Collapsed" HorizontalAlignment="Center" TextAlignment="Center" />
-          <Border Style="{StaticResource H.Card}" Margin="0,12,0,0">
+          <Border Style="{StaticResource H.CardStyle}" Margin="0,12,0,0">
             <Grid>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -61,8 +61,8 @@
         </StackPanel>
       </ScrollViewer>
       <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,10">
-        <Button x:Name="PrivacyLink" Style="{StaticResource H.Link}" FontSize="11.5" Content="Privacy" Margin="0,0,10,0" />
-        <Button x:Name="ServerStatusLink" Style="{StaticResource H.Link}" FontSize="11.5" Content="Server status" />
+        <Button x:Name="PrivacyLink" Style="{StaticResource H.LinkStyle}" FontSize="11.5" Content="Privacy" Margin="0,0,10,0" />
+        <Button x:Name="ServerStatusLink" Style="{StaticResource H.LinkStyle}" FontSize="11.5" Content="Server status" />
       </StackPanel>
     </Grid>
 
@@ -75,7 +75,7 @@
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
       <!-- Sky band: my tile, name (status), personal message, search pill and the add buttons. -->
-      <Border Grid.Row="0" Style="{StaticResource H.Sky}" Padding="10,10,8,9">
+      <Border Grid.Row="0" Style="{StaticResource H.SkyStyle}" Padding="10,10,8,9">
         <StackPanel>
           <Grid>
             <Grid.ColumnDefinitions>
@@ -109,20 +109,20 @@
             </Grid.ColumnDefinitions>
             <TextBox x:Name="Search" Style="{StaticResource H.Search}" h:HA.Watermark="Search contacts and rooms" />
             <Button x:Name="AddContactHit" Grid.Column="1" Style="{StaticResource H.Icon}" Margin="4,0,0,0" ToolTip="Add a contact">
-              <Path Data="{x:Static h:HearthParts+Glyphs.AddPerson}" Fill="{DynamicResource H.Section}" Width="17" Height="17" Stretch="Uniform" />
+              <Path x:Name="AddPersonGlyph" Fill="{DynamicResource H.Section}" Width="17" Height="17" Stretch="Uniform" />
             </Button>
             <Button x:Name="NewGroupHit" Grid.Column="2" Style="{StaticResource H.Icon}" ToolTip="New group">
-              <Path Data="{x:Static h:HearthParts+Glyphs.Group}" Fill="{DynamicResource H.Section}" Width="17" Height="17" Stretch="Uniform" />
+              <Path x:Name="GroupGlyph" Fill="{DynamicResource H.Section}" Width="17" Height="17" Stretch="Uniform" />
             </Button>
             <Button x:Name="MainMenuButton" Grid.Column="3" Style="{StaticResource H.Icon}" ToolTip="Menu">
-              <Path Data="{x:Static h:HearthParts+Glyphs.Menu}" Fill="{DynamicResource H.Section}" Width="16" Height="16" Stretch="Uniform" />
+              <Path x:Name="MenuGlyph" Fill="{DynamicResource H.Section}" Width="16" Height="16" Stretch="Uniform" />
             </Button>
           </Grid>
         </StackPanel>
       </Border>
 
       <!-- NoticeStrip: server news, or the reconnecting line. Always closable. -->
-      <Border x:Name="InfoBar" Grid.Row="1" Style="{StaticResource H.Notice}" Margin="7,6,7,0" Visibility="Collapsed">
+      <Border x:Name="InfoBar" Grid.Row="1" Style="{StaticResource H.NoticeStyle}" Margin="7,6,7,0" Visibility="Collapsed">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
@@ -133,7 +133,7 @@
             <TextBlock x:Name="InfoLine2" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource H.Text}" />
           </StackPanel>
           <Button x:Name="InfoBarClose" Grid.Column="1" Style="{StaticResource H.Icon}" Width="20" Height="20" VerticalAlignment="Top" Margin="4,-2,-4,0">
-            <Path Data="{x:Static h:HearthParts+Glyphs.Close}" Fill="{DynamicResource H.TextSoft}" Width="10" Height="10" Stretch="Uniform" />
+            <Path x:Name="CloseGlyph" Fill="{DynamicResource H.TextSoft}" Width="10" Height="10" Stretch="Uniform" />
           </Button>
         </Grid>
       </Border>

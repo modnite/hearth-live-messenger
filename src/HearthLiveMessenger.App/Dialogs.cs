@@ -63,7 +63,7 @@ namespace HearthLiveMessenger.App
 
         public static Button Main(string text, bool danger = false)
         {
-            return new Button { Content = text, IsDefault = true, MinWidth = 72, Style = HearthParts.S(danger ? "Danger" : "Primary") };
+            return new Button { Content = text, IsDefault = true, MinWidth = 72, Style = HearthParts.S(danger ? "DangerStyle" : "Primary") };
         }
 
         public static Task<bool> ConfirmAsync(Window owner, string title, string question)

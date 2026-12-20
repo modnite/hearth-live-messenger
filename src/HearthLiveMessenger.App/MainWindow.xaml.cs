@@ -36,6 +36,10 @@ namespace HearthLiveMessenger.App
         public MainWindow()
         {
             InitializeComponent();
+            AddPersonGlyph.Data = System.Windows.Media.Geometry.Parse(Hearth.HearthParts.Glyphs.AddPerson);
+            GroupGlyph.Data = System.Windows.Media.Geometry.Parse(Hearth.HearthParts.Glyphs.Group);
+            MenuGlyph.Data = System.Windows.Media.Geometry.Parse(Hearth.HearthParts.Glyphs.Menu);
+            CloseGlyph.Data = System.Windows.Media.Geometry.Parse(Hearth.HearthParts.Glyphs.Close);
 
             Loaded += (s, e) => { if (!_signedIn) Username.Focus(); };
 
@@ -364,6 +368,8 @@ namespace HearthLiveMessenger.App
                 StartEncryption();
                 Account.Session.ConnectionChanged += OnConnectionChanged;
                 Account.Session.Ready += OnSessionReady;
+                // The ready frame can arrive before this subscription; its status is already on Me.
+                if (Account.Session.Me != null) ApplyMyStatus(Account.Session.Me.Status);
                 Account.Session.PresenceChanged += OnPresenceChanged;
                 Account.Session.Nudged += OnNudgedAnywhere;
                 Account.Session.ContactsChanged += OnContactsChanged;
@@ -561,6 +567,9 @@ namespace HearthLiveMessenger.App
             catch (Exception ex)
             {
                 Debug.WriteLine("open conversation: " + ex.Message);
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hlm-errors.log"),
+                    DateTime.Now.ToString("s") + " open conversation: " + ex + Environment.NewLine);
                 SetStatus("Could not start that conversation: " + ex.Message, true);
             }
         }

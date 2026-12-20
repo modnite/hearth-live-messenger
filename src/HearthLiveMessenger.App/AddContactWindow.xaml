@@ -12,7 +12,7 @@
         <Button x:Name="AddButton" Style="{StaticResource H.Primary}" Content="Send request" IsDefault="True" Click="OnAdd" />
       </StackPanel>
     </Border>
-    <Border Style="{StaticResource H.Sky}" Padding="20,16,20,18">
+    <Border Style="{StaticResource H.SkyStyle}" Padding="20,16,20,18">
       <StackPanel>
         <TextBlock Text="Find someone" Style="{StaticResource H.TitleText}" Margin="0,0,0,10" />
         <TextBox x:Name="Address" h:HA.Watermark="Username or friend code" />

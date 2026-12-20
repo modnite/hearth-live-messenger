@@ -519,7 +519,7 @@ namespace HearthLiveMessenger.App
         private static Button Link(string text, Action action, bool danger = false)
         {
             var b = HearthParts.Word(text, action, danger);
-            if (!danger) b.Style = HearthParts.S("Link");
+            if (!danger) b.Style = HearthParts.S("LinkStyle");
             b.HorizontalAlignment = HorizontalAlignment.Left;
             b.Padding = new Thickness(2, 4, 2, 4);
             return b;

@@ -25,18 +25,18 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <StackPanel x:Name="StripWords" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button x:Name="CallHit" Style="{StaticResource H.Bar}" Content="Call" ToolTip="Call" Margin="0,0,2,0" />
-          <Button x:Name="SharedHit" Style="{StaticResource H.Bar}" Content="Shared" Margin="0,0,2,0" />
-          <Button x:Name="PinsHit" Style="{StaticResource H.Bar}" Content="Pins" Margin="0,0,2,0" />
-          <Button x:Name="SearchHit" Style="{StaticResource H.Bar}" Content="Search" Margin="0,0,2,0" />
-          <Button x:Name="InviteHit" Style="{StaticResource H.Bar}" Content="Invite" Visibility="Collapsed" />
+          <Button x:Name="CallHit" Style="{StaticResource H.BarStyle}" Content="Call" ToolTip="Call" Margin="0,0,2,0" />
+          <Button x:Name="SharedHit" Style="{StaticResource H.BarStyle}" Content="Shared" Margin="0,0,2,0" />
+          <Button x:Name="PinsHit" Style="{StaticResource H.BarStyle}" Content="Pins" Margin="0,0,2,0" />
+          <Button x:Name="SearchHit" Style="{StaticResource H.BarStyle}" Content="Search" Margin="0,0,2,0" />
+          <Button x:Name="InviteHit" Style="{StaticResource H.BarStyle}" Content="Invite" Visibility="Collapsed" />
         </StackPanel>
-        <Button x:Name="PeerMenuHit" Grid.Column="1" Style="{StaticResource H.Bar}" Content="»" FontSize="14" Padding="9,0" ToolTip="More" />
+        <Button x:Name="PeerMenuHit" Grid.Column="1" Style="{StaticResource H.BarStyle}" Content="»" FontSize="14" Padding="9,0" ToolTip="More" />
       </Grid>
     </Border>
 
     <!-- Sky band (1:1): the peer's large framed tile, name (status), personal message, lock line. -->
-    <Border x:Name="BandCanvas" Grid.Row="1" Style="{StaticResource H.Sky}" Padding="22,16,16,16">
+    <Border x:Name="BandCanvas" Grid.Row="1" Style="{StaticResource H.SkyStyle}" Padding="22,16,16,16">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
