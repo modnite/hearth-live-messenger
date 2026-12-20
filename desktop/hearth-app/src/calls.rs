@@ -63,7 +63,7 @@ impl CallCtl {
         });
         ctl.wire(app);
         ctl.listen();
-        ctl.fill_devices();
+        ctl.fill_devices(app);
         // pictures ~30 times a second, the clock and the 10 s state report once a second
         let w = Rc::downgrade(&ctl);
         let frames = slint::Timer::default();
@@ -333,33 +333,56 @@ impl CallCtl {
         });
     }
 
-    fn fill_devices(&self) {
-        let mics = self.engine.microphones();
-        let speakers = self.engine.speakers();
-        let cams = CallEngine::cameras();
-        let names = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> { ModelRc::new(VecModel::from(v.iter().map(|d| SharedString::from(d.name.as_str())).collect::<Vec<_>>())) };
-        self.win.set_mics(names(&mics));
-        self.win.set_speakers(names(&speakers));
-        self.win.set_cameras(names(&cams));
-        self.win.set_mic_index(0);
-        self.win.set_speaker_index(0);
-        self.win.set_camera_index(0);
+    /// Fills the device panel. Microphones and speakers start with "System default"; the row
+    /// shown as picked is the one actually in use (a saved device that is gone falls back to
+    /// the default, and the saved choice is cleared).
+    fn fill_devices(&self, app: &App) {
+        let mut p = app.prefs.borrow_mut();
+        let (mics, speakers, cams) = (self.engine.microphones(), self.engine.speakers(), CallEngine::cameras());
+        let with_default = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> {
+            let mut names = vec![SharedString::from("System default")];
+            names.extend(v.iter().map(|d| SharedString::from(d.name.as_str())));
+            ModelRc::new(VecModel::from(names))
+        };
+        let pos = |v: &Vec<hearth_call::MediaDevice>, id: &Option<String>| id.as_ref().and_then(|id| v.iter().position(|d| &d.id == id));
+        let mut changed = false;
+        let mic_at = pos(&mics, &p.mic);
+        if mic_at.is_none() && p.mic.is_some() {
+            p.mic = None;
+            changed = true;
+        }
+        let spk_at = pos(&speakers, &p.speaker);
+        if spk_at.is_none() && p.speaker.is_some() {
+            p.speaker = None;
+            changed = true;
+        }
+        let cam_at = pos(&cams, &p.camera);
+        if cam_at.is_none() && p.camera.is_some() {
+            p.camera = None;
+            changed = true;
+        }
+        self.win.set_mics(with_default(&mics));
+        self.win.set_speakers(with_default(&speakers));
+        self.win.set_cameras(ModelRc::new(VecModel::from(cams.iter().map(|d| SharedString::from(d.name.as_str())).collect::<Vec<_>>())));
+        self.win.set_mic_index(mic_at.map_or(0, |i| i as i32 + 1));
+        self.win.set_speaker_index(spk_at.map_or(0, |i| i as i32 + 1));
+        self.win.set_camera_index(cam_at.unwrap_or(0) as i32);
+        if changed {
+            self.engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
+            p.save();
+        }
     }
 
     fn pick_device(&self, app: &App, kind: &str, i: usize) {
         let mut p = app.prefs.borrow_mut();
         match kind {
             "mic" => {
-                if let Some(d) = self.engine.microphones().get(i) {
-                    p.mic = Some(d.id.clone());
-                    self.win.set_mic_index(i as i32);
-                }
+                p.mic = if i == 0 { None } else { self.engine.microphones().get(i - 1).map(|d| d.id.clone()) };
+                self.win.set_mic_index(if p.mic.is_some() { i as i32 } else { 0 });
             }
             "speaker" => {
-                if let Some(d) = self.engine.speakers().get(i) {
-                    p.speaker = Some(d.id.clone());
-                    self.win.set_speaker_index(i as i32);
-                }
+                p.speaker = if i == 0 { None } else { self.engine.speakers().get(i - 1).map(|d| d.id.clone()) };
+                self.win.set_speaker_index(if p.speaker.is_some() { i as i32 } else { 0 });
             }
             _ => {
                 if let Some(d) = CallEngine::cameras().get(i) {
@@ -368,6 +391,7 @@ impl CallCtl {
                 }
             }
         }
+        // Only the device that changed is reopened, at once, also mid-call.
         self.engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
         p.save();
     }

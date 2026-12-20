@@ -11,5 +11,6 @@ tokio = { workspace = true }
 parking_lot = { workspace = true }
 log = { workspace = true }
 futures = { workspace = true }
+cpal = "0.15"
 nokhwa = { version = "0.10", default-features = false, features = ["input-native", "output-threaded"] }
 zune-jpeg = "0.4"
