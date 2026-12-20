@@ -185,6 +185,12 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Any touch, key or click: the person is here (automatic Away). */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        ember.repo.onUserActivity()
+    }
+
     override fun onStop() {
         ember.repo.onBackground()
         super.onStop()

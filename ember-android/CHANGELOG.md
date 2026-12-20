@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Automatic Away: after 20 minutes without a touch or key in the app you show as Away, and as Available again the moment you use it (a call counts as using it). Busy, Away and Appear offline chosen by hand stay as they are. Needs server 1.4.0.
+
 ## 1.20.4 (20 Dec)
 - Chat list menu: "Delete chat" on one-to-one chats (gone from your list and its history hidden for you only; needs server 1.3.3), "Leave group" on groups. Both ask first.
 - Contacts: Available, Busy, Away, Offline and Requests fold and unfold with a tap on their heading, remembered between launches.
