@@ -10,8 +10,10 @@ namespace HearthLiveMessenger.App.Infrastructure
     /// </summary>
     internal sealed class SingleInstance : IDisposable
     {
-        private const string MutexName = @"Local\HearthLiveMessenger.SingleInstance";
-        private const string ActivateEventName = @"Local\HearthLiveMessenger.Activate";
+        // HLM_INSTANCE lets a capture or test run live beside the copy that is in use.
+        private static readonly string Suffix = Environment.GetEnvironmentVariable("HLM_INSTANCE") ?? string.Empty;
+        private static readonly string MutexName = @"Local\HearthLiveMessenger.SingleInstance" + Suffix;
+        private static readonly string ActivateEventName = @"Local\HearthLiveMessenger.Activate" + Suffix;
 
         private readonly Mutex _mutex;
         private EventWaitHandle _activateEvent;
