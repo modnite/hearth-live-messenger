@@ -1,12 +1,91 @@
-//! Desktop notifications for messages that arrive while their chat window is closed.
-pub fn message(who: &str, body: &str) {
-    let who = who.to_string();
-    let body: String = body.chars().take(160).collect();
-    std::thread::spawn(move || {
-        let _ = notify_rust::Notification::new().appname("Hearth Live Messenger").summary(&who).body(&body).show();
+//! Desktop notifications for messages and calls that arrive while their chat window is closed. Clicking one opens
+//! that chat. On Windows they are Hearth's own toasts (name and icon registered under Hearth's app id), not
+//! PowerShell's.
+
+/// Hearth's Windows app id: toasts, taskbar grouping and the Start-menu entry all use it.
+pub const AUMID: &str = "Hearth.LiveMessenger";
+
+/// Call once at start-up, before any window: takes Hearth's app id and registers its toast name and icon.
+pub fn register() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+        let wide: Vec<u16> = AUMID.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
+        }
+        let icon = icon_file();
+        if let Ok((key, _)) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .create_subkey(format!(r"Software\Classes\AppUserModelId\{AUMID}"))
+        {
+            let _ = key.set_value("DisplayName", &"Hearth Live Messenger");
+            if let Some(p) = icon {
+                let _ = key.set_value("IconUri", &p.to_string_lossy().into_owned());
+            }
+        }
+    }
+}
+
+/// The Hearth icon as a file, for the toast (written to the data folder once).
+#[cfg(windows)]
+fn icon_file() -> Option<std::path::PathBuf> {
+    let p = hearth_core::store::data_dir().join("hearth-icon.png");
+    if std::fs::read(&p).ok().as_deref() != Some(crate::tray::ICON_256) {
+        std::fs::write(&p, crate::tray::ICON_256).ok()?;
+    }
+    Some(p)
+}
+
+fn open_chat(room_id: String) {
+    crate::app::ui(move |app| {
+        app.open_room(&room_id);
     });
 }
 
-pub fn call(who: &str) {
-    message(who, "is calling you");
+pub fn message(room_id: &str, who: &str, body: &str) {
+    let room_id = room_id.to_string();
+    let who = who.to_string();
+    let body: String = body.chars().take(160).collect();
+    std::thread::spawn(move || show(room_id, who, body));
+}
+
+pub fn call(room_id: &str, who: &str) {
+    message(room_id, who, "is calling you");
+}
+
+#[cfg(windows)]
+fn show(room_id: String, who: String, body: String) {
+    use tauri_winrt_notification::{IconCrop, Toast};
+    let mut t = Toast::new(AUMID).title(&who).text1(&body);
+    if let Some(icon) = icon_file() {
+        t = t.icon(&icon, IconCrop::Square, "");
+    }
+    let t = t.on_activated(move |_| {
+        open_chat(room_id.clone());
+        Ok(())
+    });
+    if t.show().is_ok() {
+        // the click is only heard while the toast lives in this process: keep it for the time it can sit in the
+        // notification centre's recent list
+        std::thread::sleep(std::time::Duration::from_secs(15 * 60));
+    }
+    drop(t);
+}
+
+#[cfg(not(windows))]
+fn show(room_id: String, who: String, body: String) {
+    let n = notify_rust::Notification::new()
+        .appname("Hearth Live Messenger")
+        .icon("hearth-live-messenger")
+        .summary(&who)
+        .body(&body)
+        .action("default", "Open")
+        .show();
+    if let Ok(h) = n {
+        h.wait_for_action(|a| {
+            if a == "default" {
+                open_chat(room_id.clone());
+            }
+        });
+    }
 }

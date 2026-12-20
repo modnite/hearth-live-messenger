@@ -740,7 +740,7 @@ impl App {
             .session()
             .and_then(|s| s.readable(room_id, m.body.as_deref()))
             .unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
-        crate::notify::message(&who, &body);
+        crate::notify::message(room_id, &who, &body);
     }
 
     // ------------------------------------------------------------------ me

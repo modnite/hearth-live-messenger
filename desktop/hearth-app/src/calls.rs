@@ -539,7 +539,7 @@ pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
     ctl.win.set_ringing_in(true);
     ctl.win.set_ringing_line(format!("{from} is calling").into());
     ctl.win.set_state_line("Ringing".into());
-    crate::notify::call(from);
+    crate::notify::call(room_id, from);
 }
 
 pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
