@@ -8,6 +8,7 @@ description = "Hearth Live Messenger installer for Windows"
 [dependencies]
 slint = { version = "1.19", features = ["renderer-software", "unstable-winit-030"] }
 miniz_oxide = "0.8"
+image = { version = "0.25", default-features = false, features = ["png"] }
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]

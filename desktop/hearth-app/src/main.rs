@@ -23,6 +23,7 @@ use slint::ComponentHandle;
 
 fn main() -> anyhow::Result<()> {
     startup::mark("main");
+    notify::register();
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
     // each start) so a call problem on someone's PC can be read afterwards.
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,hearth_call=info"));
@@ -42,6 +43,11 @@ fn main() -> anyhow::Result<()> {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
         let w = MainWindow::new()?;
+        if let Some(a) = args.iter().find_map(|a| a.strip_prefix("--accent=")).and_then(|n| n.parse().ok()) {
+            let (turn, scale) = app::accent_tint(a);
+            w.global::<H>().set_hue_turn(turn);
+            w.global::<H>().set_sat_scale(scale);
+        }
         demo::demo(&w, has("--demo-list"));
         w.run()?;
     } else {

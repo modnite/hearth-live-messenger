@@ -18,18 +18,25 @@ jobs:
           workspaces: desktop
       - name: Build
         working-directory: desktop
-        run: cargo build --release -p hearth-app
+        run: cargo build --release -p hearth-app -p hearth-launch
       - name: Installer
         working-directory: desktop
         shell: pwsh
         run: |
           $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
+          $env:HEARTH_LAUNCHER = "$PWD\target\release\hearth-launch.exe"
+          cargo test --release -p hearth-setup
           cargo build --release -p hearth-setup
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item desktop/target/release/hearth-setup.exe "out/Hearth-Live-Messenger-Setup.exe"
+      - name: Icons are embedded
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pefile
+          python desktop/tools/check_icons.py desktop/target/release/hearth-app.exe desktop/target/release/hearth-launch.exe out/Hearth-Live-Messenger-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: hearth-windows-x64
@@ -70,6 +77,8 @@ jobs:
           cp pkg/hearth-live-messenger.desktop pkg/hearth-live-messenger.png AppDir/
           cp desktop/packaging/linux/AppRun AppDir/
           ln -s hearth-live-messenger.png AppDir/.DirIcon
+          # the icon must be there and named by the desktop entry
+          test -s AppDir/hearth-live-messenger.png && grep -qx "Icon=hearth-live-messenger" AppDir/hearth-live-messenger.desktop
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool-x86_64.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool-x86_64.AppImage AppDir out/Hearth-Live-Messenger-x86_64.AppImage
@@ -99,6 +108,7 @@ jobs:
           chown -R builder pkg
           cd pkg && su builder -c "PKGDEST=$PWD/out makepkg --nodeps --noconfirm"
           ls out
+          bsdtar -tf out/*.pkg.tar.zst | grep -qx "usr/share/icons/hicolor/256x256/apps/hearth-live-messenger.png"
       - uses: actions/upload-artifact@v4
         with:
           name: hearth-arch-x64

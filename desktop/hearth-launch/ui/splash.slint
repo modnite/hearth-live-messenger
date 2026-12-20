@@ -1,0 +1,36 @@
+// The splash: shown the moment Hearth is opened, until the app's own window is up. The flame lights, then glows.
+import { C, Hearth } from "../../hearth-setup/ui/hearth.slint";
+
+export component Splash inherits Window {
+    in property <float> level: 0;
+    title: "Hearth Live Messenger";
+    icon: @image-url("hearth-256.png");
+    width: 300px;
+    height: 250px;
+    no-frame: true;
+    always-on-top: false;
+    background: transparent;
+    default-font-size: 13px;
+
+    Rectangle {
+        border-radius: 12px;
+        clip: true;
+        border-width: 1px;
+        border-color: #00000022;
+        background: @linear-gradient(180deg, #5fb6e3 0%, #8FD0EE 55%, #E8F5FB 100%);
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: center;
+                Hearth { level: root.level; glow: root.level >= 1; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text { text: "Hearth"; font-size: 20px; font-weight: 300; color: C.ink; }
+                Text { text: "Live Messenger"; font-size: 20px; font-weight: 600; color: C.ink; }
+            }
+        }
+    }
+}

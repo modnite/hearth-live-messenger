@@ -26,6 +26,21 @@ fn main() -> anyhow::Result<()> {
     if std::env::var_os("SLINT_BACKEND").is_none() {
         sel = sel.renderer_name("software".into());
     }
+    // Slint's `icon` only sets the small window icon: give winit the Hearth icon for the taskbar too
+    let icon = image::load_from_memory(include_bytes!("../ui/hearth-256.png")).ok().and_then(|i| {
+        let i = i.resize(64, 64, image::imageops::FilterType::Triangle).to_rgba8();
+        let (w, h) = i.dimensions();
+        slint::winit_030::winit::window::Icon::from_rgba(i.into_raw(), w, h).ok()
+    });
+    let sel = sel.with_winit_window_attributes_hook(move |a| {
+        let a = a.with_window_icon(icon.clone());
+        #[cfg(windows)]
+        let a = {
+            use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+            a.with_taskbar_icon(icon.clone())
+        };
+        a
+    });
     sel.select()?;
 
     let uninstall = std::env::args().any(|a| a == "--uninstall");
@@ -151,17 +166,35 @@ fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
         anyhow::bail!("Pick a folder to install into.");
     }
     pace(0.05);
-    let app = if PAYLOAD.is_empty() {
-        vec![]
-    } else {
-        miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("The installer is damaged ({e:?})."))?
-    };
+    let files = unpack()?;
     pace(0.3);
-    sys::write_app(&c.folder, &app, &|f| pace(0.3 + 0.55 * f))?;
+    sys::write_app(&c.folder, &files, &|f| pace(0.3 + 0.55 * f))?;
     pace(0.9);
-    sys::register(c, app.len() as u64)?;
+    sys::register(c, files.iter().map(|f| f.1.len() as u64).sum())?;
     pace(1.0);
     Ok(())
+}
+
+/// The packed files: per file a u32 name length, the name, a u64 data length, the data (all deflated).
+fn unpack() -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    if PAYLOAD.is_empty() {
+        return Ok(vec![]);
+    }
+    let raw = miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("The installer is damaged ({e:?})."))?;
+    let mut out = vec![];
+    let mut at = 0usize;
+    let bad = || anyhow::anyhow!("The installer is damaged.");
+    while at < raw.len() {
+        let n = u32::from_le_bytes(raw.get(at..at + 4).ok_or_else(bad)?.try_into()?) as usize;
+        at += 4;
+        let name = String::from_utf8(raw.get(at..at + n).ok_or_else(bad)?.to_vec())?;
+        at += n;
+        let len = u64::from_le_bytes(raw.get(at..at + 8).ok_or_else(bad)?.try_into()?) as usize;
+        at += 8;
+        out.push((name, raw.get(at..at + len).ok_or_else(bad)?.to_vec()));
+        at += len;
+    }
+    Ok(out)
 }
 
 /// What an earlier install chose, so an update keeps it.
@@ -177,7 +210,7 @@ mod sys {
     pub fn existing() -> Existing {
         Existing { folder: "~/.local/share/hearth-live-messenger".into(), desktop: true, autostart: false }
     }
-    pub fn write_app(_folder: &str, _app: &[u8], report: &dyn Fn(f32)) -> anyhow::Result<()> {
+    pub fn write_app(_folder: &str, _files: &[(String, Vec<u8>)], report: &dyn Fn(f32)) -> anyhow::Result<()> {
         for i in 0..=20 {
             report(i as f32 / 20.0);
         }
@@ -238,10 +271,9 @@ mod sys {
         dirs::data_dir().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs"))
     }
 
-    pub fn write_app(folder: &str, app: &[u8], report: &dyn Fn(f32)) -> anyhow::Result<()> {
+    pub fn write_app(folder: &str, files: &[(String, Vec<u8>)], report: &dyn Fn(f32)) -> anyhow::Result<()> {
         let dir = Path::new(folder);
         std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("Can't use that folder ({e})."))?;
-        let exe = dir.join(EXE);
         // leftovers from an update made while Hearth was running
         if let Ok(rd) = std::fs::read_dir(dir) {
             for e in rd.flatten() {
@@ -250,25 +282,27 @@ mod sys {
                 }
             }
         }
-        if !app.is_empty() {
+        let total: usize = files.iter().map(|f| f.1.len()).sum::<usize>().max(1);
+        let mut done = 0usize;
+        for (name, data) in files {
+            let target = dir.join(name);
             // a running exe can't be overwritten but can be renamed
-            if exe.exists() && std::fs::remove_file(&exe).is_err() {
-                let old = dir.join(format!("{EXE}.{}.old", std::process::id()));
-                std::fs::rename(&exe, &old).map_err(|_| anyhow::anyhow!("Hearth is still open. Close it and try again."))?;
+            if target.exists() && std::fs::remove_file(&target).is_err() {
+                let old = dir.join(format!("{name}.{}.old", std::process::id()));
+                std::fs::rename(&target, &old).map_err(|_| anyhow::anyhow!("Hearth is still open. Close it and try again."))?;
             }
-            let tmp = dir.join(format!("{EXE}.part"));
+            let tmp = dir.join(format!("{name}.part"));
             {
                 use std::io::Write;
                 let mut f = std::fs::File::create(&tmp)?;
-                let chunk = 1 << 20;
-                let n = app.len().div_ceil(chunk).max(1);
-                for (i, part) in app.chunks(chunk).enumerate() {
+                for part in data.chunks(1 << 20) {
                     f.write_all(part)?;
-                    report((i + 1) as f32 / n as f32);
+                    done += part.len();
+                    report(done as f32 / total as f32);
                 }
                 f.sync_all()?;
             }
-            std::fs::rename(&tmp, &exe)?;
+            std::fs::rename(&tmp, &target)?;
         }
         // this exe becomes the uninstaller
         if let Ok(me) = std::env::current_exe() {
@@ -351,9 +385,11 @@ mod sys {
         let folder: String = key.get_value("InstallLocation").unwrap_or_default();
         let desktop: String = key.get_value("DesktopLink").unwrap_or_default();
         if !folder.is_empty() {
-            let exe = Path::new(&folder).join(EXE);
-            if exe.exists() && std::fs::remove_file(&exe).is_err() {
-                anyhow::bail!("Hearth is still open. Close it and try again.");
+            for name in ["hearth-app.exe", EXE] {
+                let f = Path::new(&folder).join(name);
+                if f.exists() && std::fs::remove_file(&f).is_err() {
+                    anyhow::bail!("Hearth is still open. Close it and try again.");
+                }
             }
         }
         if !desktop.is_empty() {
@@ -384,5 +420,21 @@ mod sys {
             dir.display()
         );
         let _ = std::process::Command::new("cmd").args(["/C", &script]).creation_flags(DETACHED).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // run with HEARTH_PAYLOAD and HEARTH_LAUNCHER set to check the packing round-trips
+    #[test]
+    fn unpacks() {
+        let files = super::unpack().unwrap();
+        for (name, data) in &files {
+            println!("{name}: {} bytes", data.len());
+        }
+        if !super::PAYLOAD.is_empty() {
+            assert_eq!(files.len(), 2);
+            assert_eq!(files[1].0, "Hearth Live Messenger.exe");
+        }
     }
 }
