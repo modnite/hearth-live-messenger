@@ -32,7 +32,7 @@ impl Camera {
         }
     }
 
-    /// Opens the camera (None = the first) at up to 1280x720 and starts delivering pictures.
+    /// Opens the camera (None = the first) at up to 720p and starts delivering pictures.
     /// Returns once the camera really opened, or with a readable error.
     pub fn start(device: Option<&str>, sink: PictureSink) -> Result<Camera, String> {
         let index = match device {
@@ -191,6 +191,8 @@ fn to_rgba(format: FrameFormat, data: &[u8], w: u32, h: u32) -> Option<(Vec<u8>,
 
 /// The smoothest sensible mode: at least 24 fps first, then the largest picture up to 720p,
 /// then no more than 30 fps (more only costs CPU), then the cheapest format to decode.
+const MAX_HEIGHT: u32 = 720;
+
 fn pick_format(formats: &[CameraFormat]) -> Option<CameraFormat> {
     let cost = |f: FrameFormat| match f {
         FrameFormat::NV12 => 3,
@@ -199,7 +201,7 @@ fn pick_format(formats: &[CameraFormat]) -> Option<CameraFormat> {
         _ => 0,
     };
     let usable: Vec<&CameraFormat> = formats.iter().filter(|f| cost(f.format()) > 0 && f.frame_rate() > 0).collect();
-    let within = usable.iter().filter(|f| f.resolution().height() <= 720).max_by_key(|f| {
+    let within = usable.iter().filter(|f| f.resolution().height() <= MAX_HEIGHT).max_by_key(|f| {
         let fps = f.frame_rate();
         (fps >= 24, f.resolution().height(), f.resolution().width(), std::cmp::Reverse(fps.max(30)), cost(f.format()))
     });
@@ -228,6 +230,7 @@ mod tests {
             f(1280, 720, FrameFormat::YUYV, 10),
             f(1280, 720, FrameFormat::MJPEG, 30),
             f(1280, 720, FrameFormat::MJPEG, 60),
+            f(960, 540, FrameFormat::MJPEG, 30),
             f(640, 480, FrameFormat::YUYV, 30),
         ];
         assert_eq!(pick_format(&formats), Some(f(1280, 720, FrameFormat::MJPEG, 30)));

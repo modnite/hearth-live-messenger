@@ -40,25 +40,47 @@ async fn main() {
     if std::env::var("VIDEO").is_ok() {
         use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoResolution, VideoRotation};
         use livekit::webrtc::video_source::native::NativeVideoSource;
-        let vs = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false);
+        let (vw, vh): (u32, u32) = match std::env::var("RES").as_deref() { Ok("540") => (960, 540), Ok("360") => (640, 360), _ => (1280, 720) };
+        let vs = NativeVideoSource::new(VideoResolution { width: vw, height: vh }, false);
         let vt = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(vs.clone()));
+        {
+            let vt = vt.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    if let Ok(stats) = vt.get_stats().await {
+                        for st in stats {
+                            if let livekit::webrtc::stats::RtcStats::OutboundRtp(o) = st {
+                                let o2 = &o.outbound;
+                                println!("A sends rid {:?}: {}x{} {:.0} fps, target {:.0} kbps, encode {:.1} ms/frame, limited by {:?}", o2.rid, o2.frame_width, o2.frame_height, o2.frames_per_second, o2.target_bitrate / 1000.0, if o2.frames_encoded > 0 { o2.total_encode_time * 1000.0 / o2.frames_encoded as f64 } else { 0.0 }, o2.quality_limitation_reason);
+                            }
+                        }
+                    }
+                }
+            });
+        }
         room_a
             .local_participant()
-            .publish_track(LocalTrack::Video(vt), TrackPublishOptions { source: TrackSource::Camera, simulcast: true, ..Default::default() })
+            .publish_track(LocalTrack::Video(vt), TrackPublishOptions { source: TrackSource::Camera, simulcast: std::env::var("NOSIM").is_err(), ..Default::default() })
             .await
             .expect("A publishes video");
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_millis(33));
             let mut n = 0u32;
+            let real_ts = std::env::var("ZERO_TS").is_err();
+            let start = std::time::Instant::now();
             loop {
                 tick.tick().await;
                 n += 1;
-                let mut buf = I420Buffer::new(1280, 720);
+                let mut buf = I420Buffer::new(vw, vh);
                 let (y, _, _) = buf.data_mut();
+                // camera-like: a still background with a small moving square
                 for (i, p) in y.iter_mut().enumerate() {
-                    *p = ((i as u32 / 1280 + n * 4) % 255) as u8;
+                    let (x, yy) = (i as u32 % vw, i as u32 / vw);
+                    let sq = (n * 6) % vw;
+                    *p = if x >= sq && x < sq + vh / 6 && yy > vh / 3 && yy < vh / 2 { 235 } else { (40 + yy * 150 / vh) as u8 };
                 }
-                vs.capture_frame(&VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer: buf });
+                vs.capture_frame(&VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: if real_ts { start.elapsed().as_micros() as i64 + 1 } else { 0 }, frame_metadata: None, buffer: buf });
             }
         });
     }
@@ -109,6 +131,20 @@ async fn main() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // pictures per second received, over 4 s once settled
+            for round in 0..6 {
+                let mut seen = std::collections::HashSet::new();
+                let mut size = (0, 0);
+                let t = std::time::Instant::now();
+                while t.elapsed() < Duration::from_secs(3) {
+                    if let Some(p) = e.picture("alice") {
+                        seen.insert(p.serial);
+                        size = (p.width, p.height);
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                println!("B received about {:.1} pictures/s from A at {}x{} (seconds {}-{})", seen.len() as f64 / 3.0, size.0, size.1, round * 3, round * 3 + 3);
             }
         });
     }
