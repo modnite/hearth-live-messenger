@@ -72,6 +72,26 @@ class HearthScreensShotTest {
         }
     }
 
+    @Test fun chatsTabsOnTop() = shot("h1-chats-tabs-top", 390, 844) {
+        HearthTheme {
+            Column(Modifier.fillMaxSize().background(Color.White)) {
+                SkyHeader(me, "", {}, "Search chats and messages", {}, {}, {}, tabs = { org.hearth.ember.ui.hearth.HeaderTabs(listOf("Chats", "Contacts", "Settings"), 0, {}) })
+                ChatsList(SampleChats, archived = 2, onOpen = {}, onMenu = {}, onArchived = {}, onNewChat = {}, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+
+    @Test fun contactsTabsOnTop() = shot("h2-contacts-tabs-top", 390, 844) {
+        HearthTheme {
+            Column(Modifier.fillMaxSize().background(Color.White)) {
+                SkyHeader(me, "", {}, "Search contacts", {}, {}, {}, corner = { Text("Add ＋", style = H.body.copy(fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp), color = H.Section)) },
+                    tabs = { org.hearth.ember.ui.hearth.HeaderTabs(listOf("Chats", "Contacts", "Settings"), 1, {}) })
+                NoticeStrip("2 contact requests are waiting.", "Review", onClose = {})
+                ContactsList(SampleBuddies, SampleRequests, "K7Q-4MX", "mira", {}, {}, {}, {}, {}, {}, {}, Modifier.weight(1f))
+            }
+        }
+    }
+
     @Test fun directChat() = shot("a3-chat", 390, 844) {
         HearthTheme {
             Column(Modifier.fillMaxSize().background(Color.White)) {
