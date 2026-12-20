@@ -539,6 +539,11 @@ impl Session {
         rt.set_presence(status, status_message).await
     }
 
+    /// Tell the server whether nobody has used this computer for a while (automatic Away).
+    pub async fn set_idle(&self, idle: bool) -> Result<()> {
+        self.require_realtime()?.set_idle(idle).await
+    }
+
     pub async fn set_typing(&self, room_id: &str, typing: bool) -> Result<()> {
         self.require_realtime()?.set_typing(room_id, typing).await
     }

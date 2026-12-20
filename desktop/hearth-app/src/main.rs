@@ -8,6 +8,7 @@ mod clipboard;
 mod convo;
 mod demo;
 mod emoji;
+mod idle;
 mod notify;
 mod options;
 mod pictures;
