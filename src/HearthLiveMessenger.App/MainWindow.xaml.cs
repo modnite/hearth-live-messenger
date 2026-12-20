@@ -37,9 +37,7 @@ namespace HearthLiveMessenger.App
         {
             InitializeComponent();
 
-            // The real client focuses the account field on open, showing its caret.
             Loaded += (s, e) => { if (!_signedIn) Username.Focus(); };
-            MyName.SizeChanged += (s, e) => PositionHeaderStatus();
 
             // Pick up a status message or picture changed in another client.
             Activated += async (s, e) =>
@@ -49,13 +47,23 @@ namespace HearthLiveMessenger.App
                 await RefreshProfileAsync();
             };
 
-            // Field text is painted by the client's rasteriser (GDI+); the TextBoxes
-            // stay as invisible input hosts: keyboard, selection, clipboard, undo.
-            UsernameText.Attach(Username, mask: false);
-            PasswordText.Attach(Password, mask: true);
-            SearchText.Attach(Search, mask: false);
-            Search.TextChanged += (s, e) => { UpdateSearchCue(); _contacts?.SetFilter(Search.Text); };
-            UpdateSearchCue();
+            // The sign-in tile shows the app icon until a name is typed, then that name's letter.
+            _signInTile = new Hearth.FramedTile(64);
+            _signInTile.SetName("H");
+            var icon = Rendering.AppImages.Load("Assets/hearth/app-icon-256.png");
+            _signInTile.SetPicture(icon);
+            _signInTile.SetStatus(PresenceStatus.Offline);
+            SignInTileHost.Child = _signInTile;
+            Username.TextChanged += (s, e) =>
+            {
+                var typed = !string.IsNullOrWhiteSpace(Username.Text);
+                _signInTile.SetName(typed ? Username.Text : "H");
+                _signInTile.SetPicture(typed ? null : icon);
+            };
+            _myTile = new Hearth.FramedTile(52);
+            MyTileHost.Child = _myTile;
+            Search.TextChanged += (s, e) => _contacts?.SetFilter(Search.Text);
+            Search.KeyDown += (s, e) => { if (e.Key == Key.Escape) Search.Text = string.Empty; };
 
             // Checking a lower toggle implies the ones above it, like the client.
             RememberMe.Checked += (s, e) => SyncChecks(RememberMe);
@@ -64,6 +72,77 @@ namespace HearthLiveMessenger.App
             RememberPassword.Unchecked += (s, e) => SyncChecks(RememberPassword);
             SignInAutomatically.Checked += (s, e) => SyncChecks(SignInAutomatically);
             SignInAutomatically.Unchecked += (s, e) => SyncChecks(SignInAutomatically);
+
+            SignInButton.Click += OnSignInClick;
+            SignUpLink.Click += (s, e) => Open(ServerPage("/"));
+            SignInAsButton.Click += (s, e) => OnSignInAsClick();
+            ForgotLink.Click += (s, e) => Open(ServerPage("/"));
+            PrivacyLink.Click += (s, e) => Open(ServerPage("/"));
+            ServerStatusLink.Click += (s, e) => Open(ServerPage("/api/health"));
+            InfoBarClose.Click += (s, e) => OnInfoBarClose(null, null);
+            Click(StatusMenuHit, () => OnStatusMenuClick(null, null));
+            Click(MyTileHost, ShowOptions);
+            Click(PersonalMessageHit, ShowOptions);
+            Click(SignedInState, () => OnConnectionLineClick(null, null));
+            AddContactHit.Click += (s, e) => OnAddContactClick(null, null);
+            NewGroupHit.Click += (s, e) => OnNewGroupClick(null, null);
+            MainMenuButton.Click += (s, e) => OnMainMenuClick();
+            Hearth.HearthResources.Changed += () => { if (_contacts != null) _contacts.Render(); };
+        }
+
+        private static void Click(UIElement element, Action action)
+        {
+            element.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                action();
+            };
+        }
+
+        private Hearth.FramedTile _signInTile;
+        private Hearth.FramedTile _myTile;
+        private string _signInAs = PresenceStatus.Online;
+
+        private void OnSignInAsClick()
+        {
+            var menu = new ContextMenu { PlacementTarget = SignInAsButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            foreach (var choice in new[] { PresenceStatus.Online, PresenceStatus.Busy, PresenceStatus.Away, PresenceStatus.Invisible })
+            {
+                var status = choice;
+                var item = new MenuItem { Header = StatusWord(status), Icon = Hearth.HearthParts.PresenceSquare(status == PresenceStatus.Invisible ? PresenceStatus.Offline : status) };
+                item.Click += (s, e) =>
+                {
+                    _signInAs = status;
+                    SignInAsText.Text = StatusWord(status);
+                    Hearth.HearthParts.SetPresence(SignInAsSquare, status == PresenceStatus.Invisible ? PresenceStatus.Offline : status);
+                };
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
+
+        private void OnMainMenuClick()
+        {
+            var menu = new ContextMenu { PlacementTarget = MainMenuButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            menu.Items.Add(Hearth.HearthParts.Item("Options…", ShowOptions));
+            menu.Items.Add(Hearth.HearthParts.Item("Add a contact…", () => OnAddContactClick(null, null)));
+            menu.Items.Add(Hearth.HearthParts.Item("New group…", () => OnNewGroupClick(null, null)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Hearth.HearthParts.Item("Sign out", async () => await SignOutAndShowPanelAsync()));
+            menu.Items.Add(Hearth.HearthParts.Item("Exit", () => ((App)Application.Current).RequestExit()));
+            menu.IsOpen = true;
+        }
+
+        private string ServerPage(string path)
+        {
+            if (Account == null) return null;
+            return Account.ServerUrl.TrimEnd('/') + path;
+        }
+
+        /// <summary>Text as shown in lists: trimmed. Emoji are kept (Segoe UI Emoji draws them).</summary>
+        internal static string Displayable(string text)
+        {
+            return string.IsNullOrEmpty(text) ? text : text.TrimEnd();
         }
 
         /// <summary>X hides to the notification area instead of closing (client behaviour).</summary>
@@ -152,6 +231,7 @@ namespace HearthLiveMessenger.App
 
         private async void OnSignInClick(object sender, RoutedEventArgs e)
         {
+            if (_busy && _signInCancellation != null) { _signInCancellation.Cancel(); return; }
             if (_busy || _signedIn) return;
             if (Account == null)
             {
@@ -167,7 +247,7 @@ namespace HearthLiveMessenger.App
                 return;
             }
 
-            var password = Password.Text ?? string.Empty;
+            var password = Password.Password ?? string.Empty;
             if (password.Length == 0)
             {
                 SetStatus("Type your password.", true);
@@ -301,12 +381,34 @@ namespace HearthLiveMessenger.App
             _contacts.RoomActivated += OnRoomActivated;
             _contacts.ContactMenuRequested += OnContactMenuRequested;
             _contacts.RoomMenuRequested += OnRoomMenuRequested;
+            _contacts.Settings = Settings;
+            _contacts.RequestAnswered += async (contact, accept) =>
+            {
+                try
+                {
+                    if (accept) await Account.Session.Api.AcceptContactAsync(contact.User.Id);
+                    else await Account.Session.Api.RemoveContactAsync(contact.User.Id);
+                    await LoadContactsAsync();
+                }
+                catch (Exception ex) { SignedInState.Text = "Could not answer the request: " + ex.Message; }
+            };
+            _contacts.JoinCallRequested += roomId =>
+            {
+                var room = FindRoom(roomId);
+                if (room != null) OpenCall(room, RoomTitle(room), false, null);
+            };
+            if (Account != null)
+            {
+                Account.Session.TypingChanged += (roomId, userId, typing) => Dispatcher.BeginInvoke(new Action(() => _contacts?.NoteTyping(userId, typing)));
+                Account.Session.CallStateChanged += state => Dispatcher.BeginInvoke(new Action(() => _contacts?.NoteCalls()));
+                Account.Session.CallEnded += roomId => Dispatcher.BeginInvoke(new Action(() => _contacts?.NoteCalls()));
+            }
             _contacts.SetFilter(Search.Text);
-            BuildModeStrip();
             _ = LoadContactsAsync();
             _ = LoadServerNewsAsync();
             _ = LoadAvatarAsync(user);
             StartIdleWatch();
+            if (_signInAs != PresenceStatus.Online) _ = SetPresenceAsync(_signInAs);
 
             SignInView.Visibility = Visibility.Collapsed;
             SignedInView.Visibility = Visibility.Visible;
@@ -433,6 +535,13 @@ namespace HearthLiveMessenger.App
             OpenCall(room, title, incoming: false, callerName: null);
         }
 
+        private string RoomTitle(Room room)
+        {
+            if (!room.IsDirect) return string.IsNullOrWhiteSpace(room.Name) ? "Group conversation" : room.Name;
+            var other = room.OtherMember(Account == null || Account.Me == null ? null : Account.Me.Id);
+            return other == null ? "Conversation" : string.IsNullOrWhiteSpace(other.DisplayName) ? other.Username : other.DisplayName;
+        }
+
         // ---------------------------------------------------------------- conversations
 
         private async void OnContactActivated(ContactListPresenter.Contact contact)
@@ -497,6 +606,7 @@ namespace HearthLiveMessenger.App
                 : user.StatusMessage;
             MyName.Text = _fullName;
             MyPersonalMessage.Text = _fullPersonalMessage;
+            _myTile.SetName(_fullName);
             ApplyMyStatus(user.Status);
 
             if (!string.Equals(_avatarPath, user.Avatar, StringComparison.Ordinal))
@@ -522,7 +632,7 @@ namespace HearthLiveMessenger.App
             _myStatus = status;
             Sounds.Muted = status == PresenceStatus.Busy;
             MyStatus.Text = "(" + StatusWord(status) + ")";
-            PositionHeaderStatus();
+            _myTile.SetStatus(status == PresenceStatus.Invisible ? PresenceStatus.Offline : status);
         }
 
         // ---------------------------------------------------------------- idle
@@ -574,64 +684,6 @@ namespace HearthLiveMessenger.App
         /// <summary>Right edge the header text and its arrows must stay inside (the header art is 294 wide).</summary>
         private const int HeaderTextRight = 286;
 
-        /// <summary>
-        /// Lays out "Name (Status) v" and "Personal message v": each arrow sits just after its text,
-        /// and text too long for the header is cut with an ellipsis so it never runs under the arrow.
-        /// </summary>
-        private void PositionHeaderStatus()
-        {
-            if (_positioningHeader) return;
-            _positioningHeader = true;
-            try
-            {
-                var statusWidth = TextWidth(MyStatus);
-                // name, 6 px gap, status, 5 px gap, 7 px arrow
-                var nameBudget = HeaderTextRight - 87 - 6 - statusWidth - 5 - 7;
-                FitText(MyName, _fullName, nameBudget);
-
-                var left = 87 + TextWidth(MyName) + 6;
-                if (left < 90) left = 90;
-                Canvas.SetLeft(MyStatus, left);
-                MyStatus.BackdropOriginX = left;
-                MyStatus.BackdropOriginY = 22;
-
-                var arrowLeft = left + statusWidth + 5;
-                Canvas.SetLeft(NameArrow, arrowLeft);
-                Canvas.SetLeft(NameMenuHit, left - 2);
-                NameMenuHit.Width = arrowLeft + 9 - (left - 2);
-
-                // personal message, 6 px gap, 5 px arrow
-                FitText(MyPersonalMessage, _fullPersonalMessage, HeaderTextRight - 86 - 6 - 5);
-                Canvas.SetLeft(PsmArrow, 86 + TextWidth(MyPersonalMessage) + 6);
-            }
-            finally
-            {
-                _positioningHeader = false;
-            }
-        }
-
-        private static int TextWidth(Rendering.GdiText text)
-        {
-            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            return (int)Math.Ceiling(text.DesiredSize.Width);
-        }
-
-        /// <summary>Shows <paramref name="full"/>, or as much of it as fits in <paramref name="budget"/> followed by "...".</summary>
-        private static void FitText(Rendering.GdiText text, string full, int budget)
-        {
-            full = full ?? string.Empty;
-            if (text.Text != full) text.Text = full;
-            if (TextWidth(text) <= budget || full.Length == 0) return;
-            int lo = 0, hi = full.Length;
-            while (lo < hi)
-            {
-                var mid = (lo + hi + 1) / 2;
-                text.Text = full.Substring(0, mid).TrimEnd() + "...";
-                if (TextWidth(text) <= budget) lo = mid; else hi = mid - 1;
-            }
-            text.Text = full.Substring(0, lo).TrimEnd() + "...";
-        }
-
         private async Task RefreshProfileAsync()
         {
             if (Account == null || !_signedIn) return;
@@ -650,7 +702,7 @@ namespace HearthLiveMessenger.App
         {
             if (Account == null || user == null || string.IsNullOrWhiteSpace(user.Avatar))
             {
-                MyAvatar.Visibility = Visibility.Collapsed;
+                _myTile.SetPicture(null);
                 return;
             }
 
@@ -663,16 +715,15 @@ namespace HearthLiveMessenger.App
                 var bitmap = await AvatarCache.GetAsync(Account.Session.Api, path).ConfigureAwait(true);
                 if (bitmap == null) return;
 
-                MyAvatar.Clip = new RectangleGeometry(new Rect(0, 0, 48, 48), 2, 2);
-                MyAvatar.Source = bitmap;
-                MyAvatar.Visibility = Visibility.Visible;
+                _myTile.SetPicture(bitmap);
             }
             catch (Exception ex)
             {
                 Debug.WriteLine("avatar: " + ex.Message);
-                MyAvatar.Visibility = Visibility.Collapsed;
+                _myTile.SetPicture(null);
             }
         }
+
         // ---------------------------------------------------------------- toasts
 
         private ToastWindow _toast;
@@ -910,9 +961,8 @@ namespace HearthLiveMessenger.App
                     return;
                 }
 
-                var lines = Wrap(motd.Trim(), 42, 2);
-                _news1 = lines.Length > 0 ? lines[0] : string.Empty;
-                _news2 = lines.Length > 1 ? lines[1] : string.Empty;
+                _news1 = motd.Trim();
+                _news2 = string.Empty;
                 InfoLine1.Text = _news1;
                 InfoLine2.Text = _news2;
                 _newsVisible = true;
@@ -924,36 +974,6 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        private static string[] Wrap(string text, int width, int maxLines)
-        {
-            var lines = new System.Collections.Generic.List<string>();
-            var current = string.Empty;
-            foreach (var word in text.Split(' '))
-            {
-                if (word.Length == 0) continue;
-                var candidate = current.Length == 0 ? word : current + " " + word;
-                if (candidate.Length <= width || current.Length == 0)
-                {
-                    current = candidate;
-                }
-                else
-                {
-                    lines.Add(current);
-                    current = word;
-                    if (lines.Count == maxLines) break;
-                }
-            }
-            if (lines.Count < maxLines && current.Length > 0) lines.Add(current);
-            if (lines.Count == maxLines && current.Length > 0 && lines[lines.Count - 1] != current)
-            {
-                // More text than fits: mark the last line.
-                var last = lines[lines.Count - 1];
-                if (last.Length > width - 3) last = last.Substring(0, width - 3);
-                lines[lines.Count - 1] = last + "...";
-            }
-            return lines.ToArray();
-        }
-
         /// <summary>Click the "Connected to…" line to clear it; Options › Appearance brings it back.</summary>
         private void OnConnectionLineClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
@@ -961,51 +981,10 @@ namespace HearthLiveMessenger.App
             UpdateSessionState();
         }
 
-        /// <summary>The bottom strip of the design: Contacts, Rooms, Calls and Archive, the open one highlighted.</summary>
-        private void BuildModeStrip()
-        {
-            ModeStrip.Children.Clear();
-            foreach (var name in new[] { "Contacts", "Rooms", "Calls", "Archive" })
-            {
-                var label = name;
-                var tab = new Border { Cursor = System.Windows.Input.Cursors.Hand, BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xE8, 0xF0)), BorderThickness = new Thickness(0, 1, 0, 0) };
-                var text = new TextBlock { Text = label, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 12, FontWeight = FontWeights.SemiBold };
-                tab.Child = text;
-                Action paint = () =>
-                {
-                    var on = _contacts.Mode == label;
-                    tab.Background = on ? (Brush)new LinearGradientBrush(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90) : Brushes.Transparent;
-                    text.Foreground = new SolidColorBrush(on ? Color.FromRgb(0x0A, 0x4A, 0x6B) : Color.FromRgb(0x35, 0x5A, 0x88));
-                };
-                paint(); 
-                tab.MouseLeftButtonDown += (s, e) => { _contacts.SetMode(label); foreach (Border b in ModeStrip.Children) b.Tag = null; RepaintModeStrip(); };
-                ModeStrip.Children.Add(tab);
-            }
-        }
-
-        private void RepaintModeStrip()
-        {
-            var names = new[] { "Contacts", "Rooms", "Calls", "Archive" };
-            for (var i = 0; i < ModeStrip.Children.Count; i++)
-            {
-                var tab = (Border)ModeStrip.Children[i];
-                var on = _contacts.Mode == names[i];
-                tab.Background = on ? (Brush)new LinearGradientBrush(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90) : Brushes.Transparent;
-                ((TextBlock)tab.Child).Foreground = new SolidColorBrush(on ? Color.FromRgb(0x0A, 0x4A, 0x6B) : Color.FromRgb(0x35, 0x5A, 0x88));
-            }
-        }
-
         private void ShowInfoBar(bool visible)
         {
             InfoBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-
-            // The list starts under the bar when it is shown, at the header when not.
-            // It lives in a Grid row (top 147 = header 127 + wash 20), so push it below
-            // the bar (bottom 165, +4 gap) with a margin and let the row size it as the
-            // window resizes. Hidden, it keeps its row top as before.
-            const double rowTop = 147;
-            ContactScroll.Margin = new Thickness(0, visible ? 169 - rowTop : 0, 0, 0);
-            ContactScroll.ClearValue(FrameworkElement.HeightProperty);
+            InfoLine2.Visibility = string.IsNullOrEmpty(InfoLine2.Text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void OnInfoBarClose(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -1059,11 +1038,11 @@ namespace HearthLiveMessenger.App
             switch (state)
             {
                 case RealtimeState.Open:
-                    text = "Connected to " + Account.Session.Api.BaseUri.Host;
+                    text = "Connected · " + Account.Session.Api.BaseUri.Host;
                     break;
                 case RealtimeState.Connecting:
                 case RealtimeState.Reconnecting:
-                    text = "Connecting...";
+                    text = "Connecting…";
                     break;
                 case RealtimeState.Closed:
                     text = "Disconnected. Trying again shortly.";
@@ -1073,9 +1052,9 @@ namespace HearthLiveMessenger.App
                     break;
             }
             SignedInState.Text = Infrastructure.LocalSettings.Current.HideConnection && state == RealtimeState.Open ? string.Empty : text;
-            SignedInDot.Source = Rendering.AppImages.Load(state == RealtimeState.Open || state == RealtimeState.Idle
-                ? "Assets/presence-online.png"
-                : state == RealtimeState.Closed ? "Assets/presence-offline.png" : "Assets/presence-away.png");
+            Hearth.HearthParts.SetPresence(ConnectionSquare, state == RealtimeState.Open || state == RealtimeState.Idle
+                ? PresenceStatus.Online
+                : state == RealtimeState.Closed ? PresenceStatus.Offline : PresenceStatus.Away);
         }
 
         /// <summary>While the socket is down the news bar explains why the list looks stale.</summary>
@@ -1104,40 +1083,24 @@ namespace HearthLiveMessenger.App
             ShowInfoBar(true);
         }
 
-        private void UpdateSearchCue()
-        {
-            SearchCue.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
-        {
-            UpdateSearchCue();
-            _contacts?.SetFilter(Search.Text);
-        }
-
         // ---------------------------------------------------------------- status menu
 
         private void OnStatusMenuClick(object sender, MouseButtonEventArgs e)
         {
             if (!_signedIn || Account == null) return;
-            e.Handled = true;
-            var anchor = sender as FrameworkElement;
-            var menu = new StatusMenuWindow();
-            // The menu drops from the header's left edge, under the name line, wherever the
-            // (moving) name arrow is. PointToScreen gives device pixels; Left/Top are DIPs.
-            var header = anchor != null ? anchor.Parent as FrameworkElement : null;
-            var source = header != null ? PresentationSource.FromVisual(header) : null;
-            if (header != null && source != null && source.CompositionTarget != null)
+            if (e != null) e.Handled = true;
+            // The status menu: a Hearth menu with each status's square, then Sign out.
+            var menu = new ContextMenu { PlacementTarget = StatusMenuHit, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            foreach (var choice in new[] { PresenceStatus.Online, PresenceStatus.Busy, PresenceStatus.Away, PresenceStatus.Invisible })
             {
-                var point = header.PointToScreen(new Point(-2, 36));
-                point = source.CompositionTarget.TransformFromDevice.Transform(point);
-                menu.Left = point.X;
-                menu.Top = point.Y;
+                var status = choice;
+                var item = Hearth.HearthParts.Item(StatusWord(status), async () => await SetPresenceAsync(status).ConfigureAwait(true));
+                item.Icon = Hearth.HearthParts.PresenceSquare(status == PresenceStatus.Invisible ? PresenceStatus.Offline : status);
+                menu.Items.Add(item);
             }
-
-            menu.PresenceChosen += async status => await SetPresenceAsync(status).ConfigureAwait(true);
-            menu.SignOutChosen += async () => await SignOutAndShowPanelAsync().ConfigureAwait(true);
-            menu.ShowDialog();
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Hearth.HearthParts.Item("Sign out", async () => await SignOutAndShowPanelAsync().ConfigureAwait(true)));
+            menu.IsOpen = true;
         }
 
         /// <summary>The client fades between the sign-in panel and the list.</summary>
@@ -1151,7 +1114,7 @@ namespace HearthLiveMessenger.App
         private void OnAddContactClick(object sender, MouseButtonEventArgs e)
         {
             if (Account == null) return;
-            e.Handled = true;
+            if (e != null) e.Handled = true;
 
             var dialog = new AddContactWindow(Account) { Owner = this };
             dialog.Added += () => _ = LoadContactsAsync();
@@ -1175,13 +1138,20 @@ namespace HearthLiveMessenger.App
             var send = new MenuItem { Header = "Send an instant message" };
             send.Click += (s, e) => OnContactActivated(contact);
             menu.Items.Add(send);
+            var settings = Settings ?? LocalSettings.Current;
+            var favorite = settings.IsFavorite(contact.User.Id);
+            menu.Items.Add(Hearth.HearthParts.Item(favorite ? "Remove from favorites" : "Add to favorites", () =>
+            {
+                settings.SetFavorite(contact.User.Id, !favorite);
+                _contacts?.Render();
+            }));
 
             menu.Items.Add(new Separator());
             var remove = new MenuItem { Header = "Remove contact" };
             remove.Click += async (s, e) =>
             {
                 if (!MessageDialog.Confirm(this, "Remove " + ContactName(contact) + " from your contacts?",
-                        "You can add them again later.", "Remove", "Cancel"))
+                        null, "Remove", "Cancel"))
                     return;
                 try
                 {
@@ -1234,10 +1204,11 @@ namespace HearthLiveMessenger.App
             menu.Items.Add(archive);
 
             var leave = new MenuItem { Header = "Leave group" };
+            leave.SetResourceReference(Control.ForegroundProperty, "H.Danger");
             leave.Click += async (s, e) =>
             {
                 if (!MessageDialog.Confirm(this, "Leave " + (string.IsNullOrWhiteSpace(room.Name) ? "this group" : room.Name) + "?",
-                        "You'll stop getting its messages unless someone adds you again.", "Leave", "Cancel"))
+                        null, "Leave", "Cancel"))
                     return;
                 try
                 {
@@ -1254,7 +1225,7 @@ namespace HearthLiveMessenger.App
         private void OnNewGroupClick(object sender, MouseButtonEventArgs e)
         {
             if (Account == null) return;
-            e.Handled = true;
+            if (e != null) e.Handled = true;
 
             var dialog = new NewGroupWindow(Account) { Owner = this };
             dialog.Created += room =>
@@ -1374,9 +1345,8 @@ namespace HearthLiveMessenger.App
             // Progress text gets moving dots and a way out; failures stop both.
             if (busy && status != null) StartProgressDots(status);
             else StopProgressDots();
-            SignInCancel.Visibility = busy && _signInCancellation != null && !_signedIn
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            // While signing in, the Sign in button is the way out.
+            SignInButton.Content = busy && _signInCancellation != null && !_signedIn ? "Cancel" : "Sign in";
         }
 
         private System.Windows.Threading.DispatcherTimer _dots;
@@ -1403,12 +1373,6 @@ namespace HearthLiveMessenger.App
             _dots = null;
         }
 
-        private void OnCancelSignInClick(object sender, MouseButtonEventArgs e)
-        {
-            try { _signInCancellation?.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }
-
         private void SetStatus(string message, bool isError)
         {
             if (string.IsNullOrEmpty(message))
@@ -1427,16 +1391,8 @@ namespace HearthLiveMessenger.App
 
             StopProgressDots();
             SignInStatus.Text = message;
-            SignInStatus.Foreground = isError
-                ? new SolidColorBrush(Color.FromRgb(0xB0, 0x2A, 0x2A))
-                : new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
-            SignInStatusPanel.Background = isError
-                ? new SolidColorBrush(Color.FromRgb(0xFF, 0xF4, 0xF2))
-                : Brushes.Transparent;
-            SignInStatusPanel.BorderBrush = isError
-                ? new SolidColorBrush(Color.FromRgb(0xE8, 0xBC, 0xB4))
-                : Brushes.Transparent;
-            SignInStatusPanel.Visibility = Visibility.Visible;
+            SignInStatus.SetResourceReference(TextBlock.ForegroundProperty, isError ? "H.Danger" : "H.TextSoft");
+            SignInStatus.Visibility = Visibility.Visible;
         }
 
         private System.Windows.Threading.DispatcherTimer _noticeTimer;
@@ -1444,9 +1400,8 @@ namespace HearthLiveMessenger.App
         /// <summary>A short-lived message in the news bar; the bar returns to its usual content after.</summary>
         private void ShowNotice(string message)
         {
-            var lines = Wrap(message.Trim(), 42, 2);
-            InfoLine1.Text = lines.Length > 0 ? lines[0] : string.Empty;
-            InfoLine2.Text = lines.Length > 1 ? lines[1] : string.Empty;
+            InfoLine1.Text = message.Trim();
+            InfoLine2.Text = string.Empty;
             ShowInfoBar(true);
 
             _noticeTimer?.Stop();
@@ -1464,7 +1419,7 @@ namespace HearthLiveMessenger.App
         {
             StopProgressDots();
             SignInStatus.Text = string.Empty;
-            SignInStatusPanel.Visibility = Visibility.Collapsed;
+            SignInStatus.Visibility = Visibility.Collapsed;
         }
 
         private static string Describe(Exception ex)
@@ -1536,16 +1491,9 @@ namespace HearthLiveMessenger.App
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SetForegroundWindow(IntPtr handle);
 
-        private void OnSignUpClick(object sender, MouseButtonEventArgs e) { Open("https://signup.live.com/"); }
-
-        private void OnForgotPasswordClick(object sender, MouseButtonEventArgs e) { Open("https://account.live.com/password/reset"); }
-
-        private void OnPrivacyClick(object sender, MouseButtonEventArgs e) { Open("https://privacy.microsoft.com/"); }
-
-        private void OnServerStatusClick(object sender, MouseButtonEventArgs e) { Open("https://status.live.com/"); }
-
-        private static void Open(string url)
+        internal static void Open(string url)
         {
+            if (string.IsNullOrEmpty(url)) return;
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
             catch (Exception ex) { Debug.WriteLine(ex.Message); }
         }

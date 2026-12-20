@@ -56,6 +56,7 @@ namespace HearthLiveMessenger.App
 
             _settings = LocalSettings.Load();
             Sounds.Enabled = _settings.SoundsEnabled;
+            Hearth.HearthResources.ApplyFrom(_settings);
             Rendering.DpiArt.Register();
 
             _account = CreateAccount();
@@ -196,6 +197,9 @@ namespace HearthLiveMessenger.App
             if (_window == null) return;
             _window.ShowFromTray();
         }
+
+        /// <summary>Exit from the main menu: the same path as the tray's Exit.</summary>
+        public void RequestExit() { ExitApplication(); }
 
         private void ExitApplication()
         {

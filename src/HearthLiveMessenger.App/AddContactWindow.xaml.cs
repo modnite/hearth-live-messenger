@@ -23,19 +23,24 @@ namespace HearthLiveMessenger.App
         /// <summary>Raised after the server accepted the request.</summary>
         public event Action Added;
 
+        private void Say(string text, bool error)
+        {
+            StatusText.Text = text;
+            StatusText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, error ? "H.Danger" : "H.TextSoft");
+            StatusText.Visibility = Visibility.Visible;
+        }
+
         private async void OnAdd(object sender, RoutedEventArgs e)
         {
             var text = (Address.Text ?? string.Empty).Trim();
             if (text.Length == 0)
             {
-                StatusText.Text = "Type a username or friend code.";
                 Address.Focus();
                 return;
             }
 
             AddButton.IsEnabled = false;
-            StatusText.Foreground = System.Windows.Media.Color.FromRgb(0x33, 0x33, 0x33);
-            StatusText.Text = "Sending...";
+            Say("Sending…", false);
 
             try
             {
@@ -44,19 +49,17 @@ namespace HearthLiveMessenger.App
                     username: looksLikeCode ? null : text,
                     code: looksLikeCode ? text : null);
 
-                StatusText.Text = "Request sent.";
+                Say("Request sent.", false);
                 Added?.Invoke();
                 Address.Clear();
             }
             catch (HearthException ex)
             {
-                StatusText.Foreground = System.Windows.Media.Color.FromRgb(0xC0, 0x35, 0x35);
-                StatusText.Text = ex.Message;
+                Say(ex.Message, true);
             }
             catch (Exception ex)
             {
-                StatusText.Foreground = System.Windows.Media.Color.FromRgb(0xC0, 0x35, 0x35);
-                StatusText.Text = "Could not send the request: " + ex.Message;
+                Say("Could not send the request: " + ex.Message, true);
             }
             finally
             {

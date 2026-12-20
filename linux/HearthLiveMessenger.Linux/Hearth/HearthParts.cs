@@ -192,6 +192,8 @@ namespace HearthLiveMessenger.App.Hearth
                 _ring.Padding = new Thickness(3);
                 _ring.Res(Border.BackgroundProperty, _online ? "Online" : "Offline");
                 _ring.CornerRadius = new CornerRadius(8);
+                _ring.BoxShadow = BoxShadows.Parse("0 1 4 0 #4D000000");
+                _clip.Width = _clip.Height = _image.Width = _image.Height = _size;
                 _clip.CornerRadius = new CornerRadius(5);
                 _shine.IsVisible = true;
                 _square.IsVisible = false;

@@ -5,8 +5,8 @@ using System.Windows.Threading;
 namespace HearthLiveMessenger.App
 {
     /// <summary>
-    /// The client's notification popup: the baked plate with a live sender line and
-    /// message, sliding in above the taskbar and fading out on its own.
+    /// The notification popup: a Hearth sky card with the sender and message,
+    /// sliding in above the taskbar and fading out on its own.
     /// </summary>
     public partial class ToastWindow : Window
     {
@@ -15,6 +15,8 @@ namespace HearthLiveMessenger.App
         public ToastWindow()
         {
             InitializeComponent();
+            AppIcon.Source = Rendering.AppImages.Load("Assets/hearth/app-icon-256.png");
+            CloseHit.Child = Hearth.HearthParts.Glyph(Hearth.HearthParts.Glyphs.Close, 12, "TextSoft");
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
             _timer.Tick += (s, e) => Close();
@@ -27,7 +29,7 @@ namespace HearthLiveMessenger.App
             SenderLine.Text = sender;
             MessageLine.Text = message;
 
-            // Rise from just below the resting place into it; the plate starts
+            // Rise from just below the resting place into it; the card starts
             // 28 px low and eases up, as the client's popup does.
             var area = SystemParameters.WorkArea;
             var restTop = area.Bottom - Height - 8;
