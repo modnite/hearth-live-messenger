@@ -15,7 +15,7 @@ use crate::e2ee::{E2ee, E2eeKeyStore};
 use crate::error::{Error, Result};
 use crate::history;
 use crate::message_store::MessageStore;
-use crate::models::{presence, Attachment, CallState, CallToken, HearthUser, Message, RememberedDevice, Room};
+use crate::models::{presence, Attachment, CallState, CallToken, HearthUser, Message, ReadState, RememberedDevice, Room};
 use crate::realtime::{ConnectionState, Realtime, RealtimeEvent, RealtimeOptions};
 use crate::stickers::StickerService;
 
@@ -208,6 +208,30 @@ impl Session {
     /// Everything the server returned, including archived chats.
     pub fn rooms(&self) -> Vec<Room> {
         self.inner.state.lock().rooms.clone()
+    }
+
+    /// Keep a chat's list line current: its newest message, and one more unread when it came from someone else.
+    fn note_last_message(&self, m: &Message) {
+        let mut st = self.inner.state.lock();
+        let me = st.me.as_ref().and_then(|u| u.id.clone()).or_else(|| self.inner.api.me().and_then(|u| u.id));
+        let room = m.room_id.clone().unwrap_or_default();
+        if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room.as_str())) {
+            let newer = r.last_message.as_ref().map(|lm| lm.created_at <= m.created_at).unwrap_or(true);
+            if newer {
+                let fresh = r.last_message.as_ref().and_then(|lm| lm.id.clone()) != m.id;
+                r.last_message = Some(Box::new(m.clone()));
+                if fresh && m.user_id.is_some() && m.user_id != me {
+                    r.unread += 1;
+                }
+            }
+        }
+    }
+
+    /// This person has read the chat (it is open and in front): no unread count in the list.
+    pub fn note_read(&self, room_id: &str) {
+        if let Some(r) = self.inner.state.lock().rooms.iter_mut().find(|r| r.id.as_deref() == Some(room_id)) {
+            r.unread = 0;
+        }
     }
 
     pub fn visible_rooms(&self) -> Vec<Room> {
@@ -587,6 +611,7 @@ impl Session {
                 self.unseal(&mut m);
                 let room = opt(&m.room_id);
                 if self.with_store(&room, |s| s.add_or_update(m.clone())) {
+                    self.note_last_message(&m);
                     self.emit(SessionEvent::MessageAdded(m));
                 }
             }
@@ -597,11 +622,48 @@ impl Session {
                 self.emit(SessionEvent::MessageUpdated(m));
             }
             RealtimeEvent::MessageDeleted { room_id: Some(room_id), id: Some(id) } if !room_id.is_empty() && !id.is_empty() => {
-                self.with_store(&room_id, |s| s.remove(&id));
-                self.emit(SessionEvent::MessageRemoved { room_id, message_id: id });
+                // Deleted messages stay in the transcript as "This message was deleted." (as on Android).
+                let now = chrono::Utc::now().timestamp_millis();
+                let kept = self.with_store(&room_id, |s| {
+                    s.find_mut(&id).map(|m| {
+                        m.deleted_at = Some(now);
+                        m.body = None;
+                        m.attachments = None;
+                        m.reactions = None;
+                        m.clone()
+                    })
+                });
+                {
+                    let mut st = self.inner.state.lock();
+                    if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room_id.as_str())) {
+                        if let Some(lm) = r.last_message.as_mut().filter(|lm| lm.id.as_deref() == Some(id.as_str())) {
+                            lm.deleted_at = Some(now);
+                            lm.body = None;
+                            lm.attachments = None;
+                        }
+                    }
+                }
+                match kept {
+                    Some(m) => self.emit(SessionEvent::MessageUpdated(m)),
+                    None => self.emit(SessionEvent::MessageRemoved { room_id, message_id: id }),
+                }
             }
             RealtimeEvent::Pins { room_id, pinned } => self.emit(SessionEvent::PinsChanged { room_id: opt(&room_id), pinned }),
-            RealtimeEvent::Read { room_id, user_id, at } => self.emit(SessionEvent::ReadChanged { room_id: opt(&room_id), user_id: opt(&user_id), at: at.unwrap_or(0) }),
+            RealtimeEvent::Read { room_id, user_id, at } => {
+                let (room_id, user_id, at) = (opt(&room_id), opt(&user_id), at.unwrap_or(0));
+                {
+                    // keep the room's read marks current, so ✓✓ shows without a reload
+                    let mut st = self.inner.state.lock();
+                    if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room_id.as_str())) {
+                        let reads = r.reads.get_or_insert_with(Vec::new);
+                        match reads.iter_mut().find(|x| x.user_id.as_deref() == Some(user_id.as_str())) {
+                            Some(x) => x.last_read_at = x.last_read_at.max(at),
+                            None => reads.push(ReadState { user_id: Some(user_id.clone()), last_read_at: at }),
+                        }
+                    }
+                }
+                self.emit(SessionEvent::ReadChanged { room_id, user_id, at })
+            }
             RealtimeEvent::Typing { room_id, user_id, typing } => {
                 self.emit(SessionEvent::TypingChanged { room_id: opt(&room_id), user_id: opt(&user_id), typing: typing.unwrap_or(false) })
             }
