@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## 1.20.8 (20 Dec)
+- Call voices play with less delay. The phone no longer lets its voice buffer grow to a second when Wi-Fi hands packets over in clumps: it holds back at most half a second and catches up quickly, playback uses the fast low-latency audio path, and Wi-Fi stays out of power-save while a call is up.
+
 ## 1.20.7 (20 Dec)
 - Show on a pinned message works again when the message is older than what is loaded: the chat fetches back to it, scrolls there and lights it up. The same goes for "Show original" on a reply and for search hits.
 
