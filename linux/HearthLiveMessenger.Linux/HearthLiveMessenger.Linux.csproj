@@ -35,6 +35,7 @@
     <Compile Include="../../src/HearthLiveMessenger.App/Rendering/EmoticonTable.cs" Link="Shared/EmoticonTable.cs" />
     <Compile Include="../../src/HearthLiveMessenger.App/Infrastructure/AppOptions.cs" Link="Shared/AppOptions.cs" />
     <Compile Include="../../src/HearthLiveMessenger.App/Infrastructure/LocalSettings.cs" Link="Shared/LocalSettings.cs" />
+    <Compile Include="../../src/HearthLiveMessenger.App/Hearth/HearthPalette.cs" Link="Shared/HearthPalette.cs" />
   </ItemGroup>
 
   <!-- The Windows client's art, emoticons and icon, embedded at the same paths. -->
@@ -44,6 +45,7 @@
     <AvaloniaResource Include="../../src/HearthLiveMessenger.App/Assets/app.ico" Link="Assets/app.ico" />
     <AvaloniaResource Include="Assets/fonts/*.ttf" />
     <AvaloniaResource Include="Assets/*.png" />
+    <AvaloniaResource Include="../../src/HearthLiveMessenger.App/Assets/hearth/*" Link="Assets/hearth/%(Filename)%(Extension)" />
     <!-- Vector redraws of the shared art; AppImages prefers them over the PNGs. -->
     <AvaloniaResource Include="../../src/HearthLiveMessenger.App/Assets/svg/**/*.svg" Link="Assets/svg/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Sounds are played by the desktop's sound server from disk. -->

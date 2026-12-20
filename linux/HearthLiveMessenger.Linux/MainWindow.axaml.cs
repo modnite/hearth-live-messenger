@@ -43,7 +43,6 @@ namespace HearthLiveMessenger.App
             InitializeComponent();
 
             Opened += (s, e) => { if (!_signedIn) Username.Focus(); };
-            MyName.LayoutUpdated += (s, e) => PositionHeaderStatus();
 
             Activated += async (s, e) =>
             {
@@ -52,30 +51,41 @@ namespace HearthLiveMessenger.App
                 await RefreshProfileAsync();
             };
 
-            Username.TextChanged += (s, e) => UsernameCue.IsVisible = string.IsNullOrEmpty(Username.Text);
-            Password.TextChanged += (s, e) => PasswordCue.IsVisible = string.IsNullOrEmpty(Password.Text);
-            Search.TextChanged += (s, e) => { UpdateSearchCue(); _contacts?.SetFilter(Search.Text); };
+            _signInTile = new Hearth.FramedTile(64);
+            _signInTile.SetName("H");
+            var icon = new Avalonia.Media.Imaging.Bitmap(Avalonia.Platform.AssetLoader.Open(new Uri("avares://hearth-live-messenger/Assets/hearth/app-icon-256.png")));
+            _signInTile.SetPicture(icon);
+            _signInTile.SetStatus(PresenceStatus.Offline);
+            SignInTileHost.Child = _signInTile;
+            Username.TextChanged += (s, e) =>
+            {
+                var typed = !string.IsNullOrWhiteSpace(Username.Text);
+                _signInTile.SetName(typed ? Username.Text : "H");
+                _signInTile.SetPicture(typed ? null : icon);
+            };
+            _myTile = new Hearth.FramedTile(52);
+            MyTileHost.Child = _myTile;
+            Search.TextChanged += (s, e) => { _contacts?.SetFilter(Search.Text); };
             Search.KeyDown += (s, e) => { if (e.Key == Key.Escape) Search.Text = string.Empty; };
-            UpdateSearchCue();
 
             RememberMe.IsCheckedChanged += (s, e) => SyncChecks(RememberMe);
             RememberPassword.IsCheckedChanged += (s, e) => SyncChecks(RememberPassword);
             SignInAutomatically.IsCheckedChanged += (s, e) => SyncChecks(SignInAutomatically);
-            // The labels toggle their boxes, as in the client.
-            Toggle(RememberMeLabel, RememberMe);
-            Toggle(RememberPasswordLabel, RememberPassword);
-            Toggle(SignInAutomaticallyLabel, SignInAutomatically);
 
             SignInButton.Click += OnSignInClick;
-            Click(SignUpLink, () => Open(ServerPage("/")));
+            SignUpLink.Click += (s, e) => Open(ServerPage("/"));
+            SignInAsButton.Click += (s, e) => OnSignInAsClick();
             Click(ForgotLink, () => Open(ServerPage("/")));
             Click(PrivacyLink, () => Open(ServerPage("/")));
             Click(ServerStatusLink, () => Open(ServerPage("/api/health")));
-            Click(InfoBarClose, () => { _newsDismissed = true; ShowInfoBar(false); });
+            InfoBarClose.Click += (s, e) => { _newsDismissed = true; ShowInfoBar(false); };
             Click(StatusMenuHit, OnStatusMenuClick);
-            Click(AddContactHit, OnAddContactClick);
-            Click(NewGroupHit, OnNewGroupClick);
+            Click(MyTileHost, () => ShowOptions());
+            AddContactHit.Click += (s, e) => OnAddContactClick();
+            NewGroupHit.Click += (s, e) => OnNewGroupClick();
+            MainMenuButton.Click += (s, e) => OnMainMenuClick();
             Click(PersonalMessageHit, () => ShowOptions());
+            Hearth.HearthResources.Changed += () => { if (_contacts != null) _ = LoadContactsAsync(); };
         }
 
         public bool TrayEnabled { get; set; } = true;
@@ -84,7 +94,11 @@ namespace HearthLiveMessenger.App
         public bool IsSignedIn { get { return _signedIn; } }
         public string NewsOverride { get; set; }
         public string ToastPreview { get; set; }
-        public LocalSettings Settings { get; set; }
+        private LocalSettings _settingsRef;
+        public LocalSettings Settings { get { return _settingsRef; } set { _settingsRef = value; SharedSettings = value; } }
+
+        /// <summary>The signed-in settings, for windows that only need to read a switch.</summary>
+        internal static LocalSettings SharedSettings { get; private set; }
         public bool OpenOptionsOnSignIn { get; set; }
         public string AttachPath { get; set; }
 
@@ -98,10 +112,48 @@ namespace HearthLiveMessenger.App
             };
         }
 
-        private static void Toggle(Control label, CheckBox box)
+        private Hearth.FramedTile _signInTile;
+        private Hearth.FramedTile _myTile;
+        private string _signInAs = PresenceStatus.Online;
+
+        private void OnSignInAsClick()
         {
-            label.Cursor = new Cursor(StandardCursorType.Hand);
-            Click(label, () => { if (box.IsEnabled) box.IsChecked = box.IsChecked != true; });
+            var menu = new ContextMenu();
+            foreach (var choice in new[] { PresenceStatus.Online, PresenceStatus.Busy, PresenceStatus.Away, PresenceStatus.Invisible })
+            {
+                var status = choice;
+                var item = new MenuItem { Header = StatusWord(status) };
+                item.Click += (s, e) =>
+                {
+                    _signInAs = status;
+                    SignInAsText.Text = StatusWord(status);
+                    Hearth.HearthParts.SetPresence(SignInAsSquare, status == PresenceStatus.Invisible ? PresenceStatus.Offline : status);
+                };
+                menu.Items.Add(item);
+            }
+            menu.Open(SignInAsButton);
+        }
+
+        private void OnMainMenuClick()
+        {
+            var menu = new ContextMenu();
+            var options = new MenuItem { Header = "Options..." };
+            options.Click += (s, e) => ShowOptions();
+            var add = new MenuItem { Header = "Add a contact..." };
+            add.Click += (s, e) => OnAddContactClick();
+            var group = new MenuItem { Header = "New group..." };
+            group.Click += (s, e) => OnNewGroupClick();
+            var signOut = new MenuItem { Header = "Sign out" };
+            signOut.Click += async (s, e) => await SignOutAndShowPanelAsync();
+            var exit = new MenuItem { Header = "Exit" };
+            exit.Click += (s, e) => { CloseForExit(); (Avalonia.Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Shutdown(); };
+            menu.Items.Add(options);
+            menu.Items.Add(add);
+            menu.Items.Add(group);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(signOut);
+            menu.Items.Add(exit);
+            menu.Open(MainMenuButton);
         }
 
         // ---------------------------------------------------------------- startup
@@ -261,10 +313,23 @@ namespace HearthLiveMessenger.App
             _contacts.RoomActivated += OnRoomActivated;
             _contacts.ContactMenuRequested += OnContactMenuRequested;
             _contacts.RoomMenuRequested += OnRoomMenuRequested;
+            _contacts.Settings = Settings;
+            _contacts.RequestAnswered += async (contact, accept) =>
+            {
+                try
+                {
+                    if (accept) await Account.Session.Api.AcceptContactAsync(contact.User.Id);
+                    else await Account.Session.Api.RemoveContactAsync(contact.User.Id);
+                    await LoadContactsAsync();
+                }
+                catch (Exception ex) { SignedInState.Text = "Could not answer the request: " + ex.Message; }
+            };
+            if (Account != null) Account.Session.TypingChanged += (roomId, userId, typing) => Dispatcher.UIThread.Post(() => _contacts?.NoteTyping(userId, typing));
             _contacts.SetFilter(Search.Text);
             _ = LoadContactsAsync();
             _ = LoadServerNewsAsync();
             _ = LoadAvatarAsync(user);
+            if (_signInAs != PresenceStatus.Online) _ = SetPresenceAsync(_signInAs);
 
             SignInView.IsVisible = false;
             SignedInView.IsVisible = true;
@@ -392,7 +457,8 @@ namespace HearthLiveMessenger.App
                 ? "Share a quick message"
                 : Displayable(user.StatusMessage);
             MyStatus.Text = "(" + StatusWord(user.Status) + ")";
-            PositionHeaderStatus();
+            _myTile.SetName(MyName.Text);
+            _myTile.SetStatus(user.Status == PresenceStatus.Invisible ? PresenceStatus.Offline : user.Status);
 
             if (!string.Equals(_avatarPath, user.Avatar, StringComparison.Ordinal))
             {
@@ -408,20 +474,6 @@ namespace HearthLiveMessenger.App
             if (status == PresenceStatus.Away) return "Away";
             if (status == PresenceStatus.Invisible) return "Appear offline";
             return "Offline";
-        }
-
-        private double _lastNameWidth = -1;
-
-        private void PositionHeaderStatus()
-        {
-            var width = MyName.Bounds.Width;
-            if (Math.Abs(width - _lastNameWidth) < 0.5) return;
-            _lastNameWidth = width;
-            var left = 87 + (width > 0 ? (int)Math.Ceiling(width) : 0) + 6;
-            if (left < 90) left = 90;
-            Canvas.SetLeft(MyStatus, left);
-            // The dropdown chevron follows the status, but never leaves the header art.
-            Canvas.SetLeft(MyStatusChevron, Math.Min(272, Math.Max(250, left + MyStatus.Bounds.Width + 6)));
         }
 
         private async Task RefreshProfileAsync()
@@ -441,20 +493,19 @@ namespace HearthLiveMessenger.App
         {
             if (Account == null || user == null || string.IsNullOrWhiteSpace(user.Avatar))
             {
-                MyAvatarClip.IsVisible = false;
+                _myTile.SetPicture(null);
                 return;
             }
             try
             {
                 var bitmap = await AvatarCache.GetAsync(Account.Session.Api, user.Avatar);
                 if (bitmap == null) return;
-                MyAvatar.Source = bitmap;
-                MyAvatarClip.IsVisible = true;
+                _myTile.SetPicture(bitmap);
             }
             catch (Exception ex)
             {
                 Log.Write("avatar: " + ex.Message);
-                MyAvatarClip.IsVisible = false;
+                _myTile.SetPicture(null);
             }
         }
 
@@ -462,6 +513,7 @@ namespace HearthLiveMessenger.App
 
         private void OnMessageForToast(Message message)
         {
+            if (SharedSettings != null && !SharedSettings.Toasts) return;
             Dispatcher.UIThread.Post(() =>
             {
                 try { HandleMessageForToast(message); }
@@ -613,6 +665,7 @@ namespace HearthLiveMessenger.App
                 if (user != null) ApplyProfileToHeader(user);
                 if (Settings != null) TrayEnabled = Settings.CloseToTray;
             };
+            dialog.SignOutChosen += async () => await SignOutAndShowPanelAsync();
             dialog.ShowDialog(this);
         }
 
@@ -719,12 +772,14 @@ namespace HearthLiveMessenger.App
             UpdateConnectionBanner(state);
             switch (state)
             {
-                case RealtimeState.Open: SignedInState.Text = "Connected."; break;
+                case RealtimeState.Open: SignedInState.Text = "Connected · " + ServerHost(); break;
                 case RealtimeState.Connecting:
-                case RealtimeState.Reconnecting: SignedInState.Text = "Connecting..."; break;
-                case RealtimeState.Closed: SignedInState.Text = "Disconnected."; break;
-                default: SignedInState.Text = "Signed in."; break;
+                case RealtimeState.Reconnecting: SignedInState.Text = "Connecting to " + ServerHost() + "..."; break;
+                case RealtimeState.Closed: SignedInState.Text = "Disconnected"; break;
+                default: SignedInState.Text = "Signed in"; break;
             }
+            Hearth.HearthParts.SetPresence(ConnectionSquare, state == RealtimeState.Open ? PresenceStatus.Online
+                : state == RealtimeState.Closed ? PresenceStatus.Busy : PresenceStatus.Away);
         }
 
         private void UpdateConnectionBanner(RealtimeState state)
@@ -752,9 +807,9 @@ namespace HearthLiveMessenger.App
             ShowInfoBar(true);
         }
 
-        private void UpdateSearchCue()
+        private string ServerHost()
         {
-            SearchCue.IsVisible = string.IsNullOrEmpty(Search.Text);
+            try { return Account.Session.Api.BaseUri.Host; } catch { return "server"; }
         }
 
         // ---------------------------------------------------------------- status menu
@@ -814,6 +869,14 @@ namespace HearthLiveMessenger.App
                     catch (Exception ex) { SignedInState.Text = "Could not accept: " + ex.Message; }
                 };
                 menu.Items.Add(accept);
+            }
+
+            if (!contact.IsIncomingRequest && Settings != null)
+            {
+                var isFavorite = Settings.IsFavorite(contact.User.Id);
+                var favorite = new MenuItem { Header = isFavorite ? "Remove from Favorites" : "Add to Favorites" };
+                favorite.Click += (s, e) => { Settings.SetFavorite(contact.User.Id, !isFavorite); _contacts?.Render(); };
+                menu.Items.Add(favorite);
             }
 
             menu.Items.Add(new Separator());
@@ -902,8 +965,7 @@ namespace HearthLiveMessenger.App
                 await Account.Session.SetPresenceAsync(status, me == null ? string.Empty : me.StatusMessage ?? string.Empty);
                 if (me != null) me.Status = status;
                 MyStatus.Text = "(" + StatusWord(status) + ")";
-                _lastNameWidth = -1;
-                PositionHeaderStatus();
+                _myTile.SetStatus(status == PresenceStatus.Invisible ? PresenceStatus.Offline : status);
             }
             catch (Exception ex)
             {
@@ -1010,9 +1072,7 @@ namespace HearthLiveMessenger.App
                 return;
             }
             SignInStatus.Text = message;
-            SignInStatus.Foreground = isError
-                ? new SolidColorBrush(Color.FromRgb(0xC0, 0x35, 0x35))
-                : new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
+            SignInStatus.Foreground = Hearth.HearthResources.Brush(isError ? "Danger" : "Text");
             SignInStatus.IsVisible = true;
         }
 

@@ -6,6 +6,8 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using HearthLiveMessenger.App.Hearth;
+using HearthLiveMessenger.App.Infrastructure;
 using HearthLiveMessenger.App.Rendering;
 
 namespace HearthLiveMessenger.App
@@ -23,8 +25,8 @@ namespace HearthLiveMessenger.App
 
         public ToastWindow()
         {
-            Width = 219;
-            Height = 134;
+            Width = 280;
+            Height = 124;
             SystemDecorations = SystemDecorations.None;
             CanResize = false;
             ShowActivated = false;
@@ -36,62 +38,39 @@ namespace HearthLiveMessenger.App
             Title = "Hearth Live Messenger";
 
             var root = new Grid { Cursor = new Cursor(StandardCursorType.Hand), Background = Brushes.Transparent };
-            root.Children.Add(new Image
+            var card = new Border
             {
-                // The plate with its baked caption painted out; the name is drawn live.
-                Source = AppImages.Load("Assets/toast-plate-blank.png"),
-                Width = 219,
-                Height = 134,
-                Stretch = Stretch.None,
-            });
-            root.Children.Add(new WlmText
-            {
-                Text = "Hearth Live Messenger",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(39, 18, 0, 0),
-            });
-
-            _sender = new TextBlock
-            {
-                Margin = new Thickness(14, 56, 14, 0),
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)),
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(6),
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 12),
+                BoxShadow = BoxShadows.Parse("0 2 8 0 #40000000"),
             };
-            _message = new TextBlock
-            {
-                Margin = new Thickness(14, 72, 14, 0),
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)),
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 38,
-                VerticalAlignment = VerticalAlignment.Top,
-            };
-            root.Children.Add(_sender);
-            root.Children.Add(_message);
-
-            var close = new Rectangle
-            {
-                Width = 18,
-                Height = 18,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 10, 10, 0),
-                Fill = Brushes.Transparent,
-            };
-            close.PointerReleased += (s, e) =>
+            card.Res(Border.BackgroundProperty, "SkyBand");
+            card.Res(Border.BorderBrushProperty, "Line");
+            var stack = new StackPanel { Spacing = 6 };
+            var caption = new DockPanel();
+            var icon = new Image { Source = AppImages.Load("Assets/hearth/app-icon-256.png"), Width = 16, Height = 16, Margin = new Thickness(0, 0, 7, 0) };
+            var close = HearthParts.Glyph(HearthParts.Glyphs.Close, 12, "TextSoft");
+            var closeHit = new Border { Child = close, Background = Brushes.Transparent, Padding = new Thickness(4) };
+            closeHit.PointerReleased += (s, e) =>
             {
                 e.Handled = true;
                 Close();
             };
-            root.Children.Add(close);
+            DockPanel.SetDock(icon, Dock.Left);
+            DockPanel.SetDock(closeHit, Dock.Right);
+            caption.Children.Add(icon);
+            caption.Children.Add(closeHit);
+            caption.Children.Add(HearthParts.Text("Hearth Live Messenger", 11.5, "TextSoft"));
+            _sender = HearthParts.Text(string.Empty, 13, "Text", bold: true);
+            _message = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 36 };
+            _message.Res(TextBlock.ForegroundProperty, "Text");
+            stack.Children.Add(caption);
+            stack.Children.Add(_sender);
+            stack.Children.Add(_message);
+            card.Child = stack;
+            root.Children.Add(card);
             root.PointerReleased += (s, e) =>
             {
                 if (e.Handled) return;

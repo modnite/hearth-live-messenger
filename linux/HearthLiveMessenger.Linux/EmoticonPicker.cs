@@ -24,6 +24,36 @@ namespace HearthLiveMessenger.App
             return files;
         }
 
+        /// <summary>The Emoji tab of the drawer: a plain grid of glow-on-hover cells.</summary>
+        public static Control Grid(Action<string> onChosen)
+        {
+            var grid = new WrapPanel { Margin = new Thickness(6, 4, 2, 4) };
+            for (var i = 0; i < Files.Length; i++)
+            {
+                var index = i;
+                var image = Image(Files[i]);
+                var cell = new Border
+                {
+                    Width = 40,
+                    Height = 38,
+                    CornerRadius = new CornerRadius(8),
+                    Background = Brushes.Transparent,
+                    Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                    Child = image == null ? null : new Image { Source = image, Width = 24, Height = 24 },
+                };
+                ToolTip.SetTip(cell, EmoticonTable.CodeAt(i));
+                cell.PointerEntered += (s, e) => cell.Background = Hearth.HearthResources.Brush("Glow");
+                cell.PointerExited += (s, e) => cell.Background = Brushes.Transparent;
+                cell.PointerReleased += (s, e) =>
+                {
+                    e.Handled = true;
+                    onChosen?.Invoke(EmoticonTable.CodeAt(index));
+                };
+                grid.Children.Add(cell);
+            }
+            return grid;
+        }
+
         public static Control Build(Action<string> onChosen)
         {
             var panel = new StackPanel { Margin = new Thickness(8) };

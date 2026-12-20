@@ -35,14 +35,14 @@ namespace HearthLiveMessenger.App
             }
 
             AddButton.IsEnabled = false;
-            SetStatus("Sending...", false);
+            SetStatus("Sending…", false);
             try
             {
                 var looksLikeCode = text.IndexOf('-') > 0 && text.IndexOf('@') < 0;
                 await _account.Session.Api.AddContactAsync(
                     username: looksLikeCode ? null : text,
                     code: looksLikeCode ? text : null);
-                SetStatus("Request sent.", false);
+                SetStatus("Request sent", false);
                 Added?.Invoke();
                 Address.Text = string.Empty;
             }
@@ -62,8 +62,9 @@ namespace HearthLiveMessenger.App
 
         private void SetStatus(string text, bool error)
         {
-            StatusText.Foreground = new SolidColorBrush(error ? Color.FromRgb(0xC0, 0x35, 0x35) : Color.FromRgb(0x33, 0x33, 0x33));
+            StatusText.Foreground = Hearth.HearthResources.Brush(error ? "Danger" : "TextSoft");
             StatusText.Text = text;
+            StatusText.IsVisible = !string.IsNullOrEmpty(text);
         }
     }
 }

@@ -23,15 +23,15 @@ namespace HearthLiveMessenger.App
     internal sealed class StickerPicker : Border
     {
         // Hearth desktop tokens (DesktopA board).
-        private static readonly IBrush Ink = new SolidColorBrush(Color.Parse("#1b3c5a"));
-        private static readonly IBrush Section = new SolidColorBrush(Color.Parse("#355a88"));
-        private static readonly IBrush Muted = new SolidColorBrush(Color.Parse("#6b7b88"));
-        private static readonly IBrush Line = new SolidColorBrush(Color.Parse("#cfe3ef"));
-        private static readonly IBrush Field = new SolidColorBrush(Color.Parse("#f6fcff"));
-        private static readonly IBrush FieldLine = new SolidColorBrush(Color.Parse("#9cc7dc"));
-        private static readonly IBrush Hover = new SolidColorBrush(Color.Parse("#e3f5fe"));
-        private static readonly IBrush On = new SolidColorBrush(Color.Parse("#bfe4f5"));
-        private static readonly IBrush OnInk = new SolidColorBrush(Color.Parse("#0a4a6b"));
+        private static IBrush Ink => Hearth.HearthResources.Brush("Caption");
+        private static IBrush Section => Hearth.HearthResources.Brush("Section");
+        private static IBrush Muted => Hearth.HearthResources.Brush("TextSoft");
+        private static IBrush Line => Hearth.HearthResources.Brush("Line");
+        private static IBrush Field => Hearth.HearthResources.Brush("InputFill");
+        private static IBrush FieldLine => Hearth.HearthResources.Brush("InputLine");
+        private static IBrush Hover => Hearth.HearthResources.Brush("Glow");
+        private static IBrush On => Hearth.HearthResources.Brush("NavOn");
+        private static IBrush OnInk => Hearth.HearthResources.Brush("NavOnText");
         private static readonly IBrush Star = new SolidColorBrush(Color.Parse("#f2b632"));
 
         private const string RecentShelf = "recent", FavouriteShelf = "favourites", PacksShelf = "packs";
@@ -44,32 +44,38 @@ namespace HearthLiveMessenger.App
         private readonly ScrollViewer _body;
         private readonly Border _shelfBar;
         private readonly Border _packsButton;
-        private readonly Border _stickerTab, _gifTab;
+        private readonly Border _stickerTab, _gifTab, _emojiTab;
+        private readonly Control _emoji;
         private bool _gifs;
+        private bool _emojiShown;
         private string _shelf;
         private CancellationTokenSource _searchCts;
         private DispatcherTimer _debounce;
         private List<StickerPack> _allPacks;
 
-        public StickerPicker(StickerService stickers, Action<Sticker> onSticker, Action<GifItem> onGif)
+        /// <summary>The one drawer behind the emoji button: Emoji, GIFs and Stickers (as on Ember Android).</summary>
+        public StickerPicker(StickerService stickers, Action<Sticker> onSticker, Action<GifItem> onGif, Control emoji = null)
         {
+            _emoji = emoji;
             _stickers = stickers;
             _onSticker = onSticker;
             _onGif = onGif;
             Width = 392;
             Height = 360;
-            Background = Brushes.White;
-            BorderBrush = FieldLine;
+            Background = Hearth.HearthResources.Brush("Menu");
+            BorderBrush = Hearth.HearthResources.Brush("MenuLine");
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(10);
             BoxShadow = BoxShadows.Parse("0 4 14 0 #40000000");
             ClipToBounds = true;
 
+            _emojiTab = Tab("Emoji", ShowEmoji);
             _stickerTab = Tab("Stickers", () => ShowTab(false));
             _gifTab = Tab("GIFs", () => ShowTab(true));
             var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(10, 10, 10, 0) };
-            tabs.Children.Add(_stickerTab);
+            if (_emoji != null) tabs.Children.Add(_emojiTab);
             tabs.Children.Add(_gifTab);
+            tabs.Children.Add(_stickerTab);
 
             _search = new TextBox
             {
@@ -133,7 +139,7 @@ namespace HearthLiveMessenger.App
 
             _stickers.Changed += OnChanged;
             DetachedFromVisualTree += (s, e) => _stickers.Changed -= OnChanged;
-            ShowTab(false);
+            if (_emoji != null) ShowEmoji(); else ShowTab(false);
             if (!_stickers.Loaded) _ = _stickers.RefreshAsync();
         }
 
@@ -141,7 +147,7 @@ namespace HearthLiveMessenger.App
         {
             Dispatcher.UIThread.Post(() =>
             {
-                if (_gifs) return;
+                if (_gifs || _emojiShown) return;
                 BuildShelves();
                 if (string.IsNullOrWhiteSpace(_search.Text)) ShowShelf(_shelf);
             });
@@ -162,10 +168,26 @@ namespace HearthLiveMessenger.App
             return tab;
         }
 
+        private void ShowEmoji()
+        {
+            _emojiShown = true;
+            _gifs = false;
+            foreach (var pair in new[] { Tuple.Create(_stickerTab, false), Tuple.Create(_gifTab, false), Tuple.Create(_emojiTab, true) })
+            {
+                pair.Item1.Background = pair.Item2 ? On : Brushes.Transparent;
+                ((TextBlock)pair.Item1.Child).Foreground = pair.Item2 ? OnInk : Section;
+            }
+            _search.IsVisible = false;
+            _shelfBar.IsVisible = false;
+            _body.Content = _emoji;
+        }
+
         private void ShowTab(bool gifs)
         {
             _gifs = gifs;
-            foreach (var pair in new[] { Tuple.Create(_stickerTab, !gifs), Tuple.Create(_gifTab, gifs) })
+            _emojiShown = false;
+            _search.IsVisible = true;
+            foreach (var pair in new[] { Tuple.Create(_stickerTab, !gifs), Tuple.Create(_gifTab, gifs), Tuple.Create(_emojiTab, false) })
             {
                 pair.Item1.Background = pair.Item2 ? On : Brushes.Transparent;
                 ((TextBlock)pair.Item1.Child).Foreground = pair.Item2 ? OnInk : Section;
@@ -424,7 +446,7 @@ namespace HearthLiveMessenger.App
                 Margin = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 ClipToBounds = true,
-                Background = sticker ? Brushes.Transparent : (IBrush)new SolidColorBrush(Color.Parse("#eaf5fb")),
+                Background = sticker ? Brushes.Transparent : (IBrush)Hearth.HearthResources.Brush("Wall"),
                 Cursor = new Cursor(StandardCursorType.Hand),
                 Child = picture,
             };

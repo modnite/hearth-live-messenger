@@ -48,7 +48,7 @@ namespace HearthLiveMessenger.App
                     {
                         Content = MainWindow.Displayable(string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName),
                         Tag = user.Id,
-                        Margin = new Thickness(2),
+                        Margin = new Thickness(4, 3),
                     };
                     _checks.Add(check);
                     People.Children.Add(check);
@@ -56,7 +56,7 @@ namespace HearthLiveMessenger.App
 
                 if (_checks.Count == 0)
                 {
-                    People.Children.Add(new TextBlock { Text = "No contacts yet.", FontSize = 11, Foreground = Brushes.Gray, Margin = new Thickness(4) });
+                    People.Children.Add(new TextBlock { Text = "No contacts yet", FontSize = 11, Margin = new Thickness(4) });
                 }
             }
             catch (Exception ex)
@@ -71,13 +71,13 @@ namespace HearthLiveMessenger.App
             var name = (GroupName.Text ?? string.Empty).Trim();
             if (name.Length == 0)
             {
-                StatusText.Text = "Type a group name.";
+                StatusText.Text = "Type a group name";
                 GroupName.Focus();
                 return;
             }
 
             CreateButton.IsEnabled = false;
-            StatusText.Text = "Creating...";
+            StatusText.Text = "Creating…";
             try
             {
                 var members = _checks.Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToList();

@@ -15,25 +15,22 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using HearthLiveMessenger.App.Hearth;
 using HearthLiveMessenger.App.Infrastructure;
 using HearthLiveMessenger.App.Rendering;
 using HearthLiveMessenger.Core;
-using SkiaSharp;
 
 namespace HearthLiveMessenger.App
 {
     /// <summary>
-    /// One conversation, laid out like the Windows build: header band with the
-    /// peer's picture, "says:" transcript with bullets and emoticons, composer and
-    /// toolbar, my picture bottom-left.
+    /// One conversation, as the DesktopA board draws it: the blue word strip, the sky band with the
+    /// peer's framed tile (1:1) or the member column (groups), a bubble transcript with "says:" lines,
+    /// reply quotes, reactions and read-by lines, and the composer with its word toolbar.
     /// </summary>
     public partial class ConversationWindow : Window
     {
-        private static readonly IBrush SenderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x6B, 0x7D));
-        private static readonly IBrush BodyBrush = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
-        private static readonly IBrush QuoteBrush = new SolidColorBrush(Color.FromRgb(0x6D, 0x6D, 0x6D));
-        private static readonly IBrush SystemBrush = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A));
-        private static readonly IBrush FileBrush = new SolidColorBrush(Color.FromRgb(0x00, 0x66, 0xCC));
+        private static readonly string[] QuickReactions = { "👍", "❤️", "😂", "😮", "😢", "🙏" };
 
         private readonly HearthAccount _account;
         private readonly Room _room;
@@ -41,17 +38,10 @@ namespace HearthLiveMessenger.App
         private readonly string _selfId;
         private MessageStore _store;
         private readonly HashSet<string> _shown = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<Border> _bubbles = new List<Border>();
         private CancellationTokenSource _typingDelay;
         private bool _closing;
-        private bool _picturesHidden;
-        private bool _peerSmall;
-        private bool _mySmall;
-        private int _senderIndent = 182;
-        private int _bulletIndent = 199;
         private string _lastSender;
-        private SKBitmap _rightSource;
-        private SKBitmap _compactSource;
-        private int _bandWidth = -1;
         private Message _replyTo;
         private Message _editing;
         private string _typingText;
@@ -59,6 +49,9 @@ namespace HearthLiveMessenger.App
         private readonly DispatcherTimer _typingTimer;
         private string _nudgeOnOpenFrom;
         private bool _opened;
+        private FramedTile _peerTile;
+        private Control _readLine;
+        private string _filter = string.Empty;
 
         public ConversationWindow() : this(null, null, null) { }
 
@@ -79,36 +72,32 @@ namespace HearthLiveMessenger.App
             _peerName = string.IsNullOrWhiteSpace(peerName) ? "Conversation" : MainWindow.Displayable(peerName);
             _selfId = account.Me == null ? null : account.Me.Id;
 
-            // Group chats open in the larger window, without the sky band.
             if (!room.IsDirect)
             {
-                Width = 512;
-                Height = 480;
+                Width = 528;
+                Height = 560;
                 BandCanvas.IsVisible = false;
-                SetBandHeight(0);
                 MemberPanel.IsVisible = true;
-                _senderIndent = 214;
-                _bulletIndent = 212;
-                TypingLine.Margin = new Thickness(_bulletIndent, 0, 8, 4);
+                InviteHit.IsVisible = true;
+                Composer.Watermark = "Type a message";
+            }
+            else
+            {
+                _peerTile = new FramedTile(88);
+                PeerTileHost.Child = _peerTile;
+                _peerTile.SetName(_peerName);
             }
 
-            Title = _peerName;
+            Title = _peerName + " - Conversation";
             PeerName.Text = _peerName;
+            LockLine.IsVisible = room.Encrypted;
             UpdatePeerStatus();
+            UpdatePins();
 
             Opened += async (s, e) =>
             {
                 _opened = true;
                 Composer.Focus();
-                LoadBandSources();
-                BandCanvas.SizeChanged += (sender, args) => UpdateBandArt();
-                PeerName.LayoutUpdated += (sender, args) => PositionStatus();
-                if (room.IsDirect)
-                {
-                    ApplyLayout();
-                    UpdateBandArt();
-                }
-
                 var avatars = LoadAvatarsAsync();
                 await OpenAsync();
                 await avatars;
@@ -120,19 +109,34 @@ namespace HearthLiveMessenger.App
                     OnNudged(_room.Id, from);
                 }
             };
+            Activated += (s, e) => MarkRead();
             Closing += OnClosingWindow;
             Deactivated += (s, e) => { EmoticonPopup.IsOpen = false; StickerPopup.IsOpen = false; };
 
             Composer.TextChanged += OnComposerChanged;
             Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
+            SendButton.Click += async (s, e) => await SendAsync();
+            ReplyClose.Click += (s, e) => CancelReplyEdit();
 
-            Click(CallHit, OnCallClick);
-            Click(EmoticonHit, OnEmoticonClick);
-            Click(StickerHit, OnStickerClick);
-            Click(NudgeHit, OnNudgeClick);
-            Click(AttachHit, OnAttachClick);
-            Click(PeerMenuHit, OnPeerMenuClick);
-            Click(MyChevronHit, OnMyPictureMenuClick);
+            CallHit.Click += (s, e) => OnCallClick(CallHit);
+            SharedHit.Click += (s, e) => ShowShared();
+            PinsHit.Click += (s, e) => ShowPinsMenu();
+            SearchHit.Click += (s, e) => ToggleSearch(true);
+            SearchClose.Click += (s, e) => ToggleSearch(false);
+            SearchBox.TextChanged += (s, e) => { _filter = (SearchBox.Text ?? string.Empty).Trim(); Render(); };
+            SearchBox.KeyDown += (s, e) => { if (e.Key == Key.Escape) ToggleSearch(false); };
+            InviteHit.Click += async (s, e) => await AddPeopleAsync();
+            PeerMenuHit.Click += (s, e) => OnPeerMenuClick(PeerMenuHit);
+            PeerTileHost.PointerReleased += (s, e) => OnPeerMenuClick(PeerTileHost);
+            PinnedLine.PointerReleased += (s, e) => ShowPinsMenu();
+            EmoticonHit.Click += (s, e) => OnStickerClick(EmoticonHit);
+            NudgeHit.Click += (s, e) => OnNudgeClick(NudgeHit);
+            AttachHit.Click += (s, e) => OnAttachClick(AttachHit);
+            TranscriptScroll.SizeChanged += (s, e) => FitBubbles();
+            KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.F && (e.KeyModifiers & KeyModifiers.Control) != 0) { ToggleSearch(true); e.Handled = true; }
+            };
 
             AddHandler(DragDrop.DragOverEvent, (s, e) =>
             {
@@ -148,6 +152,7 @@ namespace HearthLiveMessenger.App
                     if (path != null && File.Exists(path)) await SendFileAsync(path);
                 }
             });
+            HearthResources.Changed += OnLookChanged;
         }
 
         public Room Room { get { return _room; } }
@@ -157,7 +162,7 @@ namespace HearthLiveMessenger.App
         /// <summary>Set from --attach: sends that file once the room is open.</summary>
         public string AttachOnOpen { get; set; }
 
-        /// <summary>Raised when the Call strip entry is used; the shell opens the call window.</summary>
+        /// <summary>Raised when Call is used; the shell opens the call window.</summary>
         public event Action<Room, string> StartedCall;
 
         /// <summary>Opened because of a nudge: shake and print the line once the transcript is up.</summary>
@@ -167,20 +172,11 @@ namespace HearthLiveMessenger.App
             else _nudgeOnOpenFrom = userId;
         }
 
-        private static void Click(Control control, Action<Control> action)
+        private void OnLookChanged()
         {
-            control.PointerReleased += (s, e) =>
-            {
-                if (e.InitialPressMouseButton != MouseButton.Left) return;
-                e.Handled = true;
-                action(control);
-            };
-        }
-
-        private void SetBandHeight(double height)
-        {
-            var root = (Grid)Root;
-            root.RowDefinitions[1].Height = new GridLength(height);
+            if (_closing) return;
+            Render();
+            if (!_room.IsDirect) RebuildMemberPanel();
         }
 
         private async Task OpenAsync()
@@ -190,6 +186,8 @@ namespace HearthLiveMessenger.App
                 _store = await _account.Session.OpenRoomAsync(_room.Id);
                 Subscribe();
                 Render();
+                if (!_room.IsDirect) RebuildMemberPanel();
+                MarkRead();
 
                 if (!string.IsNullOrEmpty(AttachOnOpen))
                 {
@@ -205,24 +203,19 @@ namespace HearthLiveMessenger.App
             }
         }
 
+        private void MarkRead()
+        {
+            if (_store == null || _account == null) return;
+            try { _ = _account.Session.Api.MarkReadAsync(_room.Id); } catch (Exception) { }
+        }
+
         private async Task LoadAvatarsAsync()
         {
             var peer = PeerMember();
-            await SetAvatarAsync(BandAvatar, peer == null ? null : peer.Avatar);
-            await SetAvatarAsync(MyAvatar, _account.Me == null ? null : _account.Me.Avatar);
-        }
-
-        private async Task SetAvatarAsync(Image target, string path)
-        {
-            if (target == null || string.IsNullOrEmpty(path)) return;
-            try
+            if (_peerTile != null && peer != null && !string.IsNullOrEmpty(peer.Avatar))
             {
-                var bitmap = await AvatarCache.GetAsync(_account.Session.Api, path);
-                if (bitmap != null) target.Source = bitmap;
-            }
-            catch (Exception ex)
-            {
-                Log.Write("avatar " + path + ": " + ex.Message);
+                try { _peerTile.SetPicture(await AvatarCache.GetAsync(_account.Session.Api, peer.Avatar)); }
+                catch (Exception ex) { Log.Write("avatar: " + ex.Message); }
             }
         }
 
@@ -235,6 +228,7 @@ namespace HearthLiveMessenger.App
             session.TypingChanged += OnTypingChangedAny;
             session.ConnectionChanged += OnConnectionChangedAny;
             session.Nudged += OnNudgedAny;
+            session.RoomChanged += OnRoomChangedAny;
         }
 
         private void Unsubscribe()
@@ -246,6 +240,8 @@ namespace HearthLiveMessenger.App
             session.TypingChanged -= OnTypingChangedAny;
             session.ConnectionChanged -= OnConnectionChangedAny;
             session.Nudged -= OnNudgedAny;
+            session.RoomChanged -= OnRoomChangedAny;
+            HearthResources.Changed -= OnLookChanged;
         }
 
         // Session events arrive on the socket thread.
@@ -255,6 +251,22 @@ namespace HearthLiveMessenger.App
         private void OnTypingChangedAny(string roomId, string userId, bool typing) { Dispatcher.UIThread.Post(() => OnTypingChanged(roomId, userId, typing)); }
         private void OnConnectionChangedAny(RealtimeState state) { Dispatcher.UIThread.Post(() => OnConnectionChanged(state)); }
         private void OnNudgedAny(string roomId, string userId) { Dispatcher.UIThread.Post(() => OnNudged(roomId, userId)); }
+        private void OnRoomChangedAny(Room room)
+        {
+            if (room == null || room.Id != _room.Id) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (room.Members != null) _room.Members = room.Members;
+                if (room.Name != null) _room.Name = room.Name;
+                _room.Pinned = room.Pinned;
+                _room.Reads = room.Reads;
+                _room.CreatedBy = room.CreatedBy ?? _room.CreatedBy;
+                if (!_room.IsDirect && !string.IsNullOrWhiteSpace(room.Name)) Title = MainWindow.Displayable(room.Name) + " - Conversation";
+                UpdatePins();
+                if (!_room.IsDirect) RebuildMemberPanel();
+                UpdateReadLine();
+            });
+        }
 
         /// <summary>Presence pushed from the contact list keeps the band's "(Available)" current.</summary>
         public void ApplyPresence(HearthUser user)
@@ -268,61 +280,126 @@ namespace HearthLiveMessenger.App
             if (!_room.IsDirect) RebuildMemberPanel();
         }
 
-        // ---------------------------------------------------------------- menus
+        // ---------------------------------------------------------------- strip, menus
 
         private void OnPeerMenuClick(Control anchor)
         {
             var menu = new ContextMenu { Placement = PlacementMode.Bottom };
-            var block = new MenuItem { Header = "Block contact" };
-            block.Click += async (s, e) =>
+            if (_room.IsDirect)
             {
-                try
+                var block = new MenuItem { Header = "Block" };
+                block.Classes.Add("danger");
+                block.Click += async (s, e) =>
                 {
                     var peer = PeerMember();
-                    if (peer != null) await _account.Session.Api.BlockAsync(peer.Id);
-                }
-                catch (Exception ex) { StatusLine.Text = "Could not block: " + ex.Message; }
-            };
-            menu.Items.Add(block);
-            menu.Items.Add(BuildSizeMenu(_peerSmall, small =>
+                    if (peer == null) return;
+                    if (!await Dialogs.ConfirmAsync(this, "Block " + _peerName + "?", null, "Block", true)) return;
+                    try { await _account.Session.Api.BlockAsync(peer.Id); }
+                    catch (Exception ex) { StatusLine.Text = "Could not block: " + ex.Message; }
+                };
+                menu.Items.Add(Item(_room.IsMuted(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) ? "Unmute" : "Mute", async () => await ToggleMuteAsync()));
+                menu.Items.Add(Item("Archive", async () => await ArchiveAsync()));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(block);
+            }
+            else
             {
-                _peerSmall = small;
-                ApplyPeerSize();
-                ApplyLayout();
-            }));
-            var hide = new MenuItem { Header = _picturesHidden ? "Show display pictures" : "Hide display pictures" };
-            hide.Click += (s, e) => SetPicturesHidden(!_picturesHidden);
-            menu.Items.Add(hide);
+                foreach (var item in GroupActions()) menu.Items.Add(item);
+            }
             menu.Open(anchor);
         }
 
-        private void OnMyPictureMenuClick(Control anchor)
+        private static MenuItem Item(string header, Action action)
         {
-            var menu = new ContextMenu { Placement = PlacementMode.Bottom };
-            var change = new MenuItem { Header = "Change display picture..." };
-            change.Click += async (s, e) => await ChangeMyPictureAsync();
-            menu.Items.Add(change);
-            menu.Items.Add(BuildSizeMenu(_mySmall, small =>
-            {
-                _mySmall = small;
-                ApplyMySize();
-            }));
-            var hide = new MenuItem { Header = _picturesHidden ? "Show display pictures" : "Hide display pictures" };
-            hide.Click += (s, e) => SetPicturesHidden(!_picturesHidden);
-            menu.Items.Add(hide);
-            menu.Open(anchor);
+            var item = new MenuItem { Header = header };
+            item.Click += (s, e) => action();
+            return item;
         }
 
-        private static MenuItem BuildSizeMenu(bool currentlySmall, Action<bool> apply)
+        private IEnumerable<Control> GroupActions()
         {
-            var size = new MenuItem { Header = "Size" };
-            var medium = new MenuItem { Header = "Medium", ToggleType = MenuItemToggleType.Radio, IsChecked = !currentlySmall };
-            var small = new MenuItem { Header = "Small", ToggleType = MenuItemToggleType.Radio, IsChecked = currentlySmall };
-            medium.Click += (s, e) => apply(false);
-            small.Click += (s, e) => apply(true);
-            size.Items.Add(medium);
-            size.Items.Add(small);
-            return size;
+            yield return Item(_room.IsMuted(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) ? "Unmute" : "Mute", async () => await ToggleMuteAsync());
+            yield return Item("Archive", async () => await ArchiveAsync());
+            var leave = Item("Leave group", async () => await LeaveAsync());
+            leave.Classes.Add("danger");
+            yield return new Separator();
+            yield return leave;
+        }
+
+        private async Task ToggleMuteAsync()
+        {
+            try
+            {
+                var muted = _room.IsMuted(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                var updated = await _account.Session.Api.SetRoomMutedAsync(_room.Id, muted ? (long?)null : 0);
+                if (updated != null) _room.MutedUntil = updated.MutedUntil;
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not change: " + ex.Message; }
+        }
+
+        private async Task ArchiveAsync()
+        {
+            try
+            {
+                await _account.Session.Api.ArchiveRoomAsync(_room.Id, true);
+                Close();
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not archive: " + ex.Message; }
+        }
+
+        private async Task LeaveAsync()
+        {
+            if (!await Dialogs.ConfirmAsync(this, "Leave " + _peerName + "?", null, "Leave", true)) return;
+            try
+            {
+                await _account.Session.Api.LeaveRoomAsync(_room.Id);
+                Close();
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not leave: " + ex.Message; }
+        }
+
+        private async Task RenameAsync()
+        {
+            var name = await Dialogs.AskTextAsync(this, "Rename group", _room.Name, "Group name");
+            if (name == null) return;
+            var topic = await Dialogs.AskTextAsync(this, "Topic", _room.Topic, "Topic");
+            try
+            {
+                var updated = await _account.Session.Api.UpdateRoomAsync(_room.Id, name.Trim(), topic == null ? null : topic.Trim());
+                if (updated != null) OnRoomChangedAny(updated);
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not rename: " + ex.Message; }
+        }
+
+        private async Task AddPeopleAsync()
+        {
+            try
+            {
+                var api = _account.Session.Api;
+                var list = await api.GetContactsAsync();
+                var users = await api.GetUsersAsync();
+                var inRoom = new HashSet<string>((_room.Members ?? new List<RoomMember>()).Where(m => m != null).Select(m => m.Id));
+                var ids = new HashSet<string>(list.Contacts ?? new List<string>());
+                var candidates = users.Where(u => u != null && ids.Contains(u.Id) && !inRoom.Contains(u.Id))
+                    .OrderBy(u => u.DisplayName ?? u.Username, StringComparer.CurrentCultureIgnoreCase).ToList();
+                var picked = await Dialogs.PickAsync(this, "Add people", candidates, u => MainWindow.Displayable(string.IsNullOrWhiteSpace(u.DisplayName) ? u.Username : u.DisplayName), true, "Add");
+                if (picked.Count == 0) return;
+                var added = await api.AddMembersAsync(_room.Id, picked.Select(u => u.Id));
+                if (added != null && added.Room != null) OnRoomChangedAny(added.Room);
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not add people: " + ex.Message; }
+        }
+
+        private async Task ChangeGroupPictureAsync()
+        {
+            var path = await PickFileAsync("Group picture", true);
+            if (path == null) return;
+            try
+            {
+                using (var stream = File.OpenRead(path))
+                    await _account.Session.Api.UploadRoomAvatarAsync(_room.Id, stream, Path.GetFileName(path), MimeFor(path));
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not change the picture: " + ex.Message; }
         }
 
         private async Task<string> PickFileAsync(string title, bool picturesOnly)
@@ -340,52 +417,7 @@ namespace HearthLiveMessenger.App
                 FileTypeFilter = filters,
             });
             if (files == null || files.Count == 0) return null;
-            var local = files[0].TryGetLocalPath();
-#if ANDROID
-            // Android's picker hands back content:// documents, which have no local path, so the
-            // file was silently dropped (round 15: "nothing appeared after the picker"). Copy it
-            // into the app's cache under its own name and send that.
-            if (local == null)
-            {
-                try
-                {
-                    var name = string.Join("_", (files[0].Name ?? "file").Split(Path.GetInvalidFileNameChars()));
-                    if (string.IsNullOrWhiteSpace(name)) name = "file";
-                    var dir = Path.Combine(Path.GetTempPath(), "picked", Guid.NewGuid().ToString("N").Substring(0, 8));
-                    Directory.CreateDirectory(dir);
-                    local = Path.Combine(dir, name);
-                    await using (var source = await files[0].OpenReadAsync())
-                    await using (var target = File.Create(local))
-                        await source.CopyToAsync(target);
-                    Mobile.Diag.Write("picked " + files[0].Path + " -> " + local + " (" + new FileInfo(local).Length + " bytes)");
-                }
-                catch (Exception ex)
-                {
-                    Mobile.Diag.Write("picked file copy failed: " + ex);
-                    local = null;
-                }
-            }
-#endif
-            return local;
-        }
-
-        private async Task ChangeMyPictureAsync()
-        {
-            var path = await PickFileAsync("Change display picture", true);
-            if (path == null) return;
-            try
-            {
-                using (var stream = File.OpenRead(path))
-                {
-                    var user = await _account.Session.Api.UploadAvatarAsync(stream, Path.GetFileName(path), MimeFor(path));
-                    if (user != null) await SetAvatarAsync(MyAvatar, user.Avatar);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Write("change picture: " + ex.Message);
-                StatusLine.Text = "Could not change the picture: " + ex.Message;
-            }
+            return files[0].TryGetLocalPath();
         }
 
         private RoomMember PeerMember()
@@ -393,182 +425,117 @@ namespace HearthLiveMessenger.App
             return (_room.Members ?? new List<RoomMember>()).FirstOrDefault(m => m != null && m.Id != _selfId);
         }
 
-        // ---------------------------------------------------------------- band
+        // ---------------------------------------------------------------- pins, search, shared
 
-        private void LoadBandSources()
+        private void UpdatePins()
         {
-            if (!_room.IsDirect || _rightSource != null) return;
-            _rightSource = ArtScaling.Load("Assets/im-band-right.png");
-            _compactSource = ArtScaling.Load("Assets/im-band-compact.png");
+            var pins = _room.Pinned ?? new List<Message>();
+            PinsHit.Content = pins.Count > 0 ? "Pins (" + pins.Count + ")" : "Pins";
+            var last = pins.LastOrDefault();
+            PinnedLine.IsVisible = last != null;
+            if (last != null) PinnedText.Text = "Pinned: \u201C" + Truncate(last.Body ?? "Attachment", 60) + "\u201D ▾";
         }
 
-        /// <summary>Only the sky plate scales with the window; picture and name stay 1:1.</summary>
-        private void UpdateBandArt()
+        private void ShowPinsMenu()
         {
-            if (!_room.IsDirect) return;
-            var width = (int)Math.Round(BandCanvas.Bounds.Width);
-            if (width <= 0 || width == _bandWidth) return;
-            _bandWidth = width;
-
-            // The vector sky stretches cleanly on its own (Stretch="Fill" in the XAML);
-            // only the PNG needs resampling to the new width.
-            if (AppImages.HasSvg("Assets/im-band-right.png"))
+            var pins = _room.Pinned ?? new List<Message>();
+            var menu = new ContextMenu { Placement = PlacementMode.Bottom };
+            if (pins.Count == 0) menu.Items.Add(new MenuItem { Header = "No pinned messages", IsEnabled = false });
+            foreach (var pin in pins)
             {
-                PositionStatus();
-                return;
+                var p = pin;
+                var item = new MenuItem { Header = MessageAuthor(p) + ": " + Truncate(p.Body ?? "Attachment", 50) };
+                var sub = new MenuItem { Header = "Unpin" };
+                sub.Click += async (s, e) => await TogglePinAsync(p);
+                item.Items.Add(sub);
+                menu.Items.Add(item);
             }
-
-            if (_picturesHidden)
-            {
-                var compact = ArtScaling.ScaleWidth(_compactSource, width);
-                if (compact != null) CompactImage.Source = compact;
-            }
-            else
-            {
-                var right = ArtScaling.ScaleWidth(_rightSource, width);
-                if (right != null) BandImage.Source = right;
-            }
-            PositionStatus();
+            menu.Open(PinsHit);
         }
 
-        private int NameLeft { get { return _picturesHidden ? 28 : (_peerSmall ? 110 : 182); } }
-
-        private int InputLeft
+        private async Task TogglePinAsync(Message message)
         {
-            get
+            try
             {
-                if (_picturesHidden) return 26;
-                return (_peerSmall && _mySmall) ? 110 : 178;
+                var pins = await _account.Session.Api.TogglePinAsync(message.Id);
+                _room.Pinned = pins;
+                UpdatePins();
             }
+            catch (Exception ex) { StatusLine.Text = "Could not pin: " + ex.Message; }
         }
 
-        private double _lastPeerWidth = -1;
-
-        private void PositionStatus()
+        private void ToggleSearch(bool open)
         {
-            if (!_room.IsDirect) return;
-            var width = PeerName.Bounds.Width;
-            if (Math.Abs(width - _lastPeerWidth) < 0.5) return;
-            _lastPeerWidth = width;
-            var left = NameLeft + (width > 0 ? (int)Math.Ceiling(width) : 0) + 6;
-            PeerStatus.Margin = new Thickness(left, 25, 0, 0);
+            SearchBar.IsVisible = open;
+            if (open) { SearchBox.Focus(); return; }
+            if (SearchBox.Text != string.Empty) SearchBox.Text = string.Empty;
+            Composer.Focus();
         }
 
-        private void ApplyLayout()
+        private void ShowShared()
         {
-            if (!_room.IsDirect) return;
-            var left = InputLeft;
-            var inputOffset = left - 178;
-
-            PeerName.Margin = new Thickness(NameLeft, 21, 0, 0);
-            PeerMessage.Margin = new Thickness(NameLeft, _picturesHidden ? 42 : 45, 0, 0);
-            _lastPeerWidth = -1;
-            PositionStatus();
-
-            ComposerRing.Margin = new Thickness(left, 4, 18, 0);
-            ToolbarImage.Margin = new Thickness(left - 1, 31, 0, 0);
-            ToolbarBack.Margin = new Thickness(left + 274, 31, 18, 0);
-            ComposerShadow.Margin = new Thickness(left, 0, 18, 0);
-
-            Canvas.SetLeft(EmoticonHit, 180 + inputOffset);
-            Canvas.SetLeft(StickerHit, 224 + inputOffset);
-            Canvas.SetLeft(NudgeHit, 250 + inputOffset);
-            Canvas.SetLeft(AttachHit, 370 + inputOffset);
-
-            _senderIndent = _picturesHidden ? 29 : (_peerSmall ? 110 : 182);
-            _bulletIndent = _picturesHidden ? 36 : (_peerSmall ? 127 : 199);
-            TypingLine.Margin = new Thickness(_bulletIndent, 0, 8, 6);
-
-            _bandWidth = -1;
-            UpdateBandArt();
-            OnLayoutApplied();
-            if (_store != null) Render();
+            var window = new SharedMediaWindow(_account, _room, _peerName, SaveAndOpenAsync);
+            window.Show(this);
         }
 
-        /// <summary>The phone moves the composer to suit a narrow screen (ConversationWindow.Phone.cs).</summary>
-        partial void OnLayoutApplied();
+        // ---------------------------------------------------------------- group member column
 
-        /// <summary>The phone shows a group's members in the band (ConversationWindow.Phone.cs).</summary>
-        partial void OnGroupMembersShown();
-
-        private void ApplyPeerSize()
+        private void RebuildMemberPanel()
         {
-            if (!_room.IsDirect) return;
-            PeerFrameLarge.IsVisible = !_peerSmall;
-            PeerFrameSmall.IsVisible = _peerSmall;
-            if (_peerSmall)
+            MemberStack.Children.Clear();
+            var members = (_room.Members ?? new List<RoomMember>())
+                .Where(m => m != null)
+                .OrderBy(m => m.Id == _selfId ? 1 : 0)
+                .ThenBy(m => m.DisplayName ?? m.Username, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+
+            foreach (var member in members)
             {
-                // fills the hole of im-peer-frame-small (frame at 37,20; picture 7,6 inside it, 46 square)
-                BandAvatarClip.Width = 46;
-                BandAvatarClip.Height = 46;
-                BandAvatarClip.Margin = new Thickness(44, 26, 0, 0);
+                var tile = new FramedTile(34);
+                var name = member.Id == _selfId ? "You" : MainWindow.Displayable(string.IsNullOrWhiteSpace(member.DisplayName) ? member.Username : member.DisplayName);
+                tile.SetName(name);
+                tile.SetStatus(member.Status ?? PresenceStatus.Offline);
+                if (!string.IsNullOrEmpty(member.Avatar)) _ = LoadTileAsync(tile, member.Avatar);
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0) };
+                text.Children.Add(HearthParts.Text(name + (member.Id == _room.CreatedBy ? " · maker" : string.Empty), 12.5));
+                text.Children.Add(HearthParts.Text(StatusWord(member.Status), 11.5, "TextSoft"));
+                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                DockPanel.SetDock(tile, Dock.Left);
+                row.Children.Add(tile);
+                row.Children.Add(text);
+                MemberStack.Children.Add(row);
             }
-            else
-            {
-                BandAvatarClip.Width = 94;
-                BandAvatarClip.Height = 94;
-                BandAvatarClip.Margin = new Thickness(47, 29, 0, 0);
-            }
-            _bandWidth = -1;
-            UpdateBandArt();
+
+            var links = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Spacing = 0 };
+            links.Children.Add(Link("+ Add people", async () => await AddPeopleAsync()));
+            links.Children.Add(Link("Rename · topic", async () => await RenameAsync()));
+            links.Children.Add(Link("Group picture...", async () => await ChangeGroupPictureAsync()));
+            links.Children.Add(Link("Archive", async () => await ArchiveAsync()));
+            links.Children.Add(Link("Leave group", async () => await LeaveAsync(), true));
+            MemberStack.Children.Add(links);
         }
 
-        private void ApplyMySize()
+        private static Button Link(string text, Action action, bool danger = false)
         {
-            if (_mySmall)
-            {
-                MyTileHost.Width = 80;
-                MyTileHost.Height = 70;
-                MyTileHost.Margin = new Thickness(22, 0, 0, 4);
-                // fills the hole of im-my-tile-small (picture 19,14 inside the tile, 46 square)
-                MyAvatarClip.Width = 46;
-                MyAvatarClip.Height = 46;
-                MyAvatarClip.Margin = new Thickness(19, 14, 0, 0);
-                MyFrame.Width = 80;
-                MyFrame.Height = 70;
-                MyFrame.Source = AppImages.Load("Assets/im-my-tile-small.png");
-                MyChrome.Margin = new Thickness(8, 0, 0, 40);
-            }
-            else
-            {
-                MyTileHost.Width = 146;
-                MyTileHost.Height = 132;
-                MyTileHost.Margin = new Thickness(22, 0, 0, 1);
-                MyAvatarClip.Width = 94;
-                MyAvatarClip.Height = 94;
-                MyAvatarClip.Margin = new Thickness(25, 17, 0, 0);
-                MyFrame.Width = 146;
-                MyFrame.Height = 132;
-                MyFrame.Source = AppImages.Load("Assets/im-my-tile.png");
-                MyChrome.Margin = new Thickness(8, 0, 0, 99);
-            }
-            ApplyLayout();
+            var b = HearthParts.Word(text, action, danger);
+            if (!danger) b.Classes.Add("link");
+            b.HorizontalAlignment = HorizontalAlignment.Left;
+            b.Padding = new Thickness(2, 4);
+            return b;
         }
 
-        private void SetPicturesHidden(bool hidden)
+        private async Task LoadTileAsync(FramedTile tile, string path)
         {
-            _picturesHidden = hidden;
-            SetBandHeight(hidden ? 79 : 135);
-            CompactImage.IsVisible = hidden;
-            BandImage.IsVisible = !hidden;
-            BandAvatarClip.IsVisible = !hidden;
-            PeerChevronSmall.IsVisible = !hidden;
-            MyTileHost.IsVisible = !hidden;
-            MyChrome.IsVisible = !hidden;
+            try { tile.SetPicture(await AvatarCache.GetAsync(_account.Session.Api, path)); }
+            catch (Exception ex) { Log.Write("member avatar " + path + ": " + ex.Message); }
+        }
 
-            if (hidden)
-            {
-                PeerFrameLarge.IsVisible = false;
-                PeerFrameSmall.IsVisible = false;
-            }
-            else
-            {
-                ApplyPeerSize();
-            }
-
-            if (!hidden) LoadBandSources();
-            ApplyLayout();
-            Render();
+        private static string StatusWord(string status)
+        {
+            if (status == PresenceStatus.Online) return "Available";
+            if (status == PresenceStatus.Busy) return "Busy";
+            if (status == PresenceStatus.Away) return "Away";
+            return "Offline";
         }
 
         // ---------------------------------------------------------------- transcript
@@ -576,218 +543,117 @@ namespace HearthLiveMessenger.App
         private void Render()
         {
             Transcript.Children.Clear();
+            _bubbles.Clear();
             _shown.Clear();
+            _lastSender = null;
+            _readLine = null;
             if (_store == null) return;
 
-            if (!_room.IsDirect)
-            {
-                RebuildMemberPanel();
-                foreach (var message in _store.Messages)
-                {
-                    if (message.RoomId != _room.Id) continue;
-                    _shown.Add(message.Id);
-                    AppendGroupMessage(message);
-                }
-                ScrollToEnd();
-                return;
-            }
-
-            string currentSender = null;
             foreach (var message in _store.Messages)
             {
                 if (message.RoomId != _room.Id) continue;
-                var includeName = message.UserId != currentSender;
-                currentSender = message.UserId;
+                if (_filter.Length > 0 && (message.Body ?? string.Empty).IndexOf(_filter, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
                 _shown.Add(message.Id);
-                AppendDirectMessage(message, includeName);
+                AppendMessage(message);
             }
-            _lastSender = currentSender;
+            UpdateReadLine();
             ScrollToEnd();
         }
 
-        private Control BuildMemberList()
+        private string SenderName(Message message)
         {
-            var members = (_room.Members ?? new List<RoomMember>())
-                .Where(m => m != null && m.Id != _selfId)
-                .OrderBy(m => m.DisplayName ?? m.Username, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
+            if (message.UserId == _selfId) return "You";
+            if (message.User != null)
+                return MainWindow.Displayable(string.IsNullOrWhiteSpace(message.User.DisplayName) ? message.User.Username : message.User.DisplayName);
+            return MemberName(message.UserId);
+        }
 
-            var canvas = new Canvas
+        private void AppendMessage(Message message)
+        {
+            if (message.IsSystemText && message.UserId == null)
             {
-                Width = 190,
-                Height = members.Count * 40 + 8,
-                Margin = new Thickness(0, 6, 0, 4),
-                HorizontalAlignment = HorizontalAlignment.Left,
-            };
-            var tileSource = AppImages.Load("Assets/im-avatar-small.png");
+                AddSystemLine(message.Body ?? string.Empty, false);
+                _lastSender = null;
+                return;
+            }
+            var own = message.UserId == _selfId;
+            var showName = message.UserId != _lastSender && (HearthResources.Says || !_room.IsDirect);
+            _lastSender = message.UserId;
 
-            for (var i = 0; i < members.Count; i++)
+            if (showName)
             {
-                var y = i * 40;
-                var tile = new Image { Source = tileSource, Width = 28, Height = 28, Stretch = Stretch.Uniform };
-                RenderOptions.SetBitmapInterpolationMode(tile, BitmapInterpolationMode.HighQuality);
-                Canvas.SetLeft(tile, 18);
-                Canvas.SetTop(tile, y);
-                canvas.Children.Add(tile);
-
-                var avatar = new Image { Width = 20, Height = 20, Stretch = Stretch.UniformToFill, IsVisible = false };
-                RenderOptions.SetBitmapInterpolationMode(avatar, BitmapInterpolationMode.HighQuality);
-                Canvas.SetLeft(avatar, 22);
-                Canvas.SetTop(avatar, y + 4);
-                canvas.Children.Add(avatar);
-                if (!string.IsNullOrEmpty(members[i].Avatar)) _ = LoadSmallAvatarAsync(avatar, members[i].Avatar);
-
-                var name = new TextBlock
+                var says = new TextBlock
                 {
-                    Text = MainWindow.Displayable(string.IsNullOrWhiteSpace(members[i].DisplayName) ? members[i].Username : members[i].DisplayName),
-                    FontSize = 11,
-                    Foreground = BodyBrush,
-                    Width = 124,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap,
-                };
-                Canvas.SetLeft(name, 52);
-                Canvas.SetTop(name, y + 1);
-                canvas.Children.Add(name);
-
-                var status = new WlmText { Text = StatusText(members[i].Status), FontSize = 10, Foreground = QuoteBrush };
-                Canvas.SetLeft(status, 52);
-                Canvas.SetTop(status, y + 18);
-                canvas.Children.Add(status);
+                    Text = own ? "You say:" : SenderName(message) + " says:",
+                    FontSize = 11.5,
+                    Margin = new Thickness(4, 6, 4, 1),
+                    HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                }.Res(TextBlock.ForegroundProperty, "Who");
+                Transcript.Children.Add(says);
             }
-            return canvas;
+
+            var column = new StackPanel { Spacing = 2, HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left };
+            var hasText = !string.IsNullOrEmpty(message.Body);
+            if (hasText || (message.ReplyTo != null && !message.ReplyTo.Deleted) || message.Forwarded)
+                column.Children.Add(BuildBubble(message, own, hasText));
+            AppendAttachments(column, message, own);
+            if (message.Reactions != null && message.Reactions.Count > 0) column.Children.Add(BuildReactions(message, own));
+            Add(column, message);
         }
 
-        private async Task LoadSmallAvatarAsync(Image target, string path)
+        private Border BuildBubble(Message message, bool own, bool hasText)
         {
-            try
+            var content = new StackPanel { Spacing = 3 };
+            if (message.Forwarded)
+                content.Children.Add(new TextBlock { Text = "Forwarded", FontSize = 11, FontStyle = FontStyle.Italic }.Res(TextBlock.ForegroundProperty, own ? "OutText" : "TextSoft"));
+            if (message.ReplyTo != null && !message.ReplyTo.Deleted)
             {
-                var bitmap = await AvatarCache.GetAsync(_account.Session.Api, path);
-                if (bitmap == null) return;
-                target.Source = bitmap;
-                target.IsVisible = true;
+                var quote = new Border { BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(7, 0, 0, 0), Margin = new Thickness(0, 0, 0, 2) };
+                quote.Res(Border.BorderBrushProperty, "ReplyBar");
+                quote.Child = new TextBlock { Text = ReplyAuthor(message.ReplyTo) + ": " + Truncate(message.ReplyTo.Body, 70), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis }
+                    .Res(TextBlock.ForegroundProperty, own ? "OutText" : "ReplyText");
+                content.Children.Add(quote);
             }
-            catch (Exception ex)
+            if (hasText) content.Children.Add(BuildBody(message, own));
+
+            var bubble = new Border
             {
-                Log.Write("member avatar " + path + ": " + ex.Message);
-            }
-        }
-
-        private static string StatusText(string status)
-        {
-            if (status == PresenceStatus.Online) return "(Available)";
-            if (status == PresenceStatus.Busy) return "(Busy)";
-            if (status == PresenceStatus.Away) return "(Away)";
-            return "(Offline)";
-        }
-
-        private void RebuildMemberPanel()
-        {
-            MemberPanel.Child = BuildMemberList();
-        }
-
-        private void AppendDirectMessage(Message message, bool includeSenderName)
-        {
-            if (includeSenderName) Add(BuildSenderBlock(message), message);
-            if (message.ReplyTo != null && !message.ReplyTo.Deleted) Add(BuildQuoteBlock(message), message);
-            if (!string.IsNullOrEmpty(message.Body)) Add(BuildBodyBlock(message, _bulletIndent), message);
-            AppendAttachmentBlocks(message, _bulletIndent);
-        }
-
-        private void AppendGroupMessage(Message message)
-        {
-            var sender = message.User != null
-                ? (string.IsNullOrWhiteSpace(message.User.DisplayName) ? message.User.Username : message.User.DisplayName)
-                : "System";
-            var isSelf = message.UserId == _selfId;
-
-            Add(new SelectableTextBlock
-            {
-                FocusAdorner = null,
-                Text = isSelf ? "You say:" : MainWindow.Displayable(sender) + " says:",
-                FontSize = 11,
-                Foreground = SenderBrush,
-                Margin = new Thickness(_senderIndent, 2, 8, 1),
-            }, message);
-
-            if (message.ReplyTo != null && !message.ReplyTo.Deleted) Add(BuildQuoteBlock(message), message);
-            if (!string.IsNullOrEmpty(message.Body)) Add(BuildBodyBlock(message, _bulletIndent), message);
-            AppendAttachmentBlocks(message, _bulletIndent);
-        }
-
-        /// <summary>Every block carries its message for the Reply/Edit/Delete/Copy menu.</summary>
-        private void Add(Control block, Message message)
-        {
-            block.Tag = message;
-            if (message != null)
-            {
-                block.ContextRequested += (s, e) =>
-                {
-                    e.Handled = true;
-                    ShowMessageMenu(block, message);
-                };
-            }
-            Transcript.Children.Add(block);
-        }
-
-        private Control BuildSenderBlock(Message message)
-        {
-            var sender = message.User != null
-                ? (string.IsNullOrWhiteSpace(message.User.DisplayName) ? message.User.Username : message.User.DisplayName)
-                : (message.UserId == _selfId && _account.Me != null
-                    ? (string.IsNullOrWhiteSpace(_account.Me.DisplayName) ? _account.Me.Username : _account.Me.DisplayName)
-                    : "System");
-
-            return new TextBlock
-            {
-                Text = MainWindow.Displayable(sender) + " says:",
-                FontSize = 11,
-                Foreground = SenderBrush,
-                Margin = new Thickness(_senderIndent, 4, 8, 1),
+                Padding = new Thickness(13, 7, 13, 8),
+                BorderThickness = new Thickness(1),
+                CornerRadius = own ? new CornerRadius(18, 18, 5, 18) : new CornerRadius(18, 18, 18, 5),
+                Child = content,
+                HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             };
+            bubble.Res(Border.BackgroundProperty, own ? "Out" : "BubbleIn");
+            bubble.Res(Border.BorderBrushProperty, own ? "OutLine" : "InLine");
+            if (!own) bubble.BoxShadow = BoxShadows.Parse("0 1 2 0 #1F2F93C4");
+            _bubbles.Add(bubble);
+            FitBubble(bubble);
+            return bubble;
         }
 
-        private Control BuildQuoteBlock(Message message)
+        private void FitBubbles() { foreach (var b in _bubbles) FitBubble(b); }
+
+        private void FitBubble(Border bubble)
         {
-            return new SelectableTextBlock
-            {
-                FocusAdorner = null,
-                Text = "↳ " + ReplyAuthor(message.ReplyTo) + ": " + Truncate(message.ReplyTo.Body, 70),
-                FontSize = 11,
-                Foreground = QuoteBrush,
-                Margin = new Thickness(_bulletIndent, 0, 8, 1),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
+            var width = TranscriptScroll.Bounds.Width;
+            bubble.MaxWidth = width > 0 ? Math.Max(160, (width - 24) * 0.78) : 360;
         }
 
-        /// <summary>Bullet and body; wrapped lines hang in the 19 px text column after the bullet.</summary>
-        private Control BuildBodyBlock(Message message, double left)
+        private Control BuildBody(Message message, bool own)
         {
-            var grid = new Grid { Margin = new Thickness(left, 0, 8, 2) };
-            grid.Children.Add(new TextBlock
-            {
-                Text = "•",
-                FontSize = 12,
-                Foreground = BodyBrush,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Top,
-            });
-
             var text = new SelectableTextBlock
             {
-                FocusAdorner = null,
-                FontSize = 12,
-                Foreground = BodyBrush,
+                FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(19, 0, 0, 0),
                 Inlines = new InlineCollection(),
-            };
+            }.Res(TextBlock.ForegroundProperty, own ? "OutText" : "Text");
 
             foreach (var segment in EmoticonTable.Parse(message.Body ?? string.Empty))
             {
                 if (!segment.IsEmoticon)
                 {
-                    AppendTextWithLinks(text.Inlines, segment.Text);
+                    AppendText(text.Inlines, segment.Text, own);
                     continue;
                 }
                 var image = EmoticonPicker.Image(segment.Emoticon);
@@ -803,15 +669,15 @@ namespace HearthLiveMessenger.App
 
             if (message.IsEdited)
             {
-                text.Inlines.Add(new Run("  (edited)") { FontSize = 10, Foreground = SystemBrush });
+                var edited = new Run("  edited") { FontSize = 10.5 };
+                edited.Bind(TextElement.ForegroundProperty, text.GetResourceObservable(own ? "H.OutText" : "H.TextFaint"));
+                text.Inlines.Add(edited);
             }
-
-            grid.Children.Add(text);
-            return grid;
+            return text;
         }
 
-        /// <summary>Web addresses are clickable, as in the client.</summary>
-        private static void AppendTextWithLinks(InlineCollection inlines, string text)
+        /// <summary>Web addresses are clickable; "@name" mentions of me stand out.</summary>
+        private void AppendText(InlineCollection inlines, string text, bool own)
         {
             var index = 0;
             while (index < text.Length)
@@ -819,10 +685,10 @@ namespace HearthLiveMessenger.App
                 var start = IndexOfLink(text, index);
                 if (start < 0)
                 {
-                    inlines.Add(new Run(text.Substring(index)));
+                    AppendMentions(inlines, text.Substring(index));
                     return;
                 }
-                if (start > index) inlines.Add(new Run(text.Substring(index, start - index)));
+                if (start > index) AppendMentions(inlines, text.Substring(index, start - index));
                 var end = start;
                 while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
                 var url = text.Substring(start, end - start).TrimEnd('.', ',', ')', '!', '?');
@@ -831,11 +697,10 @@ namespace HearthLiveMessenger.App
                 var link = new TextBlock
                 {
                     Text = url,
-                    FontSize = 12,
-                    Foreground = FileBrush,
+                    FontSize = 13,
                     TextDecorations = TextDecorations.Underline,
                     Cursor = new Cursor(StandardCursorType.Hand),
-                };
+                }.Res(TextBlock.ForegroundProperty, own ? "OutText" : "Link");
                 link.PointerReleased += (s, e) =>
                 {
                     if (e.InitialPressMouseButton != MouseButton.Left) return;
@@ -847,6 +712,35 @@ namespace HearthLiveMessenger.App
             }
         }
 
+        private void AppendMentions(InlineCollection inlines, string text)
+        {
+            var me = _account.Me;
+            var handles = new List<string>();
+            if (me != null)
+            {
+                if (!string.IsNullOrEmpty(me.Username)) handles.Add("@" + me.Username);
+                if (!string.IsNullOrEmpty(me.DisplayName)) handles.Add("@" + me.DisplayName);
+            }
+            handles.Add("@You");
+            var i = 0;
+            while (i < text.Length)
+            {
+                var hit = -1;
+                string handle = null;
+                foreach (var h in handles)
+                {
+                    var at = text.IndexOf(h, i, StringComparison.OrdinalIgnoreCase);
+                    if (at >= 0 && (hit < 0 || at < hit)) { hit = at; handle = h; }
+                }
+                if (hit < 0) { inlines.Add(new Run(text.Substring(i))); return; }
+                if (hit > i) inlines.Add(new Run(text.Substring(i, hit - i)));
+                var run = new Run(text.Substring(hit, handle.Length)) { FontWeight = FontWeight.SemiBold };
+                run.Bind(TextElement.ForegroundProperty, Transcript.GetResourceObservable("H.Link"));
+                inlines.Add(run);
+                i = hit + handle.Length;
+            }
+        }
+
         private static int IndexOfLink(string text, int from)
         {
             var http = text.IndexOf("http://", from, StringComparison.OrdinalIgnoreCase);
@@ -854,6 +748,71 @@ namespace HearthLiveMessenger.App
             if (http < 0) return https;
             if (https < 0) return http;
             return Math.Min(http, https);
+        }
+
+        private Control BuildReactions(Message message, bool own)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(6, 0, 6, 0) };
+            foreach (var group in message.Reactions.Where(r => r != null && !string.IsNullOrEmpty(r.Emoji)).GroupBy(r => r.Emoji))
+            {
+                var mine = group.Any(r => r.UserId == _selfId);
+                var chip = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 0, 7, 1),
+                    Cursor = new Cursor(StandardCursorType.Hand),
+                    Child = new TextBlock { Text = group.Key + " " + group.Count(), FontSize = 11.5 }.Res(TextBlock.ForegroundProperty, "Section"),
+                };
+                chip.Res(Border.BackgroundProperty, mine ? "NavOn" : "Wall");
+                chip.Res(Border.BorderBrushProperty, mine ? "SelLine" : "Line");
+                var emoji = group.Key;
+                chip.PointerReleased += async (s, e) => { e.Handled = true; await ReactAsync(message, emoji); };
+                row.Children.Add(chip);
+            }
+            return row;
+        }
+
+        private async Task ReactAsync(Message message, string emoji)
+        {
+            try
+            {
+                var updated = await _account.Session.Api.ToggleReactionAsync(message.Id, emoji);
+                if (updated != null) { _store?.AddOrUpdate(updated); Render(); }
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not react: " + ex.Message; }
+        }
+
+        /// <summary>"Read by mira" under my last message others have read.</summary>
+        private void UpdateReadLine()
+        {
+            if (_readLine != null) { Transcript.Children.Remove(_readLine); _readLine = null; }
+            if (_store == null || _room.Reads == null) return;
+            var last = _store.Messages.LastOrDefault(m => m.RoomId == _room.Id && m.UserId == _selfId);
+            if (last == null) return;
+            var readers = _room.Reads.Where(r => r != null && r.UserId != _selfId && r.LastReadAt >= last.CreatedAt)
+                .Select(r => MemberName(r.UserId)).ToList();
+            if (readers.Count == 0) return;
+            var text = _room.IsDirect ? "Read" : "Read by " + string.Join(", ", readers);
+            _readLine = new TextBlock { Text = text, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 4, 0) }.Res(TextBlock.ForegroundProperty, "TextFaint");
+            Transcript.Children.Add(_readLine);
+        }
+
+        /// <summary>Every block carries its message for the message menu.</summary>
+        private void Add(Control block, Message message)
+        {
+            block.Tag = message;
+            if (message != null)
+            {
+                block.ContextRequested += (s, e) =>
+                {
+                    e.Handled = true;
+                    ShowMessageMenu(block, message);
+                };
+            }
+            if (_readLine != null) Transcript.Children.Remove(_readLine);
+            Transcript.Children.Add(block);
+            if (_readLine != null) Transcript.Children.Add(_readLine);
         }
 
         private string ReplyAuthor(ReplyRef reply)
@@ -875,25 +834,19 @@ namespace HearthLiveMessenger.App
         private void OnMessageAdded(Message message)
         {
             if (message == null || message.RoomId != _room.Id || _store == null) return;
-            if (_shown.Add(message.Id))
+            if (_filter.Length == 0 && _shown.Add(message.Id))
             {
-                if (_room.IsDirect)
-                {
-                    var includeName = message.UserId != _lastSender;
-                    _lastSender = message.UserId;
-                    AppendDirectMessage(message, includeName);
-                }
-                else
-                {
-                    AppendGroupMessage(message);
-                }
+                AppendMessage(message);
             }
-            // A message from the peer ends their typing line at once.
-            if (message.UserId != _selfId && _typingText != null)
+            if (message.UserId != _selfId)
             {
-                _typingText = null;
-                _typingTimer.Stop();
-                UpdateHint();
+                if (_typingText != null)
+                {
+                    _typingText = null;
+                    _typingTimer.Stop();
+                    UpdateHint();
+                }
+                if (IsActive) MarkRead();
             }
             ScrollToEnd();
         }
@@ -905,7 +858,7 @@ namespace HearthLiveMessenger.App
             if (roomId != _room.Id) return;
             Sounds.Play("nudge.wma");
             Shake();
-            if (userId != _selfId) AddSystemLine(MemberName(userId) + " has just sent you a nudge!");
+            if (userId != _selfId) AddSystemLine(MemberName(userId) + " has just sent you a nudge!", true);
         }
 
         private async void OnNudgeClick(Control anchor)
@@ -915,7 +868,7 @@ namespace HearthLiveMessenger.App
                 await _account.Session.Realtime.SendNudgeAsync(_room.Id);
                 Sounds.Play("nudge.wma");
                 Shake();
-                AddSystemLine("You have just sent a nudge.");
+                AddSystemLine("You have just sent a nudge.", true);
             }
             catch (Exception ex)
             {
@@ -923,9 +876,10 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        /// <summary>The client shakes the conversation on a nudge.</summary>
+        /// <summary>The conversation shakes on a nudge.</summary>
         private void Shake()
         {
+            if (MainWindow.SharedSettings != null && !MainWindow.SharedSettings.ShakeOnNudge) return;
             var xs = new double[] { 0, -14, 14, -10, 10, -6, 6, -3, 3, 0 };
             var started = DateTime.UtcNow;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
@@ -945,18 +899,20 @@ namespace HearthLiveMessenger.App
             timer.Start();
         }
 
-        private void AddSystemLine(string text)
+        /// <summary>The nudge rule line: centred words over a thin rule.</summary>
+        private void AddSystemLine(string text, bool rule)
         {
-            Add(new SelectableTextBlock
+            var line = new Border
             {
-                FocusAdorner = null,
-                Text = text,
-                FontSize = 11,
-                FontStyle = FontStyle.Italic,
-                Foreground = SystemBrush,
-                Margin = new Thickness(_bulletIndent, 2, 8, 2),
-                TextWrapping = TextWrapping.Wrap,
-            }, null);
+                Margin = new Thickness(30, 6, 30, 4),
+                Padding = new Thickness(0, 6, 0, 0),
+                BorderThickness = new Thickness(0, rule ? 1 : 0, 0, 0),
+                Child = new SelectableTextBlock { Text = text, FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
+                    .Res(TextBlock.ForegroundProperty, "Typing"),
+            };
+            line.Res(Border.BorderBrushProperty, "SysLine");
+            Add(line, null);
+            _lastSender = null;
             ScrollToEnd();
         }
 
@@ -975,7 +931,7 @@ namespace HearthLiveMessenger.App
 
         // ---------------------------------------------------------------- attachments
 
-        private static string MimeFor(string path)
+        internal static string MimeFor(string path)
         {
             switch (Path.GetExtension(path).ToLowerInvariant())
             {
@@ -984,6 +940,10 @@ namespace HearthLiveMessenger.App
                 case ".jpeg": return "image/jpeg";
                 case ".gif": return "image/gif";
                 case ".webp": return "image/webp";
+                case ".mp4": return "video/mp4";
+                case ".webm": return "video/webm";
+                case ".mp3": return "audio/mpeg";
+                case ".ogg": return "audio/ogg";
                 case ".pdf": return "application/pdf";
                 case ".txt": return "text/plain";
                 case ".zip": return "application/zip";
@@ -1005,8 +965,8 @@ namespace HearthLiveMessenger.App
             {
                 using (var stream = File.OpenRead(path))
                 {
-                    var message = await _account.Session.Api.UploadAttachmentAsync(_room.Id, stream, name, MimeFor(path));
-                    if (message != null) StatusLine.Text = string.Empty;
+                    var message = await _account.Session.SendFileAsync(_room.Id, stream, name, MimeFor(path));
+                    StatusLine.Text = string.Empty;
                 }
             }
             catch (Exception ex)
@@ -1015,7 +975,7 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        private void AppendAttachmentBlocks(Message message, double left)
+        private void AppendAttachments(StackPanel column, Message message, bool own)
         {
             if (message.Attachments == null) return;
             foreach (var attachment in message.Attachments)
@@ -1024,55 +984,60 @@ namespace HearthLiveMessenger.App
                 if (attachment.IsImage && StickerService.StickerIdFromFileName(attachment.Filename) != null)
                 {
                     // A server sticker: no frame, a fixed size, and it plays.
-                    var sticker = new AnimatedPicture
-                    {
-                        Width = 140,
-                        Height = 140,
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        Margin = new Thickness(left + 19, 2, 8, 2),
-                    };
-                    var stickerAttachment = attachment;
-                    Add(sticker, message);
-                    _ = LoadStickerAsync(stickerAttachment, sticker);
+                    var sticker = new AnimatedPicture { Width = 132, Height = 132, HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left };
+                    column.Children.Add(sticker);
+                    _ = LoadStickerAsync(attachment, sticker);
                 }
                 else if (attachment.IsImage)
                 {
-                    var image = new Image
-                    {
-                        MaxWidth = 240,
-                        MaxHeight = 200,
-                        Stretch = Stretch.Uniform,
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        Margin = new Thickness(left + 19, 2, 8, 2),
-                        Cursor = new Cursor(StandardCursorType.Hand),
-                    };
+                    var image = new Image { Stretch = Stretch.UniformToFill };
                     RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+                    var frame = new Border
+                    {
+                        CornerRadius = new CornerRadius(12),
+                        ClipToBounds = true,
+                        BorderThickness = new Thickness(1),
+                        Child = image,
+                        Cursor = new Cursor(StandardCursorType.Hand),
+                        HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                        Width = 220,
+                        Height = 150,
+                    };
+                    frame.Res(Border.BorderBrushProperty, own ? "OutLine" : "InLine");
+                    frame.Res(Border.BackgroundProperty, "Wall");
                     var captured = attachment;
-                    image.PointerReleased += (s, e) =>
+                    frame.PointerReleased += (s, e) =>
                     {
                         if (e.InitialPressMouseButton == MouseButton.Left) _ = SaveAndOpenAsync(captured);
                     };
-                    Add(image, message);
-                    _ = LoadAttachmentImageAsync(attachment, image);
+                    column.Children.Add(frame);
+                    _ = LoadAttachmentImageAsync(attachment, image, frame);
                 }
                 else
                 {
-                    var row = new TextBlock
+                    var card = new Border
                     {
-                        Text = attachment.Filename + "   (" + FormatSize(attachment.Size) + ")",
-                        FontSize = 12,
-                        Foreground = FileBrush,
-                        TextDecorations = TextDecorations.Underline,
-                        Margin = new Thickness(left + 19, 1, 8, 1),
+                        CornerRadius = new CornerRadius(12),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(11, 7),
                         Cursor = new Cursor(StandardCursorType.Hand),
-                        HorizontalAlignment = HorizontalAlignment.Left,
+                        HorizontalAlignment = own ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                     };
+                    card.Res(Border.BackgroundProperty, own ? "Out" : "BubbleIn");
+                    card.Res(Border.BorderBrushProperty, own ? "OutLine" : "InLine");
+                    var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    line.Children.Add(HearthParts.Glyph("M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20Z", 18, own ? "OutText" : "Section"));
+                    var words = new StackPanel();
+                    words.Children.Add(HearthParts.Text(attachment.Filename, 12.5, own ? "OutText" : "Text", true));
+                    words.Children.Add(HearthParts.Text(FormatSize(attachment.Size), 11, own ? "OutText" : "TextSoft"));
+                    line.Children.Add(words);
+                    card.Child = line;
                     var captured = attachment;
-                    row.PointerReleased += (s, e) =>
+                    card.PointerReleased += (s, e) =>
                     {
                         if (e.InitialPressMouseButton == MouseButton.Left) _ = SaveAndOpenAsync(captured);
                     };
-                    Add(row, message);
+                    column.Children.Add(card);
                 }
             }
         }
@@ -1082,7 +1047,7 @@ namespace HearthLiveMessenger.App
         {
             try
             {
-                var bytes = await _account.Session.Api.DownloadAttachmentAsync(attachment.Id);
+                var bytes = await _account.Session.DownloadAttachmentAsync(_room.Id, attachment);
                 if (bytes == null) return;
                 var folder = Environment.GetEnvironmentVariable("XDG_DOWNLOAD_DIR");
                 if (string.IsNullOrEmpty(folder))
@@ -1103,27 +1068,27 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        private async Task LoadAttachmentImageAsync(Attachment attachment, Image target)
+        private async Task LoadAttachmentImageAsync(Attachment attachment, Image target, Border frame)
         {
             try
             {
-                var bytes = await _account.Session.Api.DownloadAttachmentAsync(attachment.Id);
+                var bytes = await _account.Session.DownloadAttachmentAsync(_room.Id, attachment);
                 if (bytes == null || bytes.Length == 0) return;
                 Bitmap image;
                 using (var stream = new MemoryStream(bytes)) image = new Bitmap(stream);
                 target.Source = image;
                 var scale = Math.Min(1.0, Math.Min(240.0 / image.PixelSize.Width, 200.0 / image.PixelSize.Height));
-                target.Width = Math.Max(1, image.PixelSize.Width * scale);
-                target.Height = Math.Max(1, image.PixelSize.Height * scale);
+                frame.Width = Math.Max(40, image.PixelSize.Width * scale);
+                frame.Height = Math.Max(40, image.PixelSize.Height * scale);
                 ScrollToEnd();
             }
             catch (Exception)
             {
-                target.IsVisible = false;
+                frame.IsVisible = false;
             }
         }
 
-        private static string FormatSize(long bytes)
+        internal static string FormatSize(long bytes)
         {
             if (bytes < 1024) return bytes + " B";
             if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
@@ -1144,7 +1109,7 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        // ---------------------------------------------------------------- stickers and GIFs
+        // ---------------------------------------------------------------- the emoji drawer: Emoji, GIFs, Stickers
 
         private void OnStickerClick(Control anchor)
         {
@@ -1154,8 +1119,9 @@ namespace HearthLiveMessenger.App
                 return;
             }
             var stickers = StickerService.For(_account.Session.Api);
-            StickerPopup.Child = new StickerPicker(stickers, s => _ = SendStickerAsync(stickers, s), g => _ = SendGifAsync(stickers, g));
-            StickerPopup.PlacementTarget = StickerHit;
+            var emoji = EmoticonPicker.Grid(code => InsertEmoticon(code));
+            StickerPopup.Child = new StickerPicker(stickers, s => _ = SendStickerAsync(stickers, s), g => _ = SendGifAsync(stickers, g), emoji);
+            StickerPopup.PlacementTarget = anchor;
             StickerPopup.IsOpen = true;
         }
 
@@ -1203,24 +1169,6 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        // ---------------------------------------------------------------- emoticons
-
-        private void OnEmoticonClick(Control anchor)
-        {
-            if (EmoticonPopup.IsOpen)
-            {
-                EmoticonPopup.IsOpen = false;
-                return;
-            }
-            EmoticonPopup.Child = EmoticonPicker.Build(code =>
-            {
-                EmoticonPopup.IsOpen = false;
-                InsertEmoticon(code);
-            });
-            EmoticonPopup.PlacementTarget = EmoticonHit;
-            EmoticonPopup.IsOpen = true;
-        }
-
         private void InsertEmoticon(string code)
         {
             if (string.IsNullOrEmpty(code)) return;
@@ -1266,7 +1214,7 @@ namespace HearthLiveMessenger.App
             }
         }
 
-        /// <summary>Pasting a picture or copied files sends them, as on Windows.</summary>
+        /// <summary>Pasting a picture or copied files sends them.</summary>
         private async Task<bool> TryPasteImageOrFilesAsync()
         {
             try
@@ -1281,13 +1229,13 @@ namespace HearthLiveMessenger.App
                     if (!formats.Contains(format)) continue;
                     var data = await clipboard.GetDataAsync(format) as byte[];
                     if (data == null || data.Length == 0) continue;
-                    StatusLine.Text = "Sending image...";
+                    StatusLine.Text = "Sending picture...";
                     using (var stream = new MemoryStream(data))
                     {
-                        var message = await _account.Session.Api.UploadAttachmentAsync(_room.Id, stream,
+                        await _account.Session.SendFileAsync(_room.Id, stream,
                             format.Contains("jpeg") ? "clipboard.jpg" : "clipboard.png",
                             format.Contains("jpeg") ? "image/jpeg" : "image/png");
-                        if (message != null) StatusLine.Text = string.Empty;
+                        StatusLine.Text = string.Empty;
                     }
                     return true;
                 }
@@ -1404,7 +1352,7 @@ namespace HearthLiveMessenger.App
         private async Task DeleteMessageAsync(Message message)
         {
             if (message == null) return;
-            if (!await Dialogs.ConfirmAsync(this, "Delete message", "Delete this message?")) return;
+            if (!await Dialogs.ConfirmAsync(this, "Delete this message?", null, "Delete", true)) return;
             try
             {
                 await _account.Session.Api.DeleteMessageAsync(message.Id);
@@ -1417,6 +1365,20 @@ namespace HearthLiveMessenger.App
             }
         }
 
+        private async Task ForwardAsync(Message message)
+        {
+            try
+            {
+                var rooms = _account.Session.VisibleRooms.Where(r => r != null && r.Id != _room.Id).ToList();
+                var picked = await Dialogs.PickAsync(this, "Forward to", rooms, r => MainWindow.Displayable(r.Title(_selfId)), false, "Forward");
+                if (picked.Count == 0) return;
+                await _account.Session.Api.ForwardMessageAsync(message.Id, picked[0].Id);
+                StatusLine.Text = "Forwarded";
+            }
+            catch (Exception ex) { StatusLine.Text = "Could not forward: " + ex.Message; }
+        }
+
+        /// <summary>Reply · React · Pin · Forward · Edit · Delete · Copy (DesktopA board).</summary>
         private void ShowMessageMenu(Control block, Message message)
         {
             var own = message.UserId == _selfId && !message.IsSystemText;
@@ -1424,37 +1386,40 @@ namespace HearthLiveMessenger.App
 
             if (!message.IsSystemText)
             {
-                var reply = new MenuItem { Header = "Reply" };
-                reply.Click += (s, e) => BeginReply(message);
-                menu.Items.Add(reply);
+                menu.Items.Add(Item("Reply", () => BeginReply(message)));
+                var react = new MenuItem { Header = "React" };
+                foreach (var emoji in QuickReactions)
+                {
+                    var e1 = emoji;
+                    react.Items.Add(Item(emoji, async () => await ReactAsync(message, e1)));
+                }
+                menu.Items.Add(react);
+                var pinned = (_room.Pinned ?? new List<Message>()).Any(p => p != null && p.Id == message.Id);
+                menu.Items.Add(Item(pinned ? "Unpin" : "Pin", async () => await TogglePinAsync(message)));
+                menu.Items.Add(Item("Forward...", async () => await ForwardAsync(message)));
             }
-            if (own)
-            {
-                var edit = new MenuItem { Header = "Edit" };
-                edit.Click += (s, e) => BeginEdit(message);
-                menu.Items.Add(edit);
-                var delete = new MenuItem { Header = "Delete" };
-                delete.Click += async (s, e) => await DeleteMessageAsync(message);
-                menu.Items.Add(delete);
-            }
-            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-
-            var copy = new MenuItem { Header = "Copy" };
-            copy.Click += async (s, e) =>
+            if (own && !string.IsNullOrEmpty(message.Body)) menu.Items.Add(Item("Edit", () => BeginEdit(message)));
+            menu.Items.Add(Item("Copy", async () =>
             {
                 var selected = FindSelection(block);
                 var text = string.IsNullOrEmpty(selected) ? (message.Body ?? string.Empty) : selected;
                 if (text.Length > 0 && Clipboard != null) await Clipboard.SetTextAsync(text);
-            };
-            menu.Items.Add(copy);
+            }));
+            if (own)
+            {
+                menu.Items.Add(new Separator());
+                var delete = Item("Delete", async () => await DeleteMessageAsync(message));
+                delete.Classes.Add("danger");
+                menu.Items.Add(delete);
+            }
             menu.Open(block);
         }
 
         private static string FindSelection(Control block)
         {
-            var selectable = block as SelectableTextBlock
-                             ?? (block as Panel)?.Children.OfType<SelectableTextBlock>().FirstOrDefault();
-            return selectable == null ? null : selectable.SelectedText;
+            foreach (var selectable in block.GetVisualDescendants().OfType<SelectableTextBlock>())
+                if (!string.IsNullOrEmpty(selectable.SelectedText)) return selectable.SelectedText;
+            return null;
         }
 
         // ---------------------------------------------------------------- typing
@@ -1467,7 +1432,8 @@ namespace HearthLiveMessenger.App
                 _typingDelay = null;
             }
 
-            var typing = !string.IsNullOrEmpty(Composer.Text);
+            var typing = !string.IsNullOrEmpty(Composer.Text)
+                && (MainWindow.SharedSettings == null || MainWindow.SharedSettings.SendTyping);
             // Only tell the server when the state flips, not on every key.
             if (typing != _typingSent)
             {
@@ -1494,7 +1460,7 @@ namespace HearthLiveMessenger.App
         {
             if (roomId != _room.Id || userId == _selfId) return;
             var who = _room.IsDirect ? _peerName : MemberName(userId);
-            _typingText = typing ? who + " is writing a message..." : null;
+            _typingText = typing ? who + " is writing..." : null;
             _typingTimer.Stop();
             if (typing) _typingTimer.Start();
             UpdateHint();
@@ -1502,18 +1468,12 @@ namespace HearthLiveMessenger.App
 
         private void UpdateHint()
         {
-            string hint = null;
-            if (_editing != null)
-                hint = "Editing message — Enter saves, Esc cancels";
-            else if (_replyTo != null)
-                hint = "Replying to " + MessageAuthor(_replyTo) + ": " + Truncate(_replyTo.Body ?? string.Empty, 40) + "   (Esc cancels)";
-            else if (!string.IsNullOrEmpty(_typingText))
-                hint = _typingText;
+            ReplyBar.IsVisible = _editing != null || _replyTo != null;
+            if (_editing != null) ReplyText.Text = "Editing";
+            else if (_replyTo != null) ReplyText.Text = "Replying to " + MessageAuthor(_replyTo) + ": " + Truncate(_replyTo.Body ?? string.Empty, 50);
 
-            TypingLine.Text = hint ?? string.Empty;
-            TypingLine.IsVisible = hint != null;
-            Transcript.Margin = new Thickness(0, 4, 0, hint != null ? 18 : 0);
-            if (hint != null) ScrollToEnd();
+            TypingLine.Text = _typingText ?? string.Empty;
+            TypingLine.IsVisible = !string.IsNullOrEmpty(_typingText);
         }
 
         private string MessageAuthor(Message message)
@@ -1529,7 +1489,7 @@ namespace HearthLiveMessenger.App
         {
             StatusLine.Text = state == RealtimeState.Open
                 ? string.Empty
-                : (state == RealtimeState.Closed ? "Disconnected." : "Reconnecting...");
+                : (state == RealtimeState.Closed ? "Disconnected" : "Reconnecting...");
         }
 
         private void OnClosingWindow(object sender, WindowClosingEventArgs e)
@@ -1539,6 +1499,7 @@ namespace HearthLiveMessenger.App
             if (_account == null) return;
             Unsubscribe();
             EmoticonPopup.IsOpen = false;
+            StickerPopup.IsOpen = false;
             _typingDelay?.Cancel();
             if (_typingSent)
             {
@@ -1550,16 +1511,15 @@ namespace HearthLiveMessenger.App
         private void UpdatePeerStatus()
         {
             var peer = PeerMember();
-            if (peer == null)
+            if (!_room.IsDirect || peer == null)
             {
                 PeerStatus.Text = _room.Members == null ? string.Empty : _room.Members.Count + " members";
-                OnGroupMembersShown();
                 return;
             }
-            PeerStatus.Text = StatusText(peer.Status ?? PresenceStatus.Offline);
+            PeerStatus.Text = "(" + StatusWord(peer.Status ?? PresenceStatus.Offline) + ")";
             PeerMessage.Text = MainWindow.Displayable(peer.StatusMessage ?? string.Empty);
-            _lastPeerWidth = -1;
-            PositionStatus();
+            PeerMessage.IsVisible = !string.IsNullOrEmpty(PeerMessage.Text);
+            if (_peerTile != null) _peerTile.SetStatus(peer.Status ?? PresenceStatus.Offline);
         }
     }
 }

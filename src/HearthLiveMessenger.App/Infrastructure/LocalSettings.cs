@@ -29,6 +29,10 @@ namespace HearthLiveMessenger.App.Infrastructure
             [JsonProperty("crashReports")] public bool CrashReports { get; set; }
             [JsonProperty("cameraOffInCalls")] public bool CameraOffInCalls { get; set; }
             [JsonProperty("skin")] public string Skin { get; set; } = "Hearth";
+            [JsonProperty("theme")] public string Theme { get; set; } = "light";
+            [JsonProperty("accent")] public string Accent { get; set; }
+            [JsonProperty("saysLines")] public bool SaysLines { get; set; } = true;
+            [JsonProperty("framedTiles")] public bool FramedTiles { get; set; } = true;
             [JsonProperty("favorites")] public System.Collections.Generic.List<string> Favorites { get; set; } = new System.Collections.Generic.List<string>();
         }
 
@@ -110,6 +114,14 @@ namespace HearthLiveMessenger.App.Infrastructure
         public bool FullSizePhotos { get { return _state.FullSizePhotos; } set { _state.FullSizePhotos = value; Save(); } }
         public bool CrashReports { get { return _state.CrashReports; } set { _state.CrashReports = value; Save(); } }
         public bool CameraOffInCalls { get { return _state.CameraOffInCalls; } set { _state.CameraOffInCalls = value; Save(); } }
+        /// <summary>Appearance, as Ember's: "light", "dark" or "black".</summary>
+        public string Theme { get { return string.IsNullOrEmpty(_state.Theme) ? "light" : _state.Theme; } set { _state.Theme = value; Save(); } }
+        /// <summary>Accent colour as #RRGGBB, or null for Hearth blue.</summary>
+        public string Accent { get { return _state.Accent; } set { _state.Accent = value; Save(); } }
+        /// <summary>"mira says:" above each run in a one-to-one chat.</summary>
+        public bool SaysLines { get { return _state.SaysLines; } set { _state.SaysLines = value; Save(); } }
+        /// <summary>Pictures in the framed tile with the presence ring; off: plain rounded pictures.</summary>
+        public bool FramedTiles { get { return _state.FramedTiles; } set { _state.FramedTiles = value; Save(); } }
         /// <summary>Contacts pinned to the top of the list. Kept on this PC.</summary>
         public System.Collections.Generic.IReadOnlyList<string> Favorites { get { return _state.Favorites ?? new System.Collections.Generic.List<string>(); } }
 
