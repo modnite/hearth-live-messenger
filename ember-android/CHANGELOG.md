@@ -3,6 +3,7 @@
 One entry per release. All dates are 2026.
 
 ## 1.20.2 (20 Dec)
+- Ember's own message chime and ringtone play again. Since 1.20.0 notifications pointed at the wrong file and made no sound (and in 1.19 the two were swapped with the typing sound). Changes made to the Messages or Calls notification settings in Android need setting again.
 - Updates now come from the Hearth Live Messenger repository (github.com/modnite/hearth-live-messenger), where the Android app now lives.
 - The status bar and notification icon is the Hearth fireplace, on Hearth blue in the notification shade.
 - Recording a voice note happens inside the message box: a bin to throw it away, a red dot with the time, bars that move with your voice, and the round button to send it.

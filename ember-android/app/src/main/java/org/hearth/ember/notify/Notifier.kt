@@ -31,10 +31,12 @@ class Notifier(private val context: Context) {
     var callsChannel = CHANNEL_CALLS
         private set
 
-    private fun soundKey(choice: String?) = when (choice) { null -> "ember1"; "silent" -> "silent"; else -> Integer.toHexString(choice.hashCode()) }
+    private fun soundKey(choice: String?) = when (choice) { null -> "ember2"; "silent" -> "silent"; else -> Integer.toHexString(choice.hashCode()) }
     private fun soundUri(choice: String?, type: Int): android.net.Uri? = when (choice) {
         // Ember's own chime and ringtone unless another sound was chosen.
-        null -> android.net.Uri.parse("android.resource://" + context.packageName + "/" + (if (type == android.media.RingtoneManager.TYPE_RINGTONE) R.raw.ember_ring else R.raw.ember_notify))
+        // By name, not by resource number: channels keep the address for good, and the numbers shift between builds
+        // (1.20 moved them, so the old channels pointed at a layout file and played nothing).
+        null -> android.net.Uri.parse("android.resource://" + context.packageName + "/raw/" + (if (type == android.media.RingtoneManager.TYPE_RINGTONE) "ember_ring" else "ember_notify"))
         "silent" -> null
         else -> android.net.Uri.parse(choice)
     }
