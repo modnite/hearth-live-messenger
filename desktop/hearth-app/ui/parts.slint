@@ -770,3 +770,17 @@ export component MenuCard inherits Rectangle {
         @children
     }
 }
+
+// The clock animated pictures follow, in ms; the app moves it about 25 times a second, so a window
+// only repaints while something animated is showing in it.
+export global Anim {
+    in-out property <int> clock;
+}
+
+// A picture that plays when it is animated (GIF or WebP frames), and stays still otherwise.
+export component Picture inherits Image {
+    in property <image> still;
+    in property <[image]> frames;
+    in property <int> frame-ms: 100;
+    source: root.frames.length > 1 ? root.frames[mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length)] : root.still;
+}

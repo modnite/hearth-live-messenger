@@ -1,6 +1,6 @@
 // Windows B (1:1, 485 x 560) and C (group, with members): the conversation window.
 import { H, T } from "theme.slint";
-import { DialogCard } from "parts.slint";
+import { DialogCard, Picture } from "parts.slint";
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
          PillTab, HearthChip } from "parts.slint";
@@ -20,6 +20,8 @@ export struct Attachment {
     busy: bool,         // voice: downloading before it plays
     fraction: float,    // voice: how far it has played, 0..1
     speed: string,      // voice: "1×", "1.5×", "2×"
+    frames: [image],    // animated sticker/GIF frames
+    frame-ms: int,
 }
 
 export struct Msg {
@@ -42,7 +44,7 @@ export struct Msg {
 
 export struct Member { id: string, name: string, status: string, letter: string, fill: color, picture: image, has-picture: bool, role: string }
 
-export struct PickItem { key: string, label: string, picture: image, has-picture: bool }
+export struct PickItem { key: string, label: string, picture: image, has-picture: bool, frames: [image], frame-ms: int }
 export struct EmojiGroup { name: string, icon: string, items: [PickItem] }
 
 component ReactionChip inherits Rectangle {
@@ -146,10 +148,12 @@ component AttachmentView inherits Rectangle {
     background: a.kind == "sticker" ? transparent : (a.kind == "file" || a.kind == "voice") ? (own ? H.out-top : H.bubble-in) : H.sky3;
     border-width: (a.kind == "file" || a.kind == "voice") ? 1px : 0;
     border-color: own ? H.out-line : H.in-line;
-    if a.has-picture: Image {
+    if a.has-picture: Picture {
         width: parent.width;
         height: parent.height;
-        source: a.picture;
+        still: a.picture;
+        frames: a.frames;
+        frame-ms: a.frame-ms;
         image-fit: a.kind == "sticker" ? contain : cover;
     }
     if !a.has-picture && (a.kind == "image" || a.kind == "video" || a.kind == "gif"): HearthSpinner { }
@@ -348,6 +352,8 @@ export component ConversationWindow inherits Window {
     in-out property <string> sticker-shelf;
     in-out property <string> sticker-query;
     in-out property <int> react-index: -1;   // reacting to this row with the emoji drawer ("+" in the message menu)
+    // a closed drawer forgets the reaction it was opened for, so Stickers and GIFs come back next time
+    changed drawer => { if (self.drawer == 0) { self.react-index = -1; } }
     in-out property <bool> recording: false;
     in-out property <string> rec-time: "0:00";
     in-out property <[float]> rec-levels;
@@ -666,7 +672,7 @@ export component ConversationWindow inherits Window {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                if (root.drawer >= 1 && root.drawer <= 3) { root.drawer = 0; composer.focus(); } else { root.drawer = 1; }
+                                if (root.drawer >= 1 && root.drawer <= 3) { root.drawer = 0; composer.focus(); } else { root.react-index = -1; root.drawer = 1; }
                             }
                         }
                     }
@@ -712,7 +718,7 @@ export component ConversationWindow inherits Window {
                         height: 52px;
                         visible: !root.recording;
                         Glyph { data: G.paperclip; size: 22px; colour: H.section; transform-rotation: 45deg; }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.drawer = root.drawer == 4 ? 0 : 4; } }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.react-index = -1; root.drawer = root.drawer == 4 ? 0 : 4; } }
                     }
                     // the round button: records a voice note while the box is empty, sends once something is typed
                     Rectangle {
@@ -971,7 +977,7 @@ export component ConversationWindow inherits Window {
                             height: pick.tile;
                             border-radius: 6px;
                             background: ta.has-hover ? T.glow : transparent;
-                            if it.has-picture: Image { width: parent.width - 8px; height: parent.height - 8px; source: it.picture; image-fit: contain; }
+                            if it.has-picture: Picture { width: parent.width - 8px; height: parent.height - 8px; still: it.picture; frames: it.frames; frame-ms: it.frame-ms; image-fit: contain; }
                             if !it.has-picture: Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
                             ta := TouchArea {
                                 mouse-cursor: pointer;
