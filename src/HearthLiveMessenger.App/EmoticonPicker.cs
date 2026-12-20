@@ -36,61 +36,34 @@ namespace HearthLiveMessenger.App
         private static readonly Color PanelBackground = Color.FromRgb(0xF7, 0xFB, 0xFE);
 
         /// <summary>Shows the picker above the anchor; selecting an item invokes the callback.</summary>
-        public static Popup Show(Window owner, UIElement anchor, Action<string> onChosen)
+        /// <summary>The Emoji tab of the drawer: a plain grid of glow-on-hover cells.</summary>
+        public static FrameworkElement Grid(Action<string> onChosen)
         {
-            var panel = new StackPanel { Margin = new Thickness(8) };
-            panel.Children.Add(new TextBlock
-            {
-                Text = "Your emoticons",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x35, 0x5A, 0x88)),
-                Margin = new Thickness(2, 0, 0, 6),
-            });
-
-            var grid = new WrapPanel { Width = 300 };
-            var popup = new Popup
-            {
-                PlacementTarget = anchor,
-                Placement = PlacementMode.Top,
-                StaysOpen = true,
-                AllowsTransparency = false,
-                HorizontalOffset = -40,
-                VerticalOffset = -4,
-            };
-
+            var grid = new WrapPanel { Margin = new Thickness(6, 4, 2, 4) };
             for (var i = 0; i < Files.Length; i++)
             {
                 var index = i;
                 var image = Image(Files[i]);
-                var button = new Button
+                var cell = new Border
                 {
-                    Width = 28,
-                    Height = 28,
-                    Margin = new Thickness(1),
-                    Style = Application.Current == null
-                        ? null
-                        : Application.Current.TryFindResource("WlmCellButton") as Style,
+                    Width = 40,
+                    Height = 38,
+                    CornerRadius = new CornerRadius(8),
+                    Background = Brushes.Transparent,
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    Child = image == null ? null : new Image { Source = image, Width = 24, Height = 24 },
                     ToolTip = EmoticonTable.CodeAt(i),
-                    Content = image == null ? null : new Image { Source = image, Width = 20, Height = 20 },
                 };
-                button.Click += (s, e) =>
+                cell.MouseEnter += (s, e) => cell.Background = Hearth.HearthResources.Brush("Glow");
+                cell.MouseLeave += (s, e) => cell.Background = Brushes.Transparent;
+                cell.MouseLeftButtonUp += (s, e) =>
                 {
-                    popup.IsOpen = false;
+                    e.Handled = true;
                     if (onChosen != null) onChosen(EmoticonTable.CodeAt(index));
                 };
-                grid.Children.Add(button);
+                grid.Children.Add(cell);
             }
-            panel.Children.Add(grid);
-
-            popup.Child = new Border
-            {
-                Background = new SolidColorBrush(PanelBackground),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x9A, 0xC3, 0xDE)),
-                BorderThickness = new Thickness(1),
-                Child = panel,
-            };
-            popup.IsOpen = true;
-            return popup;
+            return grid;
         }
     }
 }

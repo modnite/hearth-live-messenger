@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -23,7 +26,7 @@ namespace HearthLiveMessenger.App
                 ResizeMode = ResizeMode.NoResize,
                 ShowInTaskbar = false,
                 WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
-                Style = HearthParts.S("H.Window"),
+                Style = HearthParts.S("Window"),
             };
             window.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; window.Close(); } };
             return window;
@@ -60,7 +63,89 @@ namespace HearthLiveMessenger.App
 
         public static Button Main(string text, bool danger = false)
         {
-            return new Button { Content = text, IsDefault = true, MinWidth = 72, Style = HearthParts.S(danger ? "H.Danger" : "H.Primary") };
+            return new Button { Content = text, IsDefault = true, MinWidth = 72, Style = HearthParts.S(danger ? "Danger" : "Primary") };
+        }
+
+        public static Task<bool> ConfirmAsync(Window owner, string title, string question)
+        {
+            return ConfirmAsync(owner, title, question, "OK", false);
+        }
+
+        public static Task<bool> ConfirmAsync(Window owner, string title, string question, string confirm, bool danger)
+        {
+            return Task.FromResult(MessageDialog.Confirm(owner, title, question, confirm, "Cancel", danger));
+        }
+
+        /// <summary>One line of text (rename a group, a topic). Null when cancelled.</summary>
+        public static Task<string> AskTextAsync(Window owner, string title, string initial, string label, string confirm = "Save")
+        {
+            var box = new TextBox { Text = initial ?? string.Empty };
+            HA.SetWatermark(box, label);
+            StackPanel buttons;
+            var window = Card(owner, title, box, out buttons);
+            var cancel = Cancel();
+            var ok = Main(confirm);
+            ok.Click += (s, e) => window.DialogResult = true;
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(ok);
+            window.Loaded += (s, e) => { box.Focus(); box.SelectAll(); };
+            return Task.FromResult(window.ShowDialog() == true ? box.Text : null);
+        }
+
+        /// <summary>Pick from a list (add people, forward to). Multiple picks when <paramref name="many"/>.</summary>
+        public static Task<List<T>> PickAsync<T>(Window owner, string title, IList<T> items, Func<T, string> label, bool many, string confirm)
+        {
+            var search = new TextBox { Style = HearthParts.S("Search") };
+            HA.SetWatermark(search, "Search");
+            var list = new HStack { Spacing = 2 };
+            var chosen = new HashSet<int>();
+            var rows = new List<FrameworkElement>();
+            Button ok = null;
+            Window window = null;
+            for (var i = 0; i < items.Count; i++)
+            {
+                var index = i;
+                FrameworkElement row;
+                if (many)
+                {
+                    var check = new CheckBox { Content = label(items[i]), Margin = new Thickness(4) };
+                    RoutedEventHandler changed = (s, e) => { if (check.IsChecked == true) chosen.Add(index); else chosen.Remove(index); ok.IsEnabled = chosen.Count > 0; };
+                    check.Checked += changed;
+                    check.Unchecked += changed;
+                    row = check;
+                }
+                else
+                {
+                    var b = new Border { Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(6), Child = HearthParts.Text(label(items[i]), 13), Style = HearthParts.S("Row") };
+                    b.MouseLeftButtonUp += (s, e) => { chosen.Clear(); chosen.Add(index); window.DialogResult = true; };
+                    row = b;
+                }
+                row.Tag = label(items[i]);
+                rows.Add(row);
+                list.Children.Add(row);
+            }
+            search.TextChanged += (s, e) =>
+            {
+                var q = (search.Text ?? string.Empty).Trim();
+                foreach (var r in rows) r.Visibility = q.Length == 0 || ((string)r.Tag).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0 ? Visibility.Visible : Visibility.Collapsed;
+            };
+            var body = new HStack { Spacing = 8 };
+            body.Children.Add(search);
+            body.Children.Add(new ScrollViewer { Content = list, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            StackPanel buttons;
+            window = Card(owner, title, body, out buttons);
+            buttons.Children.Add(Cancel());
+            if (many)
+            {
+                ok = Main(confirm);
+                ok.IsEnabled = false;
+                ok.Click += (s, e) => window.DialogResult = true;
+                buttons.Children.Add(ok);
+            }
+            window.Loaded += (s, e) => search.Focus();
+            var confirmed = window.ShowDialog() == true;
+            if (!confirmed) return Task.FromResult(new List<T>());
+            return Task.FromResult(chosen.OrderBy(i => i).Select(i => items[i]).ToList());
         }
     }
 

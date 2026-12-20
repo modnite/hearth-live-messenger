@@ -6,24 +6,30 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using HearthLiveMessenger.App.Hearth;
 using HearthLiveMessenger.App.Infrastructure;
 using HearthLiveMessenger.Core;
 
 namespace HearthLiveMessenger.App
 {
     /// <summary>
-    /// Options, the approved desktop design: nine pages, one per area of the Hearth server (Personal, Account and security, Privacy and contacts,
-    /// Messages, Notifications and sounds, Files and backup, Calls, Appearance and skins, Server). A search box filters the pages. Settings that live on
-    /// this PC are applied on OK or Apply; things the server owns (password, two-step, blocks, mutes, backups) act at once and say so.
+    /// Options, laid out like Ember's settings and the Linux client: a searchable page list on the left and
+    /// cards of rows on the right. Switches apply at once; fields and the profile are saved when the window closes.
+    /// Things the server owns (password, two-step, blocks, backups) act at once.
     /// </summary>
     public partial class OptionsWindow : Window
     {
+        private static readonly string[][] Accents =
+        {
+            new[] { "Hearth blue", null }, new[] { "Blue", "#2F6FED" }, new[] { "Teal", "#0F9D8A" }, new[] { "Green", "#2E9E4F" }, new[] { "Yellow", "#E0A100" },
+            new[] { "Red", "#D93025" }, new[] { "Pink", "#D6336C" }, new[] { "Purple", "#7048E8" }, new[] { "Graphite", "#607D8B" },
+        };
+
         private sealed class Page
         {
             public string Title;
             public string Keywords;
-            public Action<StackPanel> Build;
-            public TextBlock NavItem;
+            public Action<Panel> Build;
             public Border NavBox;
         }
 
@@ -32,6 +38,7 @@ namespace HearthLiveMessenger.App
         private readonly List<Page> _pages = new List<Page>();
         private readonly List<Action> _apply = new List<Action>();
         private Page _current;
+        private bool _closing;
 
         public OptionsWindow(HearthAccount account, LocalSettings settings, string startPage = null)
         {
@@ -41,24 +48,25 @@ namespace HearthLiveMessenger.App
             _account = account;
             _settings = settings;
 
-            AddPage("Personal", "name picture avatar status message profile", PersonalPage);
-            AddPage("Account & security", "password username two-step code authenticator recovery remember device sign-in away offline", AccountPage);
-            AddPage("Privacy & contacts", "friend code requests blocked block receipts typing", PrivacyPage);
-            AddPage("Messages", "typing nudge shake enter send encrypted e2ee key", MessagesPage);
-            AddPage("Notifications & sounds", "sound toast notification mute notify mentions tray crash report", NotificationsPage);
-            AddPage("Files & backup", "backup restore folder webdav s3 ftp sftp server quota key download files photos encryption", FilesPage);
-            AddPage("Calls", "call camera microphone webview2 livekit video", CallsPage);
-            AddPage("Appearance & skins", "skin theme density text size colour", AppearancePage);
-            AddPage("Server", "server version invite link registration limits features motd", ServerPage);
+            AddPage("Profile", "name picture avatar status message personal", PersonalPage);
+            AddPage("Username and password", "password username two-step code authenticator recovery remember device sign-in away offline account security", AccountPage);
+            AddPage("Privacy", "friend code requests blocked block receipts typing contacts", PrivacyPage);
+            AddPage("Chats and calls", "typing nudge shake enter send encrypted e2ee key messages call camera microphone video", MessagesPage);
+            AddPage("Notifications and sounds", "sound toast notification mute notify mentions tray crash report", NotificationsPage);
+            AddPage("Files and backup", "backup restore folder webdav s3 ftp sftp server quota key download files photos encryption", FilesPage);
+            AddPage("Appearance", "theme dark light black accent colour color density says tiles", AppearancePage);
+            AddPage("About", "server version invite link registration limits features motd", ServerPage);
 
             foreach (var page in _pages)
             {
-                var label = new TextBlock { Text = page.Title, Foreground = Brush("#355A88"), Padding = new Thickness(11, 7, 11, 7) };
-                var box = new Border { CornerRadius = new CornerRadius(3), Child = label, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 0, 2), Tag = page };
+                var box = new Border { Style = HearthParts.S("Row"), Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand, Tag = page, Child = HearthParts.Text(page.Title, 13) };
                 box.MouseLeftButtonUp += (s, e) => Show((Page)((Border)s).Tag);
-                page.NavItem = label; page.NavBox = box;
+                page.NavBox = box;
                 NavList.Children.Add(box);
             }
+            PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
+            Closing += OnClosingWindow;
+            Loaded += (s, e) => SearchBox.Focus();
             Show(_pages.FirstOrDefault(p => startPage != null && p.Title.StartsWith(startPage, StringComparison.OrdinalIgnoreCase)) ?? _pages[0]);
         }
 
@@ -68,39 +76,33 @@ namespace HearthLiveMessenger.App
         /// <summary>Raised when the local preferences were applied.</summary>
         public event Action SettingsChanged;
 
+        /// <summary>Raised when Sign out was chosen.</summary>
+        public event Action SignOutChosen;
+
         // ------------------------------------------------------------------ frame
 
-        private void AddPage(string title, string keywords, Action<StackPanel> build)
+        private void AddPage(string title, string keywords, Action<Panel> build)
         {
             _pages.Add(new Page { Title = title, Keywords = title.ToLowerInvariant() + " " + keywords, Build = build });
         }
 
         private void Show(Page page)
         {
+            ApplyLocal();
             _current = page;
-            foreach (var p in _pages)
-            {
-                var on = p == page;
-                p.NavBox.Background = on ? (Brush)new LinearGradientBrush(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD), 90) : Brushes.Transparent;
-                p.NavBox.BorderBrush = on ? Brush("#9ADFFE") : Brushes.Transparent;
-                p.NavBox.BorderThickness = new Thickness(1);
-                p.NavItem.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-                p.NavItem.Foreground = Brush(on ? "#1B3C5A" : "#355A88");
-            }
+            foreach (var p in _pages) p.NavBox.Style = HearthParts.S(p == page ? "RowSelected" : "Row");
             PageHost.Children.Clear();
             _apply.Clear();
             _profileName = null; _profileMessage = null;
-            PageHost.Children.Add(Title(page.Title));
+            PageHost.Children.Add(HearthParts.Text(page.Title, 19, "Section"));
             try { page.Build(PageHost); }
-            catch (Exception ex) { PageHost.Children.Add(Note("This page could not be built: " + ex.Message)); }
+            catch (Exception ex) { PageHost.Children.Add(HearthParts.Text("This page could not be built: " + ex.Message, 12.5, "Danger")); }
             PageScroll.ScrollToTop();
-            ResetLink.Visibility = Visibility.Collapsed;
         }
 
         private void OnSearchChanged(object sender, TextChangedEventArgs e)
         {
             var q = (SearchBox.Text ?? "").Trim().ToLowerInvariant();
-            SearchHint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             Page first = null;
             foreach (var p in _pages)
             {
@@ -111,26 +113,43 @@ namespace HearthLiveMessenger.App
             if (first != null && (_current == null || _current.NavBox.Visibility != Visibility.Visible)) Show(first);
         }
 
-        private void OnResetPage(object sender, MouseButtonEventArgs e) { }
+        private void OnOk(object sender, RoutedEventArgs e) { Close(); }
 
-        private async void OnOk(object sender, RoutedEventArgs e) { if (await ApplyAllAsync()) Close(); }
+        private async void OnClosingWindow(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (_closing) return;
+            e.Cancel = true;
+            _closing = true;
+            await ApplyAllAsync();
+            Close();
+        }
 
-        private async void OnApply(object sender, RoutedEventArgs e) { await ApplyAllAsync(); }
+        /// <summary>Runs the pending field changes of the page on screen.</summary>
+        private void ApplyLocal()
+        {
+            foreach (var a in _apply.ToList()) a();
+            Infrastructure.Sounds.Enabled = _settings.SoundsEnabled;
+            var handler = SettingsChanged;
+            if (handler != null) handler();
+        }
 
         private async Task<bool> ApplyAllAsync()
         {
             StatusText.Text = "";
             try
             {
-                foreach (var a in _apply.ToList()) a();
-                Infrastructure.Sounds.Enabled = _settings.SoundsEnabled;
-                var handler = SettingsChanged;
-                if (handler != null) handler();
+                ApplyLocal();
                 if (_profileName != null)
                 {
-                    var user = await _account.Session.Api.UpdateProfileAsync(displayName: (_profileName.Text ?? "").Trim(), statusMessage: (_profileMessage.Text ?? "").Trim()).ConfigureAwait(true);
-                    var saved = Saved;
-                    if (saved != null) saved(user);
+                    var name = (_profileName.Text ?? "").Trim();
+                    var message = (_profileMessage.Text ?? "").Trim();
+                    var me = _account.Me;
+                    if (me == null || name != (me.DisplayName ?? "") || message != (me.StatusMessage ?? ""))
+                    {
+                        var user = await _account.Session.Api.UpdateProfileAsync(displayName: name, statusMessage: message);
+                        var saved = Saved;
+                        if (saved != null) saved(user);
+                    }
                 }
                 return true;
             }
@@ -139,15 +158,15 @@ namespace HearthLiveMessenger.App
             return false;
         }
 
-        /// <summary>Runs a server action, shows its result in the footer, and keeps the window alive if it fails.</summary>
+        /// <summary>Runs a server action, shows its result in the footer.</summary>
         private async void Run(Func<Task> work, string done = null, Action after = null)
         {
-            StatusText.Foreground = Brush("#C03535");
+            StatusText.Res(TextBlock.ForegroundProperty, "Danger");
             StatusText.Text = "";
             try
             {
                 await work().ConfigureAwait(true);
-                if (done != null) { StatusText.Foreground = Brush("#1F7A3A"); StatusText.Text = done; }
+                if (done != null) { StatusText.Res(TextBlock.ForegroundProperty, "TextSoft"); StatusText.Text = done; }
                 if (after != null) after();
             }
             catch (OperationCanceledException) { }
@@ -156,83 +175,141 @@ namespace HearthLiveMessenger.App
 
         private HearthApiClient Api { get { return _account.Session.Api; } }
 
-        // ------------------------------------------------------------------ small controls, to match the board
-
-        private static SolidColorBrush Brush(string hex) { return (SolidColorBrush)new BrushConverter().ConvertFromString(hex); }
-
-        private static TextBlock Title(string text) { return new TextBlock { Text = text, FontSize = 19, Foreground = Brush("#355A88"), Margin = new Thickness(0, 0, 0, 8) }; }
-
-        /// <summary>Helper text is not wanted in the UI; the call sites stay so a state message can be restored, but nothing is shown.</summary>
-        private static TextBlock Note(string text) { return new TextBlock { Visibility = Visibility.Collapsed }; }
-
-        private static Border Group(string title, params UIElement[] rows)
+        private void Restyle()
         {
-            var stack = new StackPanel();
-            if (title != null) stack.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Brush("#355A88"), Margin = new Thickness(0, 0, 0, 7) });
-            foreach (var r in rows)
-            {
-                var f = r as FrameworkElement;
-                if (f != null && !(r is TextBlock)) f.Margin = new Thickness(0, 0, 0, 7);
-                stack.Children.Add(r);
-            }
-            return new Border { Background = Brushes.White, BorderBrush = Brush("#D8E8F0"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8), Child = stack };
+            HearthResources.ApplyFrom(_settings);
         }
 
-        private static StackPanel Row(string label, params UIElement[] items)
+        // ------------------------------------------------------------------ row kinds (shared with the Linux client)
+
+        /// <summary>No explainer lines in Hearth; kept so call sites stay simple.</summary>
+        private static UIElement Note(string text) { return null; }
+
+        /// <summary>A titled card of rows, with thin rules between them.</summary>
+        private static FrameworkElement Group(string title, params UIElement[] rows)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            if (label != null) row.Children.Add(new TextBlock { Text = label, Width = 130, VerticalAlignment = VerticalAlignment.Center });
-            var first = true;
-            foreach (var i in items)
+            var outer = new StackPanel();
+            if (title != null)
             {
-                var f = i as FrameworkElement;
-                if (f != null && !first) f.Margin = new Thickness(8, 0, 0, 0);
-                first = false;
-                row.Children.Add(i);
+                var t = HearthParts.Text(title, 15, "Section");
+                t.Margin = new Thickness(2, 4, 0, 6);
+                outer.Children.Add(t);
             }
-            return row;
+            var stack = new StackPanel();
+            var first = true;
+            foreach (var r in rows)
+            {
+                if (r == null) continue;
+                if (!first)
+                {
+                    var rule = new Border { Height = 1, Margin = new Thickness(14, 0, 14, 0) };
+                    rule.Res(Border.BackgroundProperty, "Line");
+                    stack.Children.Add(rule);
+                }
+                first = false;
+                var f = r as FrameworkElement;
+                if (f != null && f.Margin == default(Thickness)) f.Margin = new Thickness(14, 9, 14, 9);
+                stack.Children.Add(r);
+            }
+            outer.Children.Add(new Border { Style = HearthParts.S("Card"), Padding = new Thickness(0, 4, 0, 4), Child = stack });
+            return outer;
+        }
+
+        /// <summary>A label on the left, its controls on the right.</summary>
+        private static FrameworkElement Row(string label, params UIElement[] items)
+        {
+            var g = new Grid { MinHeight = 26 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var right = new HStack { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var i in items) if (i != null) right.Children.Add(i);
+            if (label != null)
+            {
+                var t = HearthParts.Text(label, 13);
+                t.VerticalAlignment = VerticalAlignment.Center;
+                t.Margin = new Thickness(0, 0, 12, 0);
+                g.Children.Add(t);
+                Grid.SetColumn(right, 1);
+            }
+            else
+            {
+                Grid.SetColumnSpan(right, 2);
+                right.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+            g.Children.Add(right);
+            return g;
         }
 
         private static TextBox Field(string text, double width, bool readOnly = false)
         {
-            return new TextBox { Text = text ?? "", Width = width, Height = 24, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(3, 0, 3, 0), BorderBrush = Brush("#8FB6CC"), IsReadOnly = readOnly };
+            return new TextBox { Text = text ?? "", Width = width, IsReadOnly = readOnly };
         }
 
         private static Button Btn(string text, RoutedEventHandler click, double minWidth = 0)
         {
-            var b = new Button { Content = text, Height = 23, Padding = new Thickness(12, 0, 12, 0), MinWidth = minWidth };
+            var b = new Button { Content = text.TrimEnd('…', '.'), MinWidth = minWidth };
             b.Click += click;
             return b;
         }
 
-        private static Border Tag(string text, bool server)
+        /// <summary>Maps the old fixed colours of the page code onto the Hearth palette.</summary>
+        private static Brush Brush(string hex)
         {
-            return new Border
+            switch ((hex ?? "").ToUpperInvariant())
             {
-                Background = Brush(server ? "#E6F2F9" : "#FFF0D6"), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 1, 7, 1), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = text, FontSize = 10.5, Foreground = Brush(server ? "#355A88" : "#7A4B00") },
-            };
+                case "#355A88": return HearthResources.Brush("Section");
+                case "#C03535": return HearthResources.Brush("Danger");
+                case "#1F7A3A": return HearthResources.Brush("Online");
+                case "#2F93C4": return HearthResources.Brush("Accent");
+                case "#CFE3EF": return HearthResources.Brush("Line");
+                case "#EEF4F8": return HearthResources.Brush("Wall");
+                default: return HearthResources.Brush("TextSoft");
+            }
         }
 
-        private const string ServerTag = "kept on the server", DeviceTag = "this PC only";
+        private static TextBlock Value(string text) { var t = HearthParts.Text(text ?? "", 13, "TextSoft"); t.VerticalAlignment = VerticalAlignment.Center; return t; }
 
-        private CheckBox Check(string text, bool value, Action<bool> apply, string tag = null, UIElement extra = null)
+        private const string ServerTag = null, DeviceTag = null;
+
+        /// <summary>A switch row: label left, Hearth switch right. Applies at once.</summary>
+        private FrameworkElement Check(string text, bool value, Action<bool> apply, string tag = null, UIElement extra = null)
         {
-            var box = new CheckBox { IsChecked = value, VerticalAlignment = VerticalAlignment.Center };
-            var panel = new StackPanel { Orientation = Orientation.Horizontal };
-            panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
-            if (extra != null) { ((FrameworkElement)extra).Margin = new Thickness(6, 0, 0, 0); panel.Children.Add(extra); }
-            if (tag != null) { var t = Tag(tag, tag == ServerTag); t.Margin = new Thickness(8, 0, 0, 0); panel.Children.Add(t); }
-            box.Content = panel;
-            _apply.Add(() => apply(box.IsChecked == true));
-            return box;
+            var box = new CheckBox { IsChecked = value, Style = HearthParts.S("Switch"), VerticalAlignment = VerticalAlignment.Center };
+            RoutedEventHandler changed = (s, e) => { apply(box.IsChecked == true); ApplyLocal(); };
+            box.Checked += changed;
+            box.Unchecked += changed;
+            var row = (Grid)Row(text, extra, box);
+            row.Background = Brushes.Transparent;
+            row.MouseLeftButtonUp += (s, e) => { if (!(e.OriginalSource is CheckBox) && !(extra != null && extra.IsMouseOver)) box.IsChecked = box.IsChecked != true; };
+            return row;
+        }
+
+        /// <summary>A row of pills, the chosen one filled: Light · Dark · Black.</summary>
+        private static FrameworkElement Choice(string label, string[] options, string current, Action<string> set)
+        {
+            var buttons = new List<Button>();
+            var pills = new List<UIElement>();
+            foreach (var option in options)
+            {
+                var captured = option;
+                Button b = null;
+                b = HearthParts.Pill(option, () =>
+                {
+                    foreach (var other in buttons) HearthParts.SetPrimary(other, other == b);
+                    set(captured);
+                });
+                HearthParts.SetPrimary(b, option == current);
+                buttons.Add(b);
+                pills.Add(b);
+            }
+            return Row(label, pills.ToArray());
         }
 
         // ------------------------------------------------------------------ 1. Personal
 
         private TextBox _profileName, _profileMessage;
 
-        private void PersonalPage(StackPanel host)
+        private void PersonalPage(Panel host)
         {
             var me = _account.Me;
             _profileName = Field(me == null ? "" : me.DisplayName, 300);
@@ -267,33 +344,32 @@ namespace HearthLiveMessenger.App
 
         // ------------------------------------------------------------------ 2. Account & security
 
-        private void AccountPage(StackPanel host)
+        private void AccountPage(Panel host)
         {
             var me = _account.Me;
             var user = Field(me == null ? "" : me.Username, 180);
             host.Children.Add(Group("Sign-in",
                 Row("Username", user, Btn("Change…", (s, e) =>
                 {
-                    var v = Prompt.Show(this, "Change username", "Your username is how people find you. Enter your password to change it.", new Prompt.Item("New username", user.Text), new Prompt.Item("Password", "", true));
+                    var v = Prompt.Show(this, "Change username", null, new Prompt.Item("New username", user.Text), new Prompt.Item("Password", "", true));
                     if (v == null) return;
                     Run(async () => { var u = await Api.ChangeUsernameAsync(v[1], v[0].Trim()); var h = Saved; if (h != null) h(u); }, "Username changed.");
                 })),
                 Row("Password", Btn("Change password…", (s, e) =>
                 {
-                    var v = Prompt.Show(this, "Change password", "Use at least 8 characters.", new Prompt.Item("Current password", "", true), new Prompt.Item("New password", "", true), new Prompt.Item("New password again", "", true));
+                    var v = Prompt.Show(this, "Change password", null, new Prompt.Item("Current password", "", true), new Prompt.Item("New password", "", true), new Prompt.Item("New password again", "", true));
                     if (v == null) return;
                     if (v[1] != v[2]) { StatusText.Text = "The two new passwords are different."; return; }
                     Run(() => Api.ChangePasswordAsync(v[0], v[1]), "Password changed.");
-                }), new TextBlock { Text = "8+ characters", Foreground = Brush("#777777"), VerticalAlignment = VerticalAlignment.Center })));
+                }))));
             host.Children.Add(TwoStepGroup());
 
             var saved = _account.Settings;
             host.Children.Add(Group("This computer",
                 Check("Remember me", saved.RememberUsername, v => { saved.RememberUsername = v; Persist(); }),
-                Check("Remember my password", saved.RememberPassword, v => { saved.RememberPassword = v; Persist(); }, "kept safe by Windows"),
+                Check("Remember my password", saved.RememberPassword, v => { saved.RememberPassword = v; Persist(); }),
                 Check("Sign me in automatically", saved.SignInAutomatically, v => { saved.SignInAutomatically = v; Persist(); }),
-                Row(null, Btn("Forget this device", (s, e) => Run(() => _account.ForgetRememberedDeviceAsync(), "This device was forgotten, here and on the server.")),
-                    new TextBlock { Text = "Removes the remember-device token on the server too", Foreground = Brush("#777777"), VerticalAlignment = VerticalAlignment.Center })));
+                Row(null, Btn("Forget this device", (s, e) => Run(() => _account.ForgetRememberedDeviceAsync(), "This device was forgotten, here and on the server.")))));
 
             var minutes = Field(_settings.AwayAfterMinutes.ToString(), 40);
             var idle = new StackPanel { Orientation = Orientation.Horizontal };
@@ -301,8 +377,15 @@ namespace HearthLiveMessenger.App
             idle.Children.Add(new TextBlock { Text = " minutes idle", VerticalAlignment = VerticalAlignment.Center });
             host.Children.Add(Group("Presence",
                 Check("Show me as Away after", _settings.AwayWhenIdle, v => _settings.AwayWhenIdle = v, DeviceTag, idle),
-                Check("Appear offline when I sign in", _settings.AppearOffline, v => _settings.AppearOffline = v, DeviceTag)));
+                Check("Appear offline when I sign in", _settings.AppearOffline, v => _settings.AppearOffline = v)));
             _apply.Add(() => { int m; if (int.TryParse(minutes.Text, out m)) _settings.AwayAfterMinutes = m; });
+
+            host.Children.Add(Group(null, Action("Sign out", () =>
+            {
+                Close();
+                var h = SignOutChosen;
+                if (h != null) h();
+            }, true)));
         }
 
         private void Persist() { try { SignInStore.Save(DataPaths.SignInFile, _account.Settings); } catch (Exception) { } }
@@ -324,7 +407,7 @@ namespace HearthLiveMessenger.App
                         state.Text = "Authenticator app is on. " + s.RecoveryLeft + " recovery codes left.";
                         actions.Children.Add(Btn("Turn off…", (a, b) =>
                         {
-                            var v = Prompt.Show(this, "Turn off two-step sign-in", "Enter your password and a current code from your authenticator app.", new Prompt.Item("Password", "", true), new Prompt.Item("Code", ""));
+                            var v = Prompt.Show(this, "Turn off two-step sign-in", null, new Prompt.Item("Password", "", true), new Prompt.Item("Code", ""));
                             if (v == null) return;
                             Run(() => Api.TwoStepDisableAsync(v[0], v[1].Trim()), "Two-step sign-in is off.", refresh);
                         }));
@@ -347,11 +430,11 @@ namespace HearthLiveMessenger.App
             {
                 var setup = await Api.TwoStepSetupAsync();
                 var v = Prompt.Show(this, "Turn on two-step sign-in",
-                    "In your authenticator app add an account with this key, then type the 6-digit code it shows.",
+                    "Add this key to your authenticator app.",
                     new Prompt.Item("Key", setup.Secret, false, true), new Prompt.Item("Code from the app", ""));
                 if (v == null) return;
                 var rec = await Api.TwoStepEnableAsync(v[1].Trim());
-                Prompt.Show(this, "Keep these recovery codes", "Each one signs you in once if you lose your phone. They are shown only now.", new Prompt.Item("Recovery codes", string.Join("  ", rec.Recovery ?? new List<string>()), false, true));
+                Prompt.Show(this, "Keep these recovery codes", "Shown only once.", new Prompt.Item("Recovery codes", string.Join("  ", rec.Recovery ?? new List<string>()), false, true));
                 refresh();
             }
             catch (Exception ex) { StatusText.Foreground = Brush("#C03535"); StatusText.Text = ex.Message; }
@@ -359,7 +442,7 @@ namespace HearthLiveMessenger.App
 
         // ------------------------------------------------------------------ 3. Privacy & contacts
 
-        private void PrivacyPage(StackPanel host)
+        private void PrivacyPage(Panel host)
         {
             var code = Field("…", 140, true);
             code.FontFamily = new FontFamily("Consolas"); code.FontSize = 14;
@@ -375,7 +458,7 @@ namespace HearthLiveMessenger.App
             var who = Field("", 200);
             host.Children.Add(Group("Blocked", blocked, Row(null, who, Btn("Block", (s, e) => BlockByName(who, blocked)))));
             host.Children.Add(Group("Receipts",
-                Check("Send “is writing…”", _settings.SendTyping, v => _settings.SendTyping = v, DeviceTag)));
+                Check("Send “is writing…”", _settings.SendTyping, v => _settings.SendTyping = v)));
             LoadRequests(requests);
             LoadBlocked(blocked);
         }
@@ -439,11 +522,11 @@ namespace HearthLiveMessenger.App
 
         // ------------------------------------------------------------------ 4. Messages
 
-        private void MessagesPage(StackPanel host)
+        private void MessagesPage(Panel host)
         {
             host.Children.Add(Group("Typing and nudges",
-                Check("Send “is writing…” to the people I am talking to", _settings.SendTyping, v => _settings.SendTyping = v, DeviceTag),
-                Check("Shake the window when someone sends a nudge", _settings.ShakeOnNudge, v => _settings.ShakeOnNudge = v, DeviceTag)));
+                Check("Send “is writing…” to the people I am talking to", _settings.SendTyping, v => _settings.SendTyping = v),
+                Check("Shake the window when someone sends a nudge", _settings.ShakeOnNudge, v => _settings.ShakeOnNudge = v)));
             host.Children.Add(Group("Writing",
                 Note("Enter sends your message. Messages can be up to 16,000 characters. In a chat, right-click a message to reply, react, pin, forward, edit, delete or copy it.")));
             host.Children.Add(EncryptionGroup());
@@ -481,18 +564,18 @@ namespace HearthLiveMessenger.App
 
         // ------------------------------------------------------------------ 5. Notifications & sounds
 
-        private void NotificationsPage(StackPanel host)
+        private void NotificationsPage(Panel host)
         {
             host.Children.Add(Group("On this PC",
-                Check("Play sounds", _settings.SoundsEnabled, v => _settings.SoundsEnabled = v, DeviceTag),
-                Check("Show a notification when a message arrives", _settings.Toasts, v => _settings.Toasts = v, DeviceTag),
-                Check("Keep running in the notification area when I close the window", _settings.CloseToTray, v => _settings.CloseToTray = v, DeviceTag),
+                Check("Play sounds", _settings.SoundsEnabled, v => _settings.SoundsEnabled = v),
+                Check("Show a notification when a message arrives", _settings.Toasts, v => _settings.Toasts = v),
+                Check("Keep running in the notification area when I close the window", _settings.CloseToTray, v => _settings.CloseToTray = v),
                 Note("While you are Busy, sounds and notifications stay quiet.")));
             var chats = new StackPanel();
             host.Children.Add(Group("Chats", chats, Note("Muting and the notify level are kept on the server, so they follow you to every device.")));
             LoadChatNotifications(chats);
             host.Children.Add(Group("Problems",
-                Check("Send a report to the server when the app crashes", _settings.CrashReports, v => _settings.CrashReports = v, DeviceTag),
+                Check("Send a report to the server when the app crashes", _settings.CrashReports, v => _settings.CrashReports = v),
                 Note("The report holds the error and the app version, never your messages.")));
         }
 
@@ -508,7 +591,7 @@ namespace HearthLiveMessenger.App
             {
                 var room = r;
                 var mute = new CheckBox { IsChecked = room.IsMuted(now), Content = "Mute", VerticalAlignment = VerticalAlignment.Center };
-                var level = new ComboBox { Width = 150, Height = 22, VerticalAlignment = VerticalAlignment.Center };
+                var level = new ComboBox { Width = 150, VerticalAlignment = VerticalAlignment.Center };
                 level.Items.Add("All messages"); level.Items.Add("Only when named"); level.Items.Add("Nothing");
                 level.SelectedIndex = room.EffectiveNotifyLevel == "mentions" ? 1 : room.EffectiveNotifyLevel == "none" ? 2 : 0;
                 var other = room.Members == null ? null : room.Members.FirstOrDefault(m => m.Id != _account.Me.Id);
@@ -527,7 +610,7 @@ namespace HearthLiveMessenger.App
 
         // ------------------------------------------------------------------ 7. Calls
 
-        private void CallsPage(StackPanel host)
+        private void CallsPage(Panel host)
         {
             var info = new TextBlock { Text = "Checking the server…", TextWrapping = TextWrapping.Wrap };
             host.Children.Add(Group("Calls", info,
@@ -538,29 +621,78 @@ namespace HearthLiveMessenger.App
                 info.Text = s.Feature("calls") ? "This server offers voice and video calls. Start one from the Call button in a chat." : "This server does not offer calls, so the Call button is hidden.";
             });
             host.Children.Add(Group("This PC",
-                Check("Play sounds, including the ringing for incoming calls", _settings.SoundsEnabled, v => _settings.SoundsEnabled = v, DeviceTag),
+                Check("Play sounds, including the ringing for incoming calls", _settings.SoundsEnabled, v => _settings.SoundsEnabled = v),
                 Note("Choose your camera, microphone and speakers in the call window under Devices.")));
         }
 
-        // ------------------------------------------------------------------ 8. Appearance & skins
+        // ------------------------------------------------------------------ 8. Appearance
 
-        private void AppearancePage(StackPanel host)
+        private void AppearancePage(Panel host)
         {
-            host.Children.Add(Group("Skin",
-                Note("Hearth is the approved sky look. More skins arrive with their own packs; the choice is kept per PC.")));
-            var density = new ComboBox { Width = 150, Height = 22 };
-            density.Items.Add("Comfortable (24 px)"); density.Items.Add("Compact (20 px)");
-            density.SelectedIndex = _settings.CompactList ? 1 : 0;
-            _apply.Add(() => _settings.CompactList = density.SelectedIndex == 1);
-            host.Children.Add(Group("Details",
-                Check("Show the connection line at the bottom of the list", !_settings.HideConnection, v => _settings.HideConnection = !v, DeviceTag),
-                Row("List density", density, Tag(DeviceTag, false)),
-                Note("Compact fits more contacts in the list. It applies the next time the contact list is drawn.")));
+            host.Children.Add(Group(null,
+                Choice("Theme", new[] { "Light", "Dark", "Black" }, Capital(_settings.Theme), v => { _settings.Theme = v.ToLowerInvariant(); Restyle(); }),
+                AccentRow(),
+                Check("\u201CName says:\u201D lines", _settings.SaysLines, v => { _settings.SaysLines = v; Restyle(); }),
+                Check("Framed picture tiles", _settings.FramedTiles, v => { _settings.FramedTiles = v; Restyle(); }),
+                Choice("Density", new[] { "Comfortable", "Compact" }, _settings.CompactList ? "Compact" : "Comfortable", v => { _settings.CompactList = v == "Compact"; Restyle(); }),
+                Check("Connection line under the list", !_settings.HideConnection, v => _settings.HideConnection = !v),
+                Action("Reset to Hearth defaults", () =>
+                {
+                    _settings.Theme = "light"; _settings.Accent = null; _settings.SaysLines = true; _settings.FramedTiles = true; _settings.CompactList = false;
+                    Restyle();
+                    Show(_current);
+                })));
+        }
+
+        private static string Capital(string s)
+        {
+            return string.IsNullOrEmpty(s) ? "Light" : char.ToUpperInvariant(s[0]) + s.Substring(1);
+        }
+
+        private static FrameworkElement Action(string label, Action run, bool danger = false)
+        {
+            var word = HearthParts.Word(label, run, danger, link: !danger);
+            word.HorizontalAlignment = HorizontalAlignment.Left;
+            word.Padding = new Thickness(0, 2, 0, 2);
+            return word;
+        }
+
+        private FrameworkElement AccentRow()
+        {
+            var rings = new List<Border>();
+            var items = new List<UIElement>();
+            foreach (var accent in Accents)
+            {
+                var name = accent[0];
+                var hex = accent[1];
+                var colour = hex == null ? ColorOf(HearthPalette.LightTheme.Accent) : (Color)ColorConverter.ConvertFromString(hex);
+                var dot = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(colour) };
+                var ring = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2), Child = dot, Cursor = Cursors.Hand, Background = Brushes.Transparent, ToolTip = name };
+                var chosen = string.Equals(_settings.Accent ?? string.Empty, hex ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                ring.BorderBrush = chosen ? new SolidColorBrush(colour) : Brushes.Transparent;
+                ring.MouseLeftButtonUp += (s, e) =>
+                {
+                    _settings.Accent = hex;
+                    foreach (var other in rings) other.BorderBrush = Brushes.Transparent;
+                    ring.BorderBrush = new SolidColorBrush(colour);
+                    Restyle();
+                };
+                rings.Add(ring);
+                items.Add(ring);
+            }
+            var row = new HStack { Orientation = Orientation.Horizontal, Spacing = 6 };
+            foreach (var i in items) row.Children.Add(i);
+            return Row("Accent colour", row);
+        }
+
+        private static Color ColorOf(uint argb)
+        {
+            return Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
         }
 
         // ------------------------------------------------------------------ 9. Server
 
-        private void ServerPage(StackPanel host)
+        private void ServerPage(Panel host)
         {
             var facts = new StackPanel();
             host.Children.Add(Group("This server", Row("Address", new TextBlock { Text = _account.ServerUrl, VerticalAlignment = VerticalAlignment.Center }), facts));

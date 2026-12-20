@@ -365,6 +365,7 @@ namespace HearthLiveMessenger.App
                 Account.Session.ConnectionChanged += OnConnectionChanged;
                 Account.Session.Ready += OnSessionReady;
                 Account.Session.PresenceChanged += OnPresenceChanged;
+                Account.Session.Nudged += OnNudgedAnywhere;
                 Account.Session.ContactsChanged += OnContactsChanged;
                 Account.Session.MessageAdded += OnMessageForToast;
                 Account.Session.IncomingCall += OnIncomingCall;
@@ -571,14 +572,14 @@ namespace HearthLiveMessenger.App
             OpenConversation(room, room.Name);
         }
 
-        private void OpenConversation(Room room, string title)
+        private ConversationWindow OpenConversation(Room room, string title)
         {
             ConversationWindow window;
             if (_conversations.TryGetValue(room.Id, out window))
             {
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
                 window.Activate();
-                return;
+                return window;
             }
 
             window = new ConversationWindow(Account, room, title)
@@ -591,6 +592,7 @@ namespace HearthLiveMessenger.App
             window.Closed += (s, e) => _conversations.Remove(room.Id);
             window.Show();
             window.Activate();
+            return window;
         }
 
         private string _avatarPath;
@@ -915,6 +917,21 @@ namespace HearthLiveMessenger.App
             var cameOnline = user.Status == PresenceStatus.Online && _onlineSeen.Add(user.Id);
             if (cameOnline) Sounds.Play("online.wma");
             _contacts?.ApplyPresence(user);
+            foreach (var window in _conversations.Values) window.ApplyPresence(user);
+        }
+
+        /// <summary>A nudge with no window open still shakes one open.</summary>
+        private void OnNudgedAnywhere(string roomId, string userId)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (Account == null || userId == (Account.Me == null ? null : Account.Me.Id)) return;
+                if (_conversations.ContainsKey(roomId)) return;
+                var room = FindRoom(roomId);
+                if (room == null) return;
+                var window = OpenConversation(room, RoomTitle(room));
+                if (window != null) window.ShowNudgeOnOpen(userId);
+            }));
         }
 
         // ---------------------------------------------------------------- info bar
@@ -945,6 +962,7 @@ namespace HearthLiveMessenger.App
                 ApplyProfileToHeader(user);
             };
             dialog.SettingsChanged += () => { if (_signedIn) StartIdleWatch(); };
+            dialog.SignOutChosen += async () => await SignOutAndShowPanelAsync();
             dialog.ShowDialog();
         }
 
@@ -1263,6 +1281,7 @@ namespace HearthLiveMessenger.App
                 Account.Session.ConnectionChanged -= OnConnectionChanged;
                 Account.Session.Ready -= OnSessionReady;
                 Account.Session.PresenceChanged -= OnPresenceChanged;
+                Account.Session.Nudged -= OnNudgedAnywhere;
                 Account.Session.ContactsChanged -= OnContactsChanged;
                 Account.Session.MessageAdded -= OnMessageForToast;
                 Account.Session.IncomingCall -= OnIncomingCall;
