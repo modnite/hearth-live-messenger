@@ -2824,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-app"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2856,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-call"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "futures",
  "livekit",
@@ -2869,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-core"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2914,7 +2914,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-setup"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "dirs",
