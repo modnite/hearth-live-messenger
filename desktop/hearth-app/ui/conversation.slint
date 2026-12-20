@@ -1026,6 +1026,9 @@ export component ConversationWindow inherits Window {
                     }
                 }
                 egrid := Flickable {
+                    changed viewport-y => {
+                        if (mod(self.viewport-y / 1phx, 1) != 0) { self.viewport-y = round(self.viewport-y / 1phx) * 1phx; }
+                    }
                     vertical-stretch: 1;
                     property <int> cols: max(1, floor((self.width - 4px) / 36px));
                     viewport-height: eg.preferred-height;
@@ -1091,6 +1094,9 @@ export component ConversationWindow inherits Window {
                     }
                 }
                 pick := Flickable {
+                    changed viewport-y => {
+                        if (mod(self.viewport-y / 1phx, 1) != 0) { self.viewport-y = round(self.viewport-y / 1phx) * 1phx; }
+                    }
                     vertical-stretch: 1;
                     property <length> tile: root.drawer == 2 ? 76px : 92px;
                     property <int> cols: max(1, floor((self.width - 4px) / self.tile));

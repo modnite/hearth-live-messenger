@@ -657,6 +657,11 @@ export component HScroll inherits Rectangle {
         height: parent.height;
         viewport-height: max(root.content-height, self.height);
         viewport-width: self.width;
+        // keep the scroll offset on whole screen pixels: at 125 %/150 % scaling a fractional offset makes each
+        // line round to a different pixel every frame, so text and bubbles wobble while scrolling
+        changed viewport-y => {
+            if (mod(self.viewport-y / 1phx, 1) != 0) { self.viewport-y = round(self.viewport-y / 1phx) * 1phx; }
+        }
         flicked => {
             root.follow = fl.viewport-y <= fl.height - root.content-height + 12px;
             if (fl.viewport-y >= -2px && root.content-height > fl.height) { root.reached-top(); }
