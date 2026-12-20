@@ -466,7 +466,6 @@ export component ConversationWindow inherits Window {
                 spacing: 2px;
                 alignment: start;
                 VerticalLayout { alignment: center; BarWord { text: root.in-call ? "In call" : root.call-live ? "Join call" : "Call"; on: root.in-call; clicked => { if (root.call-live && !root.in-call) { root.join-call(); } else { root.call(); } } } }
-                if !root.is-group: VerticalLayout { alignment: center; BarWord { text: "Nudge"; clicked => { root.nudge(); } } }
                 VerticalLayout { alignment: center; BarWord { text: "Shared"; clicked => { root.shared(); } } }
                 VerticalLayout { alignment: center; BarWord { text: "Pins"; clicked => { root.pins(); } } }
                 VerticalLayout { alignment: center; BarWord { text: "Search"; on: root.search-open; clicked => { root.search-open = !root.search-open; if (!root.search-open) { root.search(""); } } } }
@@ -670,6 +669,10 @@ export component ConversationWindow inherits Window {
                 if root.blocked: Text { text: "You blocked this contact."; color: H.text-soft; horizontal-alignment: center; }
                 Rectangle {
                     property <bool> typed: composer.text != "";
+                    // Nudge (che's pick, Dec 20): beside the mic while the box is empty, gone once something is typed, greyed 3 s after each nudge.
+                    property <bool> nudge-shown: !root.is-group && !typed && !root.recording;
+                    property <bool> nudge-resting: false;
+                    nudge-rest := Timer { interval: 3s; running: parent.nudge-resting; triggered => { parent.nudge-resting = false; } }
                     visible: !root.blocked;
                     height: root.blocked ? 0 : max(54px, min(160px, composer.preferred-height + 22px));
                     border-top-left-radius: 27px;
@@ -706,7 +709,7 @@ export component ConversationWindow inherits Window {
                     composer := TextInput {
                         x: 48px;
                         y: 11px;
-                        width: parent.width - 48px - 96px;
+                        width: parent.width - 48px - (parent.nudge-shown ? 136px : 96px);
                         height: parent.height - 22px;
                         visible: !root.recording;
                         font-size: T.body + 1px;
@@ -731,13 +734,35 @@ export component ConversationWindow inherits Window {
                     }
                     // paperclip
                     Rectangle {
-                        x: parent.width - 96px;
+                        x: parent.width - (parent.nudge-shown ? 136px : 96px);
                         y: parent.height - 53px;
                         width: 42px;
                         height: 52px;
                         visible: !root.recording;
                         Glyph { data: G.paperclip; size: 22px; colour: H.section; transform-rotation: 45deg; }
                         TouchArea { mouse-cursor: pointer; clicked => { root.react-index = -1; root.drawer = root.drawer == 4 ? 0 : 4; } }
+                    }
+                    // nudge, beside the mic
+                    if nudge-shown: Rectangle {
+                        x: parent.width - 94px;
+                        y: parent.height - 53px;
+                        width: 42px;
+                        height: 52px;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: H.surface;
+                            border-width: 1px;
+                            border-color: H.input-line;
+                            opacity: nudge-resting ? 0.4 : 1;
+                            Glyph { data: G.vibrate; size: 19px; colour: H.section; }
+                        }
+                        TouchArea {
+                            mouse-cursor: nudge-resting ? default : pointer;
+                            enabled: !nudge-resting;
+                            clicked => { nudge-resting = true; root.nudge(); }
+                        }
                     }
                     // the round button: records a voice note while the box is empty, sends once something is typed
                     Rectangle {
