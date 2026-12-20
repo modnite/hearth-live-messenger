@@ -18,6 +18,8 @@ pub struct Conv {
     row_ids: RefCell<Vec<Option<String>>>,
     messages: RefCell<Vec<Message>>,
     extra_lines: RefCell<Vec<(i64, String)>>,
+    /// The newest nudge line, as on Android (NudgeNotes.kt): who sent it, when, how many in a row, and its place in `extra_lines`.
+    last_nudge: RefCell<Option<(String, i64, u32, usize)>>,
     reply_to: RefCell<Option<String>>,
     editing: RefCell<Option<String>>,
     typing_sent: Cell<Option<Instant>>,
@@ -118,6 +120,7 @@ impl Conv {
             row_ids: RefCell::new(vec![]),
             messages: RefCell::new(vec![]),
             extra_lines: RefCell::new(vec![]),
+            last_nudge: RefCell::new(None),
             reply_to: RefCell::new(None),
             editing: RefCell::new(None),
             typing_sent: Cell::new(None),
@@ -260,7 +263,7 @@ impl Conv {
                     let _ = s.api().nudge(&room).await;
                 });
             }
-            c.system_line(&app, "You sent a nudge.");
+            c.note_nudge(&app, &app.me_id());
             crate::shake::shake(&c.win);
         });
         self.win.on_open_link(|u| {
@@ -793,10 +796,31 @@ impl Conv {
         self.win.set_typing_line(line.into());
     }
 
-    pub fn nudged(&self, app: &App, from: &str) {
+    /// Adds a nudge line, Ember's rule (NudgeNotes.kt, from the web client): the same person nudging again within a minute
+    /// of their last nudge turns that line into "Name sent a nudge ×N", moved down to now, instead of adding another line.
+    fn note_nudge(&self, app: &App, from: &str) {
+        const MERGE_MS: i64 = 60_000;
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
-        self.extra_lines.borrow_mut().push((chrono::Utc::now().timestamp_millis(), format!("{name} sent a nudge.")));
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut lines = self.extra_lines.borrow_mut();
+        let mut last = self.last_nudge.borrow_mut();
+        let count = match last.as_ref() {
+            Some((who, at, count, i)) if who == from && now - at < MERGE_MS && *i < lines.len() => {
+                lines.remove(*i);
+                count + 1
+            }
+            _ => 1,
+        };
+        let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
+        lines.push((now, text));
+        *last = Some((from.to_string(), now, count, lines.len() - 1));
+        drop(lines);
+        drop(last);
         self.rebuild(app);
+    }
+
+    pub fn nudged(&self, app: &App, from: &str) {
+        self.note_nudge(app, from);
         if app.prefs.borrow().shake_on_nudge {
             crate::shake::shake(&self.win);
         }
@@ -1227,6 +1251,7 @@ impl Conv {
         } else if key == "clear" {
             self.messages.borrow_mut().clear();
             self.extra_lines.borrow_mut().clear();
+            *self.last_nudge.borrow_mut() = None;
             s.with_store(&self.room_id, |st| st.clear());
             self.rebuild(app);
         }
