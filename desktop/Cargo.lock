@@ -2848,11 +2848,13 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "tauri-winrt-notification",
  "tiny-skia 0.11.4",
  "tokio",
  "wayland-client",
  "wayland-protocols",
  "windows-sys 0.61.2",
+ "winreg",
  "winresource",
  "x11rb",
  "zbus 5.19.0",
@@ -2917,11 +2919,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hearth-launch"
+version = "2.1.1"
+dependencies = [
+ "image",
+ "slint",
+ "slint-build",
+ "winresource",
+]
+
+[[package]]
 name = "hearth-setup"
 version = "2.1.1"
 dependencies = [
  "anyhow",
  "dirs",
+ "image",
  "miniz_oxide 0.8.9",
  "mslnk",
  "slint",

@@ -23,16 +23,27 @@ pub fn mark(what: &str) {
     }
 }
 
+/// Tells the launcher (which shows the splash) that our window is up.
+fn tell_launcher() {
+    if let Some(p) = std::env::var_os("HEARTH_READY_FILE") {
+        let _ = std::fs::write(p, b"1");
+    }
+}
+
 pub fn watch_first_frame(w: &slint::Window) {
     let done = Cell::new(false);
     let r = w.set_rendering_notifier(move |state, _| {
         if matches!(state, slint::RenderingState::AfterRendering) && !done.replace(true) {
             mark("first frame");
+            tell_launcher();
         }
     });
     if r.is_err() {
         // the software renderer has no notifier: the event loop's first turn comes right after the first paint
-        slint::Timer::single_shot(std::time::Duration::from_millis(1), || mark("event loop running"));
+        slint::Timer::single_shot(std::time::Duration::from_millis(1), || {
+            mark("event loop running");
+            tell_launcher();
+        });
     }
 }
 
