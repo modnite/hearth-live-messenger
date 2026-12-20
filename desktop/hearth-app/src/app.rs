@@ -133,8 +133,11 @@ impl App {
 
     pub fn apply_look(&self) {
         let p = self.prefs.borrow();
+        let (turn, scale) = accent_tint(p.accent);
         let apply = |h: H, t: T| {
             h.set_mode(p.theme);
+            h.set_hue_turn(turn);
+            h.set_sat_scale(scale);
             t.set_compact(p.compact);
             t.set_tiles(p.tiles);
         };
@@ -586,9 +589,13 @@ impl App {
                 }
             }
             Demoted(_) | Faulted(_) => {
+                // the server ended this session: back to the sign-in screen, with the reason shown there only
+                self.sign_out();
                 let s = self.main.global::<MainState>();
-                s.set_notice("The server signed this computer out. Sign in again.".into());
+                s.set_notice(SharedString::new());
                 s.set_notice_action(SharedString::new());
+                s.set_sign_in_error("The server signed this computer out. Sign in again.".into());
+                self.show_main();
             }
             Resynced(_) => {
                 for c in self.convs.borrow().values() {
@@ -1529,5 +1536,45 @@ pub fn list_time(ms: i64) -> String {
         t.format("%-d %b").to_string()
     } else {
         t.format("%-d %b %Y").to_string()
+    }
+}
+
+/// The accent swatch's tint for the palette, as Ember's HearthLook.paletteFor: (hue turn from Hearth blue in degrees,
+/// saturation scale). Hearth blue itself is no tint.
+pub fn accent_tint(index: i32) -> (f32, f32) {
+    // the same colours as the swatches in Options (SwatchColour in options.slint)
+    const RGB: [u32; 9] = [0x2f93c4, 0x3b6fe0, 0x15998a, 0x2e9e4a, 0xe0a00e, 0xd93636, 0xd83a78, 0x7a47e0, 0x5e707d];
+    const HEARTH_HUE: f32 = 199.0;
+    let Some(&rgb) = RGB.get(index.max(0) as usize) else { return (0.0, 1.0) };
+    if index <= 0 {
+        return (0.0, 1.0);
+    }
+    let (r, g, b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    let calm = if (50.0..=170.0).contains(&h) { 0.7 } else { 1.0 };
+    (h - HEARTH_HUE, (s / 0.55).clamp(0.2, 1.0) * calm)
+}
+
+#[cfg(test)]
+mod accent_tests {
+    #[test]
+    fn hearth_blue_is_untinted_and_others_turn() {
+        assert_eq!(super::accent_tint(0), (0.0, 1.0));
+        let (turn, _) = super::accent_tint(5); // red
+        assert!(turn < -150.0, "{turn}");
+        let (_, sat) = super::accent_tint(8); // graphite: calm
+        assert!(sat < 0.5, "{sat}");
     }
 }

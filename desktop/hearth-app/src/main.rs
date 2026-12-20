@@ -34,6 +34,11 @@ fn main() -> anyhow::Result<()> {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
         let w = MainWindow::new()?;
+        if let Some(a) = args.iter().find_map(|a| a.strip_prefix("--accent=")).and_then(|n| n.parse().ok()) {
+            let (turn, scale) = app::accent_tint(a);
+            w.global::<H>().set_hue_turn(turn);
+            w.global::<H>().set_sat_scale(scale);
+        }
         demo::demo(&w, has("--demo-list"));
         w.run()?;
     } else {
