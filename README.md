@@ -9,6 +9,8 @@ friend's work and is not published.
 | Windows | `src/`, `tests/`, `tools/` | WPF, .NET Framework 4.8 | `dotnet build HearthLiveMessenger.sln` (see `windows-README.md`) |
 | Linux | `linux/` | Avalonia on .NET 8, shares Core | `linux/packaging/build-linux.sh` (AppImage, Arch package, tarball) |
 | Android | `android/` | Avalonia on .NET 8 Android, shares Core + Linux UI | `android/build-android.sh` |
+| Windows + Linux (Rust, current) | `desktop/` | Rust, Slint UI, LiveKit Rust SDK (native calls) | `cargo build --release` in `desktop/` (CI: `.github/workflows/desktop.yml`) |
+| Android (Ember, current) | `ember-android/` | Kotlin, Jetpack Compose | `./gradlew assembleDebug` in `ember-android/` (history from modnite/ember-android, which still ships its releases) |
 
 All three clients share `src/HearthLiveMessenger.Core` (protocol, session, transcript
 store) and the skin art in `src/HearthLiveMessenger.App/Assets`.
