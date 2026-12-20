@@ -15,10 +15,10 @@ android {
         applicationId = "org.hearth.ember"
         minSdk = 26
         targetSdk = 35
-        versionCode = 107
+        versionCode = 108
         versionName = "1.20.2"
         // Where Ember looks for newer versions of itself.
-        buildConfigField("String", "UPDATE_REPO", "\"modnite/ember-android\"")
+        buildConfigField("String", "UPDATE_REPO", "\"modnite/hearth-live-messenger\"")
     }
 
     // A release is signed with the key in keystore.properties (kept out of the repository, see README). Without it the release build is
