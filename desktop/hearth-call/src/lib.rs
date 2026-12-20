@@ -496,7 +496,9 @@ impl CallEngine {
             let (sy, su, sv) = buffer.strides();
             let (y, u, v) = buffer.data_mut();
             yuv_helper::abgr_to_i420(&picture.rgba, w * 4, y, sy, u, su, v, sv, w as i32, h as i32);
-            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer };
+            // A real capture time: with 0 on every frame WebRTC saw no time pass between
+            // pictures, which upset its frame-rate and bitrate control (slow, choppy video).
+            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: picture.captured_us, frame_metadata: None, buffer };
             source.capture_frame(&frame);
         }
         self.inner.pictures.lock().insert(LOCAL.to_string(), picture);
