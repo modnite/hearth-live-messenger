@@ -724,6 +724,44 @@ class CallController(private val app: EmberApp) {
      * unmuted themselves: so what the room says about each microphone is logged (to see it in `adb logcat -s Call`), and a microphone that is not
      * subscribed is subscribed again.
      */
+    /**
+     * Someone's camera should show as soon as it arrives. Asking for the top layer straight away means waiting for the sender to wake that
+     * layer and for the network estimate to allow it, which could take seconds. The smallest layer comes first (quick, small key frame), and
+     * the full picture is asked for once the first frame is in. The time to that first frame goes to the log (`adb logcat -s Call`).
+     */
+    private fun quickFirstPicture(event: RoomEvent.TrackSubscribed) {
+        val pub = event.publication as? io.livekit.android.room.track.RemoteTrackPublication ?: return
+        val track = event.track as? io.livekit.android.room.track.RemoteVideoTrack ?: return
+        val who = event.participant.identity?.value
+        if (pub.source != Track.Source.CAMERA) { Log.i("Call", "screen of $who subscribed"); return }
+        val r = room ?: return
+        val since = android.os.SystemClock.elapsedRealtime()
+        Log.i("Call", "camera of $who subscribed")
+        runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.LOW) }
+        var raised = false
+        fun raise(why: String) {
+            if (raised) return
+            raised = true
+            if (room === r) runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.HIGH) }
+            Log.i("Call", "camera of $who: full picture asked ($why) after ${android.os.SystemClock.elapsedRealtime() - since} ms")
+        }
+        val first = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var sink: livekit.org.webrtc.VideoSink
+        sink = livekit.org.webrtc.VideoSink { _ ->
+            if (!first.compareAndSet(false, true)) return@VideoSink
+            app.scope.launch {
+                if (raised) return@launch
+                Log.i("Call", "camera of $who: first frame after ${android.os.SystemClock.elapsedRealtime() - since} ms")
+                runCatching { track.removeRenderer(sink) }
+                delay(300)
+                raise("first frame")
+            }
+        }
+        runCatching { track.addRenderer(sink) }
+        // Never stay small: if no frame comes soon, ask for the full picture anyway.
+        app.scope.launch { delay(2_500); runCatching { track.removeRenderer(sink) }; raise("timeout") }
+    }
+
     private fun checkRemoteAudio(reason: String) {
         val r = room ?: return
         for (p in r.remoteParticipants.values) {
@@ -760,7 +798,11 @@ class CallController(private val app: EmberApp) {
                 hangup()
                 return
             }
-            is RoomEvent.TrackPublished, is RoomEvent.TrackSubscribed, is RoomEvent.TrackSubscriptionFailed, is RoomEvent.TrackUnsubscribed -> checkRemoteAudio(event.javaClass.simpleName)
+            is RoomEvent.TrackSubscribed -> {
+                checkRemoteAudio(event.javaClass.simpleName)
+                quickFirstPicture(event)
+            }
+            is RoomEvent.TrackPublished, is RoomEvent.TrackSubscriptionFailed, is RoomEvent.TrackUnsubscribed -> checkRemoteAudio(event.javaClass.simpleName)
             is RoomEvent.ParticipantConnected -> {
                 checkRemoteAudio(event.javaClass.simpleName)
                 // Someone who joins late still hears that my battery is low.
