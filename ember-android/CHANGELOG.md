@@ -3,7 +3,21 @@
 One entry per release. All dates are 2026.
 
 ## Next
+- Automatic Away: after 20 minutes without a touch or key in the app you show as Away, and as Available again the moment you use it (a call counts as using it). Busy, Away and Appear offline chosen by hand stay as they are. Needs server 1.4.0.
+
+## 1.20.4 (20 Dec)
+- Chat list menu: "Delete chat" on one-to-one chats (gone from your list and its history hidden for you only; needs server 1.3.3), "Leave group" on groups. Both ask first.
+- Contacts: Available, Busy, Away, Offline and Requests fold and unfold with a tap on their heading, remembered between launches.
+- Read ticks: ✓ and ✓✓ are one drawn mark, the two ticks tight together, the same shape as the desktop app.
+- Leaving the app from the chat list takes two Backs (or swipes) in a row.
+- When the server ends the session, the app goes back to the sign-in screen and says so there.
+
+## 1.20.3 (20 Dec)
 - The app icon's flame is orange (flat, #F2781E), matching the desktop app.
+- Chats, Contacts and Settings tabs moved up into the sky header under the search bar, the same as the desktop app.
+- Samsung DeX and desktop windows: each chat opens in a window of its own beside the contact list, like the desktop app. No more side-by-side panes on big screens.
+- With a mouse: rows and buttons light up under the pointer, and a right-click opens the menu at the pointer.
+- Keyboard: Ctrl+F searches the open chat, Esc leaves the search; Ctrl+1/2/3 switch tabs, Ctrl+N starts a chat.
 
 ## 1.20.2 (20 Dec)
 - Ember's own message chime and ringtone play again. Since 1.20.0 notifications pointed at the wrong file and made no sound (and in 1.19 the two were swapped with the typing sound). Changes made to the Messages or Calls notification settings in Android need setting again.

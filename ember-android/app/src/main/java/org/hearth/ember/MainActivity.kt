@@ -1,5 +1,6 @@
 package org.hearth.ember
 
+import org.hearth.ember.ui.hearth.openChat
 import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
@@ -48,7 +49,10 @@ import org.hearth.ember.ui.home.HomeScreen
 import org.hearth.ember.ui.settings.ProfileScreen
 import org.hearth.ember.ui.theme.EmberTheme
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
+    /** Set in a chat's own window (DeX, desktop windowing): the chat that window shows. */
+    protected open val windowRoom: String? get() = null
+
     /** A chat the person asked for from outside (a notification, a share): the navigation picks it up once. */
     private val pendingRoom = mutableStateOf<String?>(null)
     private val pendingAnswer = mutableStateOf<String?>(null)
@@ -109,7 +113,7 @@ class MainActivity : ComponentActivity() {
                         val appearanceSetup by app.prefs.appearanceSetup.collectAsState()
                         LaunchedEffect(signedIn) { if (signedIn && appearanceSetup) app.prefs.finishAppearanceSetup() }
                         if (!signedIn && appearanceSetup) org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.entry.HearthFirstLook() }
-                        else if (!signedIn) org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.entry.HearthSignIn() } else EmberRoot(pendingRoom, pendingAnswer)
+                        else if (!signedIn) org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.entry.HearthSignIn() } else EmberRoot(pendingRoom, pendingAnswer, windowRoom)
                     }
                     org.hearth.ember.ui.chat.OverlayLayers(overlays)
                 }
@@ -181,6 +185,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Any touch, key or click: the person is here (automatic Away). */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        ember.repo.onUserActivity()
+    }
+
     override fun onStop() {
         ember.repo.onBackground()
         super.onStop()
@@ -190,7 +200,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         android.util.Log.i("Call", "onUserLeaveHint")
-        ember.callController?.onLeaveHint(this)
+        if (windowRoom == null) ember.callController?.onLeaveHint(this) // only the main window floats a call
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -200,6 +210,7 @@ class MainActivity : ComponentActivity() {
 
     /** Mute/unmute changes the label on the floating window's own button. */
     fun refreshPip() {
+        if (windowRoom != null) return
         if (Build.VERSION.SDK_INT >= 26) {
             runCatching { setPictureInPictureParams(ember.callController!!.pipParams(this)) }
                 .onSuccess { android.util.Log.i("Call", "pip params set, phase=" + ember.callController?.state?.value?.phase) }
@@ -209,7 +220,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?>, pendingAnswer: androidx.compose.runtime.MutableState<String?>) {
+private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?>, pendingAnswer: androidx.compose.runtime.MutableState<String?>, windowRoom: String? = null) {
     val app = androidx.compose.ui.platform.LocalContext.current.ember
     val nav = rememberNavController()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -219,6 +230,7 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
         if (granted) Delivery.apply(app)
     }
     LaunchedEffect(Unit) {
+        if (windowRoom != null) { app.notifier.cancelRoom(windowRoom); return@LaunchedEffect }
         if (!app.prefs.notificationsOn.value) return@LaunchedEffect
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) else Delivery.apply(app)
     }
@@ -251,13 +263,13 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
     // Something shared from another app: ask which chat it goes to (waits for sign-in; the login screen does not reach here).
     val shared by app.share.collectAsState()
     LaunchedEffect(shared) {
-        if (shared != null && nav.currentDestination?.route != "share") nav.navigate("share") { launchSingleTop = true }
+        if (windowRoom == null && shared != null && nav.currentDestination?.route != "share") nav.navigate("share") { launchSingleTop = true }
     }
 
     val room = pendingRoom.value
     LaunchedEffect(room) {
         if (room != null) {
-            nav.navigate("chat/$room") { launchSingleTop = true }
+            nav.openChat(room)
             app.notifier.cancelRoom(room)
             pendingRoom.value = null
         }
@@ -293,7 +305,7 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
             androidx.compose.ui.Modifier.weight(1f).fillMaxWidth()
                 .then(if ((ongoing && !pip && !onCallScreen) || activityShown) androidx.compose.ui.Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.statusBars) else androidx.compose.ui.Modifier),
         ) {
-            EmberNav(nav)
+            EmberNav(nav, if (windowRoom != null) "chat/$windowRoom" else "home")
             // The other person's picture stays on screen over the rest of the app while a call goes on.
             if (ongoing && !pip && !onCallScreen && callState.roomId != null) org.hearth.ember.call.CallMini(app.callController!!, callState) {
                 nav.navigate("call/${callState.roomId}") { launchSingleTop = true }
@@ -301,6 +313,8 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
         }
     }
     // The first sign-in on this install: offer to restore a backup (from this server if the account has one there, or another place).
+    // A chat's own window shows only that chat: the main window keeps the dialogs and the incoming-call screen.
+    if (windowRoom != null) return
     val firstLogin by app.backup.firstLoginOffer.collectAsState()
     firstLogin?.let { pw -> org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.entry.HearthFirstLoginRestore(pw) { app.backup.firstLoginOffer.value = null } } }
     // A newer Ember was found: say so once per launch and offer to install it.
@@ -312,17 +326,12 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
 }
 
 @Composable
-private fun EmberNav(nav: NavHostController) {
-    NavHost(navController = nav, startDestination = "home") {
+private fun EmberNav(nav: NavHostController, start: String = "home") {
+    NavHost(navController = nav, startDestination = start) {
         composable("home") { org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.home.HearthHome(nav) } }
         composable("chat/{roomId}") { entry ->
             val id = entry.arguments?.getString("roomId") ?: ""
-            // On a wide screen a chat opens in the pane beside the list, so a request for one (a notification, a new chat) just selects it.
-            androidx.compose.foundation.layout.BoxWithConstraints(androidx.compose.ui.Modifier.fillMaxSize()) {
-                if (maxWidth >= 840.dp && maxHeight >= 480.dp) {
-                    LaunchedEffect(id) { nav.context.ember.selectedRoom.value = id; nav.popBackStack("home", false) }
-                } else org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.chat.HearthChatScreen(nav, id) }
-            }
+            org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.chat.HearthChatScreen(nav, id) }
         }
         composable("media/{roomId}") { entry -> org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.chat.SharedMediaScreen(nav, entry.arguments?.getString("roomId") ?: "") } }
         composable("room/{roomId}") { entry -> org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.chat.HearthRoomDetails(nav, entry.arguments?.getString("roomId") ?: "") } }

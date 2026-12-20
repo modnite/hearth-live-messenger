@@ -94,6 +94,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -512,7 +513,13 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val wallInk = accentArgb?.let { Color(it) } ?: H.Accent
     val wallModifier = Modifier.drawBehind { hearthWallpaper(wallChoice, wallDoodles, wallPhoto, wallDim, wallInk) }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(H.Wall)) {
+    // Keyboard (DeX, desktop windows): Ctrl+F searches this chat, Esc leaves the search.
+    BoxWithConstraints(Modifier.fillMaxSize().background(H.Wall).onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) false
+        else if (e.isCtrlPressed && e.key == Key.F) { searching = true; true }
+        else if (e.key == Key.Escape && searching) { searching = false; searchQuery = ""; true }
+        else false
+    }) {
         val fit = fitFor(maxWidth, maxHeight)
         val short = fit == Fit.PhoneLandscape
         val viewportHeight = maxHeight

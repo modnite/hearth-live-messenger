@@ -546,6 +546,11 @@ impl Realtime {
         self.send(&json!({ "t": "presence.visibility", "visible": visible })).await
     }
 
+    /// Whether nobody has used this computer for a while; the server shows an Available person as Away while every device is idle.
+    pub async fn set_idle(&self, idle: bool) -> Result<()> {
+        self.send(&json!({ "t": "presence.idle", "idle": idle })).await
+    }
+
     /// Ring the other members of a chat.
     pub async fn call_start(&self, room_id: &str) -> Result<()> {
         self.send(&json!({ "t": "call.start", "roomId": room_id })).await

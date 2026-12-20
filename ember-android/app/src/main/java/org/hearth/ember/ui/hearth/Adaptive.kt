@@ -17,24 +17,17 @@ import androidx.compose.ui.unit.dp
 
 /**
  * How much room the window has, decided the way WhatsApp and Signal decide it:
- * a phone shows one screen at a time in portrait and in landscape; panes sit side by side only
- * from tablet width (840 dp: tablets, unfolded foldables, DeX windows), and a third pane for
- * group details joins from 1200 dp.
+ * one screen at a time, at every size. No side-by-side panes (che, Dec 20): in DeX and other desktop
+ * windowing each chat opens in a window of its own, like the desktop app (see [inDesktopWindows]).
  */
 enum class Fit {
     /** Phone held upright, or any narrow window. Tall sky headers, tabs at the bottom. */
     Phone,
     /** Phone on its side (short window). One pane, one-row headers, tabs in the header. */
     PhoneLandscape,
-    /** List and chat side by side. */
-    TwoPane,
-    /** List, chat and details. */
-    ThreePane,
 }
 
 fun fitFor(width: Dp, height: Dp): Fit = when {
-    width >= 1200.dp && height >= 480.dp -> Fit.ThreePane
-    width >= 840.dp && height >= 480.dp -> Fit.TwoPane
     height < 480.dp && width > height -> Fit.PhoneLandscape
     else -> Fit.Phone
 }
@@ -63,3 +56,22 @@ fun sideEdges(): Pair<Dp, Dp> {
 
 /** Breathing room beyond the cutout inset (che, Dec 19: chats in landscape were clipped by the camera hole). */
 val CutoutGap = 12.dp
+
+/**
+ * Samsung DeX, or a desktop-windowing device (Chromebooks, Android desktop mode) running the app in a window:
+ * chats then open in windows of their own beside the contact list, like the desktop app.
+ */
+fun android.content.Context.inDesktopWindows(): Boolean {
+    val c = resources.configuration
+    val dex = runCatching { val k = c.javaClass; k.getField("semDesktopModeEnabled").getInt(c) == k.getField("SEM_DESKTOP_MODE_ENABLED").getInt(c) }.getOrDefault(false)
+    if (dex) return true
+    var ctx: android.content.Context? = this
+    while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext
+    val inWindow = (ctx as? android.app.Activity)?.isInMultiWindowMode == true
+    return inWindow && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
+}
+
+/** Open a chat: in its own window on DeX and desktop windowing, else as the next screen. */
+fun androidx.navigation.NavController.openChat(id: String) {
+    if (context.inDesktopWindows()) org.hearth.ember.ChatWindowActivity.open(context, id) else navigate("chat/$id") { launchSingleTop = true }
+}

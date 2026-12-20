@@ -51,8 +51,8 @@ import org.hearth.ember.ui.hearth.HearthDialog
 import org.hearth.ember.ui.hearth.HearthField
 import org.hearth.ember.ui.hearth.HearthMenu
 import org.hearth.ember.ui.hearth.MenuItem
-import org.hearth.ember.ui.hearth.PillTabs
 import org.hearth.ember.ui.hearth.ShortHomeHeader
+import org.hearth.ember.ui.hearth.openChat
 import org.hearth.ember.ui.hearth.StatusChoices
 import org.hearth.ember.ui.hearth.TitleBar
 import org.hearth.ember.ui.hearth.buddyOf
@@ -93,6 +93,14 @@ fun HearthHome(nav: NavHostController) {
     var showDetails by rememberSaveable { mutableStateOf(true) }
     var query by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    // Leaving the app takes two Backs (or swipes) in a row, within two seconds (che, Dec 20). No toast: no explainer text anywhere.
+    // Declared before the screen's other Back handlers, so closing the archive, a search or a sheet still comes first.
+    var lastBack by remember { mutableStateOf(0L) }
+    val activity = LocalContext.current as? android.app.Activity
+    androidx.activity.compose.BackHandler(enabled = true) {
+        val t = android.os.SystemClock.uptimeMillis()
+        if (t - lastBack < 2000) activity?.moveTaskToBack(true) else lastBack = t
+    }
     androidx.activity.compose.BackHandler(enabled = showArchived && tab == 0) { showArchived = false }
     var friendCode by remember { mutableStateOf<String?>(null) }
     var menuRoom by remember { mutableStateOf<Room?>(null) }
@@ -102,6 +110,7 @@ fun HearthHome(nav: NavHostController) {
     var editMessage by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf<User?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<org.hearth.ember.data.Room?>(null) }
 
     LaunchedEffect(tab) { if (tab == 1) runCatching { app.repo.refreshBlocked() } }
     LaunchedEffect(tab) { if (tab == 1 && friendCode == null) runCatching { app.api.friendCode() }.onSuccess { friendCode = it.display } }
@@ -128,7 +137,7 @@ fun HearthHome(nav: NavHostController) {
         .sortedBy { it.displayName.ifBlank { it.username }.lowercase() }
         .map { buddyOf(it, it.id in dmTyping) }
 
-    fun openRoom(id: String, wide: Boolean) { if (wide) app.selectedRoom.value = id else nav.navigate("chat/$id") }
+    fun openRoom(id: String, @Suppress("UNUSED_PARAMETER") wide: Boolean) { nav.openChat(id) }
     fun openDm(userId: String, wide: Boolean) = scope.launch { runCatching { app.repo.openDm(userId) }.onSuccess { openRoom(it.id, wide) } }
 
     @Composable
@@ -147,7 +156,7 @@ fun HearthHome(nav: NavHostController) {
 
     @Composable
     fun ListPane(fit: Fit, modifier: Modifier) {
-        val wide = fit == Fit.TwoPane || fit == Fit.ThreePane
+        val wide = false
         val hint = if (tab == 1) "Search contacts" else "Search chats and messages"
         Column(modifier.background(H.Surface)) {
             if (tab == 2 && fit != Fit.PhoneLandscape) {
@@ -198,31 +207,11 @@ fun HearthHome(nav: NavHostController) {
             e.isCtrlPressed && e.key == Key.One -> { tab = 0; true }
             e.isCtrlPressed && e.key == Key.Two -> { tab = 1; true }
             e.isCtrlPressed && e.key == Key.Three -> { tab = 2; true }
-            e.isCtrlPressed && e.key == Key.I -> { showDetails = !showDetails; true }
             else -> false
         }
     }) {
         val fit = fitFor(maxWidth, maxHeight)
-        if (fit == Fit.TwoPane || fit == Fit.ThreePane) {
-            val id = selected?.takeIf { s -> rooms.any { it.id == s } }
-            val three = fit == Fit.ThreePane && showDetails && id != null
-            Row(Modifier.fillMaxSize()) {
-                ListPane(fit, Modifier.width(if (fit == Fit.ThreePane) 360.dp else 330.dp).fillMaxHeight())
-                Box(Modifier.width(1.dp).fillMaxHeight().background(H.Line))
-                Box(Modifier.weight(1f).fillMaxHeight().background(H.Sky3)) {
-                    if (id != null) key(id) {
-                        org.hearth.ember.ui.hearth.chat.HearthChatScreen(nav, id, embedded = true,
-                            onDetails = if (fit == Fit.ThreePane) ({ showDetails = !showDetails }) else null)
-                    }
-                }
-                if (three) {
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(H.Line))
-                    Box(Modifier.width(340.dp).fillMaxHeight()) {
-                        key(id) { org.hearth.ember.ui.hearth.chat.HearthRoomDetails(nav, id!!, embedded = true) }
-                    }
-                }
-            }
-        } else ListPane(fit, Modifier.fillMaxSize())
+        ListPane(fit, Modifier.fillMaxSize())
     }
 
     menuRoom?.let { r ->
@@ -232,7 +221,14 @@ fun HearthHome(nav: NavHostController) {
             MenuItem(if (muted) "Unmute" else "Mute") { scope.launch { runCatching { app.repo.setMuted(r.id, if (muted) null else -1L) } } },
             MenuItem(if (r.archived) "Move out of the archive" else "Archive") { scope.launch { runCatching { app.repo.archive(r.id, !r.archived) } } },
             MenuItem("Details") { nav.navigate("room/${r.id}") },
+            if (r.isDm) MenuItem("Delete chat", danger = true) { confirmDelete = r } else MenuItem("Leave group", danger = true) { confirmDelete = r },
         ), onDismiss = { menuRoom = null })
+    }
+    confirmDelete?.let { r ->
+        HearthDialog(
+            if (r.isDm) "Delete chat?" else "Leave group?", if (r.isDm) "Delete" else "Leave", danger = true,
+            onConfirm = { scope.launch { runCatching { if (r.isDm) app.repo.deleteChat(r.id) else app.repo.leaveGroup(r.id) } } }, onDismiss = { confirmDelete = null },
+        )
     }
     menuUser?.let { u ->
         HearthMenu(u.displayName.ifBlank { u.username }, listOf(

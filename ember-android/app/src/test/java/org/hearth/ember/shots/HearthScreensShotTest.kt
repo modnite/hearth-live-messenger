@@ -72,6 +72,19 @@ class HearthScreensShotTest {
         }
     }
 
+    @Test fun contactsFolded() {
+        androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSharedPreferences("hearth_ui", android.content.Context.MODE_PRIVATE).edit().putStringSet("folded_contact_sections", setOf("Offline")).commit()
+        shot("h3-contacts-folded", 390, 844) {
+            HearthTheme {
+                Column(Modifier.fillMaxSize().background(Color.White)) {
+                    SkyHeader(me, "", {}, "Search contacts", {}, {}, {}, tabs = { org.hearth.ember.ui.hearth.HeaderTabs(listOf("Chats", "Contacts", "Settings"), 1, {}) })
+                    ContactsList(SampleBuddies, SampleRequests, "K7Q-4MX", "mira", {}, {}, {}, {}, {}, {}, {}, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
     @Test fun chatsTabsOnTop() = shot("h1-chats-tabs-top", 390, 844) {
         HearthTheme {
             Column(Modifier.fillMaxSize().background(Color.White)) {

@@ -18,6 +18,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 
 /** Someone is calling this phone and nobody has answered yet. */
@@ -38,7 +40,7 @@ class Repository(
 ) {
     private val _me = MutableStateFlow<User?>(null)
     val me: StateFlow<User?> = _me.asStateFlow()
-    /** Sets my status. Presence frames about me are ignored below, so my own header is updated here. */
+    /** Sets my status. Presence frames about me are mostly ignored below, so my own header is updated here. */
     fun setMyStatus(status: String, message: String) {
         realtime.setStatus(status, message)
         _me.update { it?.copy(status = status, statusMessage = message) }
@@ -126,6 +128,7 @@ class Repository(
 
     init {
         scope.launch { realtime.frames.collect { runCatching { handle(it) } } }
+        scope.launch { watchIdle() }
         if (store.signedIn) {
             scope.launch { restore() }
         }
@@ -139,7 +142,7 @@ class Repository(
             store.userId = user.id
             start()
         } catch (e: ApiException) {
-            if (e.status == 401) signedOut() else start() // offline: carry on with what the cookie allows
+            if (e.status == 401) signedOut(SESSION_ENDED) else start() // offline: carry on with what the cookie allows
         }
     }
 
@@ -195,7 +198,11 @@ class Repository(
         }
     }
 
-    private fun signedOut() {
+    /** Why the app went back to the sign-in screen without being asked to (the server ended the session); shown there only (che, Dec 20). */
+    val signInNotice = MutableStateFlow<String?>(null)
+
+    private fun signedOut(notice: String? = null) {
+        signInNotice.value = notice
         failover.stop()
         realtime.stop()
         e2ee.clear()
@@ -378,6 +385,18 @@ class Repository(
     }
 
     /** Archive or unarchive a chat (for me only). Archived chats leave the main list and stop notifying; the unread count is kept. */
+    /** Delete a chat for me only; a new message brings it back. */
+    suspend fun deleteChat(roomId: String) {
+        api.deleteChat(roomId)
+        _rooms.update { l -> l.filterNot { it.id == roomId } }
+    }
+
+    /** Leave a group: it leaves my list on every device of mine. */
+    suspend fun leaveGroup(roomId: String) {
+        api.leaveRoom(roomId)
+        _rooms.update { l -> l.filterNot { it.id == roomId } }
+    }
+
     suspend fun archive(roomId: String, archived: Boolean) {
         upsertRoom(api.archiveRoom(roomId, archived))
     }
@@ -456,18 +475,24 @@ class Repository(
     private suspend fun handle(frame: JsonObject) {
         val myId = _me.value?.id
         when (frame.str("t")) {
-            "auth.lost" -> signedOut()
+            "auth.lost" -> signedOut(SESSION_ENDED)
             "ready" -> {
                 frame["me"]?.let { runCatching { EmberJson.decodeFromJsonElement(User.serializer(), it) }.getOrNull() }?.let { _me.value = it }
                 frame["online"]?.let { runCatching { EmberJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(User.serializer()), it) }.getOrNull() }
                     ?.let { absorbUsers(it) }
                 _calls.value = frame["calls"]?.jsonArray?.mapNotNull { callOf(it.jsonObject) }?.associateBy { it.roomId } ?: emptyMap()
+                // A new connection starts out "in use" on the server: tell it straight away if nobody is.
+                reportedIdle = null
+                reportIdle()
                 // Anything that happened while the socket was down.
                 refreshAll()
                 viewingRoom?.let { id -> scope.launch { runCatching { api.messages(id) }.onSuccess { l -> flowFor(id).update { merge(it, l) } } } }
             }
             "presence" -> frame["user"]?.let { runCatching { EmberJson.decodeFromJsonElement(User.serializer(), it) }.getOrNull() }?.let {
                 if (it.id != myId) absorbUsers(listOf(it))
+                // Automatic Away and back to Available happen on the server: show them here too. Nothing else about me is taken from
+                // these frames (they show Appear offline as offline).
+                else if (it.status in AUTO_STATUSES) _me.update { me -> if (me != null && me.status in AUTO_STATUSES) me.copy(status = it.status) else me }
             }
             "message" -> frame["message"]?.let { runCatching { EmberJson.decodeFromJsonElement(Message.serializer(), it) }.getOrNull() }?.let { m ->
                 applyMessage(m, mine = m.userId == myId)
@@ -566,6 +591,7 @@ class Repository(
     }
     /** The app came back to the front: be live now, and catch up on anything missed. */
     fun onForeground() {
+        onUserActivity()
         appVisible = true
         realtime.nudge()
         realtime.presence(true)
@@ -576,4 +602,44 @@ class Repository(
         appVisible = false
         realtime.presence(false)
     }
+
+    // ------------------------------------------------------------------ automatic Away
+    // Nobody has touched the app for over 20 minutes: tell the server, which shows an Available person as Away until they
+    // come back (Busy, Away and Appear offline chosen by hand are left alone there). Being in a call counts as being here.
+    @Volatile private var lastActivityAt = System.currentTimeMillis()
+    @Volatile private var reportedIdle: Boolean? = null
+
+    /** A touch, a key or a click anywhere in the app. */
+    fun onUserActivity() {
+        lastActivityAt = System.currentTimeMillis()
+        if (reportedIdle == true) reportIdle()
+    }
+
+    private fun isIdle(): Boolean {
+        val me = _me.value?.id
+        if (me != null && _calls.value.values.any { !it.ringing && me in it.participants }) {
+            lastActivityAt = System.currentTimeMillis()
+            return false
+        }
+        return System.currentTimeMillis() - lastActivityAt >= IDLE_AFTER_MS
+    }
+
+    private fun reportIdle() {
+        if (!realtime.connected.value) return
+        val idle = isIdle()
+        if (idle == reportedIdle) return
+        reportedIdle = idle
+        realtime.send(buildJsonObject { put("t", "presence.idle"); put("idle", idle) })
+    }
+
+    private suspend fun watchIdle() {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            runCatching { reportIdle() }
+        }
+    }
 }
+
+private const val IDLE_AFTER_MS = 20 * 60 * 1000L
+private val AUTO_STATUSES = setOf("online", "away")
+const val SESSION_ENDED = "The server signed this device out. Sign in again."

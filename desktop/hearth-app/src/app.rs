@@ -67,6 +67,10 @@ pub struct App {
     new_group_ids: RefCell<Vec<String>>,
     /// Who is typing in each chat, for the Chats list ("typing…").
     list_typing: RefCell<HashMap<String, HashSet<String>>>,
+    /// Automatic Away: the computer's keyboard and mouse, what the server was last told, and the timer that asks.
+    idle_watch: RefCell<Option<crate::idle::IdleWatch>>,
+    idle_sent: Cell<Option<bool>>,
+    idle_timer: slint::Timer,
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -92,8 +96,17 @@ pub fn run() -> anyhow::Result<()> {
         events_gen: Cell::new(0),
         new_group_ids: RefCell::new(vec![]),
         list_typing: RefCell::new(HashMap::new()),
+        idle_watch: RefCell::new(None),
+        idle_sent: Cell::new(None),
+        idle_timer: slint::Timer::default(),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    let weak = Rc::downgrade(&app);
+    app.idle_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(10), move || {
+        if let Some(app) = weak.upgrade() {
+            app.idle_tick();
+        }
+    });
     app.apply_look();
     app.wire();
     app.load_saved();
@@ -424,6 +437,33 @@ impl App {
         s.set_sign_in_automatically(false);
     }
 
+    /// Every 10 s: tell the server when nobody has touched the keyboard or mouse for over 20 minutes, and when
+    /// somebody does again. Being in a call counts as being here.
+    fn idle_tick(&self) {
+        let Some(session) = self.session() else { return };
+        if !self.main.global::<MainState>().get_signed_in() {
+            return;
+        }
+        let idle = if self.call.borrow().is_some() {
+            false
+        } else {
+            let mut watch = self.idle_watch.borrow_mut();
+            match watch.get_or_insert_with(crate::idle::IdleWatch::new).is_idle() {
+                Some(idle) => idle,
+                None => return, // this computer can't tell: stay Available
+            }
+        };
+        if self.idle_sent.get() == Some(idle) {
+            return;
+        }
+        self.idle_sent.set(Some(idle));
+        tokio::spawn(async move {
+            if let Err(e) = session.set_idle(idle).await {
+                log::debug!("presence.idle: {e}");
+            }
+        });
+    }
+
     fn reconnect(&self) {
         if let Some(session) = self.session() {
             tokio::spawn(async move {
@@ -499,6 +539,9 @@ impl App {
                 for c in calls {
                     self.call_state_changed(c);
                 }
+                // A new connection starts out "in use" on the server: tell it at once if nobody is.
+                self.idle_sent.set(None);
+                self.idle_tick();
                 self.update_me();
                 self.schedule_rebuild();
             }
@@ -1205,8 +1248,10 @@ impl App {
                 }
             }
             (RowRef::Chat(id), "leave") => {
-                let name = session.room(&id).map(|r| r.title(&self.me_id())).unwrap_or_default();
-                self.confirm(&format!("leave:{id}"), &format!("Leave {name}?"), "", "Leave");
+                self.confirm(&format!("leave:{id}"), "Leave group?", "", "Leave");
+            }
+            (RowRef::Chat(id), "delete") => {
+                self.confirm(&format!("deletechat:{id}"), "Delete chat?", "", "Delete");
             }
             _ => {}
         }
@@ -1414,6 +1459,21 @@ impl App {
             "remove" => {
                 busy(&s);
                 tokio::spawn(async move { finish(session.api().remove_contact(&arg).await.map_err(|e| friendly(&e))) });
+            }
+            "deletechat" => {
+                busy(&s);
+                let room = arg.clone();
+                tokio::spawn(async move {
+                    let r = session.api().delete_room_for_me(&arg).await.map_err(|e| friendly(&e));
+                    let _ = session.refresh_rooms().await;
+                    finish(r);
+                    ui(move |app| {
+                        if let Some(c) = app.convs.borrow_mut().remove(&room) {
+                            let _ = c.win.hide();
+                        }
+                        app.schedule_rebuild();
+                    });
+                });
             }
             "leave" => {
                 busy(&s);

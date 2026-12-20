@@ -583,6 +583,11 @@ impl ApiClient {
         Self::room(self.post(&format!("api/rooms/{}/owner", escape(room_id)), &json!({ "userId": user_id })).await?)
     }
 
+    /// Delete a one-to-one chat for me only: it leaves my list and its history so far is hidden for me (server 1.3.3+).
+    pub async fn delete_room_for_me(&self, room_id: &str) -> Result<()> {
+        self.post_unit(&format!("api/rooms/{}/delete", escape(room_id)), &json!({})).await
+    }
+
     pub async fn leave_room(&self, room_id: &str) -> Result<()> {
         self.post_unit(&format!("api/rooms/{}/leave", escape(room_id)), &json!({})).await
     }

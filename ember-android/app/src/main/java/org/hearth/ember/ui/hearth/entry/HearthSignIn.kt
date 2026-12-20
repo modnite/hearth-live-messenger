@@ -37,7 +37,8 @@ fun HearthSignIn() {
     var show by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // The server ended the last session: say so here, on the sign-in screen, and nowhere else.
+    var error by remember { mutableStateOf<String?>(app.repo.signInNotice.value) }
     var code by remember { mutableStateOf("") }
     var needsCode by remember { mutableStateOf(false) }
     var needsInvite by remember { mutableStateOf(false) }
@@ -45,6 +46,7 @@ fun HearthSignIn() {
     fun submit() {
         if (busy) return
         error = null
+        app.repo.signInNotice.value = null
         if (server.isBlank()) { error = "Enter your server address."; return }
         if (username.isBlank() || password.isEmpty()) { error = "Enter your username and password."; return }
         busy = true
