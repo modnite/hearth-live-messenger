@@ -34,6 +34,8 @@ enum RowRef {
     Contact(String),
     Group(String),
     Request(String),
+    Chat(String),
+    Archived,
     Empty,
 }
 
@@ -63,6 +65,8 @@ pub struct App {
     rebuild_pending: Cell<bool>,
     events_gen: Cell<u64>,
     new_group_ids: RefCell<Vec<String>>,
+    /// Who is typing in each chat, for the Chats list ("typing…").
+    list_typing: RefCell<HashMap<String, HashSet<String>>>,
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -86,6 +90,7 @@ pub fn run() -> anyhow::Result<()> {
         pictures_pending: Cell::new(false),
         events_gen: Cell::new(0),
         new_group_ids: RefCell::new(vec![]),
+        list_typing: RefCell::new(HashMap::new()),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     app.apply_look();
@@ -176,6 +181,8 @@ impl App {
         });
         cb!(on_add_contact, |app| app.prompt("add", "Add a contact", "", "Hearth username or friend code", "", "Send request"));
         cb!(on_new_group, |app| app.new_group());
+        cb!(on_new_chat, |app| app.new_chat());
+        cb!(on_tab_changed, |app, _t| app.rebuild_list());
         cb!(on_open_options, |app, page| crate::options::open(&app, &page));
         cb!(on_notice_act, |app| app.notice_act());
         cb!(on_notice_close, |app| app.main.global::<MainState>().set_notice(SharedString::new()));
@@ -491,6 +498,9 @@ impl App {
             }
             MessageAdded(m) => {
                 let room = m.room_id.clone().unwrap_or_default();
+                if let (Some(set), Some(uid)) = (self.list_typing.borrow_mut().get_mut(&room), m.user_id.as_deref()) {
+                    set.remove(uid);
+                }
                 let mine = m.user_id.as_deref() == Some(self.me_id().as_str());
                 if let Some(c) = self.convs.borrow().get(&room).cloned() {
                     c.message_added(self, m);
@@ -539,6 +549,12 @@ impl App {
                 }
             }
             TypingChanged { room_id, user_id, typing } => {
+                if user_id != self.me_id() {
+                    let mut t = self.list_typing.borrow_mut();
+                    let set = t.entry(room_id.clone()).or_default();
+                    if typing { set.insert(user_id.clone()); } else { set.remove(&user_id); }
+                }
+                self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.typing(self, &user_id, typing);
                 }
@@ -556,7 +572,7 @@ impl App {
             }
             ReadChanged { room_id, .. } => {
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
-                    c.refresh_read_line(self);
+                    c.reads_changed(self);
                 }
             }
             ConnectionChanged(st) => {
@@ -709,7 +725,7 @@ impl App {
     }
 
     // ------------------------------------------------------------------ the list
-    fn schedule_rebuild(self: &Rc<Self>) {
+    pub fn schedule_rebuild(self: &Rc<Self>) {
         if self.rebuild_pending.replace(true) {
             return;
         }
@@ -747,6 +763,10 @@ impl App {
     }
 
     pub fn rebuild_list(self: &Rc<Self>) {
+        if self.main.global::<MainState>().get_tab() == 0 {
+            self.rebuild_chats();
+            return;
+        }
         let Some(session) = self.session() else { return };
         let me = self.me_id();
         let search = self.search.borrow().trim().to_lowercase();
@@ -771,30 +791,6 @@ impl App {
             refs.push(RowRef::Header(name.into()));
             open
         };
-
-        // Groups
-        let groups: Vec<&Room> = rooms.iter().filter(|r| !r.is_direct() && !r.archived && matches(&r.title(&me))).collect();
-        if !groups.is_empty() {
-            if header(&mut rows, &mut refs, "Groups", format!("({})", groups.len())) {
-                for r in groups {
-                    let id = r.id.clone().unwrap_or_default();
-                    let live = session.active_calls().iter().any(|c| c.room_id.as_deref() == Some(id.as_str()) && c.participants.as_ref().map(|p| !p.is_empty()).unwrap_or(false));
-                    rows.push(ListRow {
-                        kind: "group".into(),
-                        id: id.clone().into(),
-                        name: r.title(&me).into(),
-                        message: if live { "In a call".into() } else { SharedString::new() },
-                        status: "online".into(),
-                        count: if r.unread > 0 { format!("{} new", r.unread).into() } else { SharedString::new() },
-                        unread: r.unread,
-                        selected: selected.as_deref() == Some(id.as_str()),
-                        expanded: false,
-                        ..Default::default()
-                    });
-                    refs.push(RowRef::Group(id));
-                }
-            }
-        }
 
         // Contacts by presence
         let mut people: Vec<&HearthUser> = d
@@ -871,6 +867,10 @@ impl App {
             refs.push(RowRef::Empty);
         }
         drop(d);
+        self.show_rows(rows, refs);
+    }
+
+    fn show_rows(&self, rows: Vec<ListRow>, refs: Vec<RowRef>) {
         // update in place where possible, so the list does not jump
         let same_len = self.rows_model.row_count() == rows.len();
         if same_len {
@@ -883,6 +883,123 @@ impl App {
             self.rows_model.set_vec(rows);
         }
         *self.rows.borrow_mut() = refs;
+    }
+
+    /// The Chats tab, as on Android: every chat newest first, its last message, time, unread count, muted bell.
+    fn rebuild_chats(self: &Rc<Self>) {
+        let Some(session) = self.session() else { return };
+        let me = self.me_id();
+        let search = self.search.borrow().trim().to_lowercase();
+        let show_archived = self.main.global::<MainState>().get_show_archived();
+        let now = chrono::Utc::now().timestamp_millis();
+        let calls = session.active_calls();
+        let mut all = session.rooms();
+        all.sort_by_key(|r| std::cmp::Reverse(r.last_message.as_ref().map(|m| m.created_at).unwrap_or(r.created_at)));
+        let matching: Vec<Room> = all.into_iter().filter(|r| search.is_empty() || r.title(&me).to_lowercase().contains(&search)).collect();
+        let archived_count = matching.iter().filter(|r| r.archived).count();
+        let typing = self.list_typing.borrow();
+        let mut rows = vec![];
+        let mut refs = vec![];
+        for r in matching.iter().filter(|r| r.archived == show_archived) {
+            let id = r.id.clone().unwrap_or_default();
+            let group = !r.is_direct();
+            let typers: Vec<String> = typing.get(&id).map(|t| t.iter().filter(|u| **u != me).cloned().collect()).unwrap_or_default();
+            let live = calls.iter().any(|c| c.room_id.as_deref() == Some(id.as_str()) && c.participants.as_ref().map(|p| !p.is_empty()).unwrap_or(false));
+            let (preview, kind) = self.preview_of(&session, r, &me, &typers, live);
+            let (name, status, letter_of, fill, pic) = if group {
+                let t = r.title(&me);
+                let online = r.members.clone().unwrap_or_default().iter().any(|m| {
+                    let mid = m.id.clone().unwrap_or_default();
+                    mid != me && self.user(&mid).map(|u| Self::status_of(&u) != "offline").unwrap_or(false)
+                });
+                (t.clone(), if online { "online" } else { "offline" }, letter(&t), name_colour(&t, None), self.avatar(r.avatar.as_deref()))
+            } else {
+                let other = r.other_member(&me).cloned().unwrap_or_default();
+                let live_u = other.id.as_deref().and_then(|i| self.user(i)).unwrap_or(other);
+                let n = live_u.name().to_string();
+                (n.clone(), Self::status_of(&live_u), letter(&n), name_colour(&n, live_u.avatar_color.as_deref()), self.avatar(live_u.avatar.as_deref()))
+            };
+            let muted = r.is_muted(now) || r.effective_notify_level() == "none";
+            rows.push(ListRow {
+                kind: "chat".into(),
+                id: id.clone().into(),
+                name: name.into(),
+                status: status.into(),
+                unread: r.unread,
+                preview: preview.into(),
+                preview_kind: kind.into(),
+                time: r.last_message.as_ref().map(|m| list_time(m.created_at)).unwrap_or_default().into(),
+                muted,
+                is_group: group,
+                archived: r.archived,
+                letter: letter_of.into(),
+                fill,
+                has_picture: pic.is_some(),
+                picture: pic.map(|p| p.0).unwrap_or_default(),
+                ..Default::default()
+            });
+            refs.push(RowRef::Chat(id));
+        }
+        drop(typing);
+        if show_archived {
+            rows.insert(0, ListRow { kind: "archived".into(), name: "‹ Chats".into(), ..Default::default() });
+            refs.insert(0, RowRef::Archived);
+        } else if archived_count > 0 {
+            rows.push(ListRow { kind: "archived".into(), name: format!("Archived ({archived_count}) ›").into(), ..Default::default() });
+            refs.push(RowRef::Archived);
+        }
+        if rows.is_empty() && !search.is_empty() {
+            rows.push(ListRow { kind: "empty".into(), name: "No chats by that name".into(), ..Default::default() });
+            refs.push(RowRef::Empty);
+        }
+        self.show_rows(rows, refs);
+    }
+
+    /// The grey line under a chat's name, worded as Ember Android words it.
+    fn preview_of(&self, session: &hearth_core::session::Session, r: &Room, me: &str, typers: &[String], live: bool) -> (String, &'static str) {
+        if !typers.is_empty() {
+            let first = self.user_name(&typers[0]);
+            let first = first.split(' ').next().unwrap_or("Someone").to_string();
+            return (if r.is_direct() { "typing…".into() } else { format!("{first} is typing…") }, "typing");
+        }
+        if live {
+            return ("In a call".into(), "call");
+        }
+        let Some(last) = r.last_message.as_deref() else { return ("No messages yet".into(), "text") };
+        let uid = last.user_id.clone().unwrap_or_default();
+        let who = if uid == me {
+            "You: ".to_string()
+        } else if !r.is_direct() {
+            let n = self.user(&uid).map(|u| u.name().to_string()).or_else(|| last.user.as_ref().map(|u| u.name().to_string())).unwrap_or_default();
+            let first = n.split(' ').next().unwrap_or("").to_string();
+            if first.is_empty() { String::new() } else { format!("{first}: ") }
+        } else {
+            String::new()
+        };
+        if last.deleted_at.is_some() {
+            return (format!("{who}Message deleted"), "text");
+        }
+        let text = session.readable(r.id_str(), last.body.as_deref()).unwrap_or_default().replace('\n', " ");
+        if let Some(a) = last.attachments.as_ref().and_then(|a| a.first()) {
+            let mime = a.real_mime().unwrap_or_default();
+            let kind = if a.filename.as_deref().map(|f| f.starts_with("sticker")).unwrap_or(false) {
+                "Sticker".to_string()
+            } else if mime.starts_with("image/") {
+                "Photo".into()
+            } else if mime.starts_with("video/") {
+                "Video".into()
+            } else if mime.starts_with("audio/") {
+                "Voice message".into()
+            } else {
+                a.filename.clone().filter(|f| !f.is_empty()).unwrap_or_else(|| "File".into())
+            };
+            let words = if text.starts_with('[') && text.ends_with(']') { String::new() } else { text };
+            return (format!("{who}{}", format!("{kind}  {words}").trim()), "text");
+        }
+        if last.locked {
+            return ("Encrypted message".into(), "locked");
+        }
+        (format!("{who}{text}"), "text")
     }
 
     fn update_notice(&self) {
@@ -914,7 +1031,7 @@ impl App {
 
     fn row_clicked(self: &Rc<Self>, i: usize) {
         let id = match self.row_ref(i) {
-            RowRef::Contact(id) | RowRef::Group(id) | RowRef::Request(id) => id,
+            RowRef::Contact(id) | RowRef::Group(id) | RowRef::Request(id) | RowRef::Chat(id) => id,
             _ => return,
         };
         self.data.borrow_mut().selected = Some(id);
@@ -938,7 +1055,7 @@ impl App {
     fn row_opened(self: &Rc<Self>, i: usize) {
         match self.row_ref(i) {
             RowRef::Contact(id) => self.open_direct(&id, false),
-            RowRef::Group(id) => {
+            RowRef::Group(id) | RowRef::Chat(id) => {
                 self.open_room(&id);
             }
             _ => {}
@@ -1051,6 +1168,36 @@ impl App {
                 self.prompt(&format!("rename:{id}"), "Rename group", "", "Group name", &name, "Save");
             }
             (RowRef::Contact(_), "rename") => {}
+            (RowRef::Chat(id), "mute") => {
+                let muted = session.room(&id).map(|r| r.is_muted(chrono::Utc::now().timestamp_millis())).unwrap_or(false);
+                tokio::spawn(async move {
+                    // 0 = muted for ever, as Android's Mute does
+                    let _ = session.api().set_room_muted(&id, if muted { None } else { Some(0) }).await;
+                    let _ = session.refresh_rooms().await;
+                    ui(|app| app.schedule_rebuild());
+                });
+            }
+            (RowRef::Chat(id), "archive") => {
+                let archived = session.room(&id).map(|r| r.archived).unwrap_or(false);
+                tokio::spawn(async move {
+                    let _ = session.api().archive_room(&id, !archived).await;
+                    let _ = session.refresh_rooms().await;
+                    ui(|app| app.schedule_rebuild());
+                });
+            }
+            (RowRef::Chat(id), "profile") => {
+                let direct = session.room(&id).filter(|r| r.is_direct()).and_then(|r| r.other_member(&self.me_id()).and_then(|m| m.id.clone()));
+                match direct {
+                    Some(uid) => self.show_profile(&uid),
+                    None => {
+                        self.open_room(&id);
+                    }
+                }
+            }
+            (RowRef::Chat(id), "leave") => {
+                let name = session.room(&id).map(|r| r.title(&self.me_id())).unwrap_or_default();
+                self.confirm(&format!("leave:{id}"), &format!("Leave {name}?"), "", "Leave");
+            }
             _ => {}
         }
     }
@@ -1110,6 +1257,16 @@ impl App {
         self.main.global::<MainState>().set_dialog_checks(ModelRc::new(VecModel::from(checks)));
     }
 
+    /// New chat (the + button): pick people. One person opens your chat with them; more make a group.
+    fn new_chat(&self) {
+        self.new_group();
+        let s = self.main.global::<MainState>();
+        s.set_dialog_key("chat".into());
+        s.set_dialog_title("New chat".into());
+        s.set_dialog_hint("Group name (for more than one person)".into());
+        s.set_dialog_confirm("Start".into());
+    }
+
     fn dialog_done(self: &Rc<Self>, key: &str) {
         let s = self.main.global::<MainState>();
         let text = s.get_dialog_text().trim().to_string();
@@ -1135,6 +1292,29 @@ impl App {
                 }
             })
         };
+        if kind == "chat" {
+            let checks = s.get_dialog_checks();
+            let picked: Vec<(String, String)> = (0..checks.row_count())
+                .filter_map(|i| checks.row_data(i))
+                .filter(|c| c.checked)
+                .map(|c| (c.id.to_string(), c.label.to_string()))
+                .collect();
+            match picked.len() {
+                0 => s.set_dialog_error("Pick someone to chat with.".into()),
+                1 => {
+                    s.set_dialog_open(false);
+                    self.open_direct(&picked[0].0, false);
+                }
+                _ => {
+                    if text.is_empty() {
+                        let names: Vec<String> = picked.iter().map(|p| p.1.split(' ').next().unwrap_or("").to_string()).collect();
+                        s.set_dialog_text(names.join(", ").into());
+                    }
+                    self.dialog_done("group");
+                }
+            }
+            return;
+        }
         match kind.as_str() {
             "message" => {
                 busy(&s);
@@ -1327,4 +1507,24 @@ pub fn server_line(info: &hearth_core::models::ServerInfo) -> String {
         s.push_str(" on");
     }
     s.trim().to_string()
+}
+
+/// The time beside a chat in the list (Ember listTime): the clock today, "Yesterday", a weekday this week, else the date.
+pub fn list_time(ms: i64) -> String {
+    use chrono::{Datelike, Local, TimeZone};
+    let Some(t) = Local.timestamp_millis_opt(ms).single() else { return String::new() };
+    let day = t.date_naive();
+    let today = Local::now().date_naive();
+    let age = (today - day).num_days();
+    if age <= 0 {
+        t.format("%H:%M").to_string()
+    } else if age == 1 {
+        "Yesterday".into()
+    } else if age < 7 {
+        t.format("%A").to_string()
+    } else if day.year() == today.year() {
+        t.format("%-d %b").to_string()
+    } else {
+        t.format("%-d %b %Y").to_string()
+    }
 }

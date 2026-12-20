@@ -40,6 +40,9 @@ export struct Msg {
     reactions: [Reaction],
     attachments: [Attachment],
     highlight: bool,
+    deleted: bool,      // "This message was deleted." stays in place (Android)
+    ticks: string,      // my messages: "✓" sent, "✓✓" read
+    jump: bool,         // scroll this row into view (Show original, pinned Show, search hit)
     has-link: bool,     // the body holds a web link: shown as rich text with clickable links
     rich: styled-text,
 }
@@ -76,7 +79,8 @@ component Bubble inherits Rectangle {
     callback open-reply();
     callback open-link(string);
     property <length> pad-x: 13px;
-    width: min(max-w, max(body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width) + 2 * pad-x);
+    property <bool> has-meta: m.own || m.edited || m.pinned;
+    width: min(max-w, max(body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width, meta.preferred-width + 10px) + 2 * pad-x);
     height: lay.preferred-height;
     border-width: m.highlight ? 2px : 1px;
     border-color: m.highlight ? H.accent : m.own ? H.out-line : H.in-line;
@@ -116,10 +120,23 @@ component Bubble inherits Rectangle {
         }
         quote := Text { visible: false; height: 0; text: m.reply; font-size: T.small; }
         body := Text {
-            text: m.body + (m.edited ? "  (edited)" : "");
+            text: m.body;
             font-size: 13px;
-            color: m.has-link ? transparent : m.own ? H.out-text : H.text;
+            color: m.has-link ? transparent : (m.own ? H.out-text : H.text).with-alpha(m.deleted ? 0.6 : 1);
             wrap: word-wrap;
+        }
+        // pin, "edited", and on my messages the time with ✓ sent / ✓✓ read (Android's bubble meta)
+        meta := HorizontalLayout {
+            visible: root.has-meta && !m.deleted;
+            height: root.has-meta && !m.deleted ? self.preferred-height : 0;
+            alignment: end;
+            spacing: 3px;
+            if m.pinned: VerticalLayout { alignment: center; Glyph { data: G.pin; size: 10px; colour: (m.own ? H.out-text : H.text).with-alpha(0.7); } }
+            Text {
+                text: (m.edited ? "edited " : "") + (m.own ? m.time : "") + (m.ticks != "" ? " " + m.ticks : "");
+                font-size: 10.5px;
+                color: (m.own ? H.out-text : H.text).with-alpha(0.7);
+            }
         }
     }
     TouchArea {
@@ -292,7 +309,7 @@ component MessageView inherits VerticalLayout {
         x: 4px;
         width: root.list-width - 8px;
     }
-    if m.kind == "msg" && (m.body != "" || m.reply != "" || m.forwarded): HorizontalLayout {
+    if m.kind == "msg" && (m.body != "" || m.reply != "" || m.forwarded || m.deleted): HorizontalLayout {
         alignment: m.own ? end : start;
         Bubble {
             m: root.m;
@@ -313,6 +330,12 @@ component MessageView inherits VerticalLayout {
             speed => { root.voice-speed(i); }
             menu(p) => { root.menu({ x: p.x + self.x, y: p.y }); }
         }
+    }
+    // a picture or file with no words: the time and ticks go under it
+    if m.kind == "msg" && m.own && m.body == "" && m.reply == "" && !m.forwarded && !m.deleted && m.attachments.length > 0: HorizontalLayout {
+        alignment: end;
+        padding-right: 6px;
+        Text { text: (m.edited ? "edited " : "") + m.time + (m.ticks != "" ? " " + m.ticks : ""); font-size: 10.5px; color: H.text-soft; }
     }
     if m.kind == "msg" && m.reactions.length > 0: HorizontalLayout {
         alignment: m.own ? end : start;
@@ -353,6 +376,11 @@ export component ConversationWindow inherits Window {
     in-out property <string> typing-line;
     in-out property <string> status-line;
     in-out property <string> pinned-text;
+    in-out property <string> pinned-id;
+    in-out property <[string]> search-hits;     // "Mira · Yesterday: words…"
+    callback search-picked(int);
+    callback pinned-show();
+    callback pinned-hide();
     in-out property <string> notice;
     in-out property <bool> call-live: false;     // a call is going on in this room
     in-out property <bool> in-call: false;       // I'm in it
@@ -579,10 +607,27 @@ export component ConversationWindow inherits Window {
                 background: T.wall-wash;
                 horizontal-stretch: 1;
                 VerticalLayout {
-                    if root.pinned-text != "": Rectangle {
-                        height: 24px;
-                        Text { text: root.pinned-text; font-size: T.small; color: H.text-soft; overflow: elide; }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.pins(); } }
+                    // the newest pin: Show jumps to it, × puts it away (Android's pinned strip)
+                    if root.pinned-text != "": HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-top: 6px;
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 8px;
+                            background: H.notice-fill;
+                            border-width: 1px;
+                            border-color: H.notice-edge;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 4px;
+                                spacing: 6px;
+                                Text { text: "📌"; font-family: T.emoji-font; font-size: 12px; vertical-alignment: center; }
+                                Text { text: root.pinned-text; font-size: T.small; color: H.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                                VerticalLayout { alignment: center; WordButton { text: "Show"; clicked => { root.pinned-show(); } } }
+                                VerticalLayout { alignment: center; IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.pinned-hide(); } } }
+                            }
+                        }
                     }
                     if root.search-open: HorizontalLayout {
                         padding-left: 10px;
@@ -603,8 +648,11 @@ export component ConversationWindow inherits Window {
                         padding-bottom: 0;
                         NoticeStrip { text: root.notice; closable: false; }
                     }
+                    Rectangle {
+                    vertical-stretch: 1;
                     transcript := HScroll {
-                        vertical-stretch: 1;
+                        width: parent.width;
+                        height: parent.height;
                         follow: true;
                         content-height: tl.preferred-height;
                         reached-top => { if (!root.loading-older) { root.load-older(); } }
@@ -618,6 +666,12 @@ export component ConversationWindow inherits Window {
                             if root.loading-older: HorizontalLayout { alignment: center; HearthSpinner { size: 18px; } }
                             for m[i] in root.messages: MessageView {
                                 m: m;
+                                changed m => {
+                                    if (m.jump) {
+                                        transcript.follow = false;
+                                        transcript.viewport-y = -max(0px, min(self.y - 60px, tl.preferred-height - transcript.visible-height));
+                                    }
+                                }
                                 list-width: transcript.width - 24px;
                                 open-link(u) => { root.open-link(u); }
                                 menu(p) => {
@@ -638,6 +692,37 @@ export component ConversationWindow inherits Window {
                                 retry => { root.message-action(i, "retry"); }
                             }
                         }
+                    }
+                    if root.search-open && root.search-hits.length > 0: Rectangle {
+                        background: H.surface;
+                        HScroll {
+                            content-height: hits.preferred-height;
+                            hits := VerticalLayout {
+                                alignment: start;
+                                padding: 6px;
+                                for h[i] in root.search-hits: Row {
+                                    height: 30px;
+                                    clicked => { root.search-open = false; root.search-picked(i); }
+                                    HorizontalLayout { padding-left: 8px; padding-right: 8px; Text { text: h; color: H.text; overflow: elide; vertical-alignment: center; } }
+                                }
+                            }
+                        }
+                    }
+                    // ↓: back to the newest message when scrolled up
+                    if !transcript.follow && root.messages.length > 0: Rectangle {
+                        x: parent.width - self.width - 16px;
+                        y: parent.height - self.height - 10px;
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: H.surface;
+                        border-width: 1px;
+                        border-color: H.in-line;
+                        drop-shadow-blur: 3px;
+                        drop-shadow-color: #00000030;
+                        Text { text: "↓"; font-size: 17px; font-weight: 700; color: H.section; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.scroll-to-end(); } }
+                    }
                     }
                     HorizontalLayout {
                         padding-left: 14px;
@@ -1080,7 +1165,9 @@ export component ConversationWindow inherits Window {
         MenuItem { text: "Forward"; clicked => { root.message-action(root.menu-index, "forward"); root.menu-index = -1; } }
         MenuItem { text: m.pinned ? "Unpin" : "Pin"; clicked => { root.message-action(root.menu-index, "pin"); root.menu-index = -1; } }
         if m.attachments.length > 0: MenuItem { text: "Save as"; clicked => { root.message-action(root.menu-index, "save"); root.menu-index = -1; } }
-        if m.own && m.body != "": MenuItem { text: "Edit"; clicked => { root.message-action(root.menu-index, "edit"); root.menu-index = -1; composer.focus(); } }
+        if m.reply != "": MenuItem { text: "Show original"; clicked => { root.message-action(root.menu-index, "original"); root.menu-index = -1; } }
+        MenuItem { text: "Message info"; clicked => { root.message-action(root.menu-index, "info"); root.menu-index = -1; } }
+        if m.own && m.body != "" && !m.deleted: MenuItem { text: "Edit"; clicked => { root.message-action(root.menu-index, "edit"); root.menu-index = -1; composer.focus(); } }
         if m.own: MenuLine { }
         if m.own: MenuItem { text: "Delete"; danger: true; clicked => { root.message-action(root.menu-index, "delete"); root.menu-index = -1; } }
     }

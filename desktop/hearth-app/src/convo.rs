@@ -33,6 +33,11 @@ pub struct Conv {
     rec_levels: RefCell<Vec<f32>>,
     /// messages picked with a click (Android's tap-to-select)
     picked: RefCell<Vec<String>>,
+    /// the message to bring into view and mark for a moment (Show original, pinned Show, a search hit)
+    jump_to: RefCell<Option<String>>,
+    /// the pin put away with ×
+    pin_hidden: RefCell<Option<String>>,
+    search_hit_ids: RefCell<Vec<String>>,
 }
 
 /// Fills a voice note's play state: playing/loading, how far, the time line and the speed.
@@ -69,7 +74,8 @@ fn day_line(ms: i64) -> String {
     } else if Some(d) == today.pred_opt() {
         "Yesterday".into()
     } else {
-        time_of(ms).format("%A %-d %B %Y").to_string()
+        use chrono::Datelike;
+        if d.year() == today.year() { time_of(ms).format("%A, %-d %B").to_string() } else { time_of(ms).format("%-d %b %Y").to_string() }
     }
 }
 
@@ -125,6 +131,9 @@ impl Conv {
             recorder: RefCell::new(None),
             rec_levels: RefCell::new(vec![]),
             picked: RefCell::new(vec![]),
+            jump_to: RefCell::new(None),
+            pin_hidden: RefCell::new(None),
+            search_hit_ids: RefCell::new(vec![]),
         });
         c.wire(app);
         c.refresh_header(app);
@@ -198,7 +207,24 @@ impl Conv {
         on!(on_invite, |c, app| c.show_invite(&app));
         on!(on_search, |c, app, t| {
             *c.search.borrow_mut() = t.to_string();
-            c.rebuild(&app);
+            c.find(&app);
+        });
+        on!(on_search_picked, |c, app, i| {
+            let id = c.search_hit_ids.borrow().get(i as usize).cloned();
+            c.win.set_search_hits(ModelRc::default());
+            if let Some(id) = id {
+                c.jump(&app, &id);
+            }
+        });
+        on!(on_pinned_show, |c, app| {
+            let id = c.pinned.borrow().last().and_then(|m| m.id.clone());
+            if let Some(id) = id {
+                c.jump(&app, &id);
+            }
+        });
+        on!(on_pinned_hide, |c, app| {
+            *c.pin_hidden.borrow_mut() = c.pinned.borrow().last().and_then(|m| m.id.clone());
+            c.update_pinned_line(&app);
         });
         on!(on_attach, |c, app| c.attach(&app, false));
         on!(on_attach_photos, |c, app| c.attach(&app, true));
@@ -357,10 +383,11 @@ impl Conv {
 
     fn update_pinned_line(&self, app: &App) {
         let pins = self.pinned.borrow();
-        let line = match pins.last() {
+        let hidden = self.pin_hidden.borrow().clone();
+        let line = match pins.last().filter(|m| m.id != hidden) {
             Some(m) => {
-                let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default();
-                if pins.len() > 1 { format!("Pinned ({}): {}", pins.len(), body) } else { format!("Pinned: {body}") }
+                let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default().replace('\n', " ");
+                if body.trim().is_empty() { "Attachment".to_string() } else { body }
             }
             None => String::new(),
         };
@@ -387,7 +414,15 @@ impl Conv {
             .into_iter()
             .map(|id| app.user_name(&id))
             .collect();
-        self.win.set_call_line(if names.is_empty() { SharedString::new() } else { format!("In a call: {}", names.join(", ")).into() });
+        let shown: Vec<String> = names.iter().take(3).cloned().collect();
+        let more = names.len().saturating_sub(3);
+        self.win.set_call_line(if names.is_empty() {
+            SharedString::new()
+        } else if more > 0 {
+            format!("In a call: {} +{more}", shown.join(", ")).into()
+        } else {
+            format!("In a call: {}", shown.join(", ")).into()
+        });
     }
 
     // ------------------------------------------------------------------ transcript
@@ -397,6 +432,7 @@ impl Conv {
         tokio::spawn(async move {
             let r = s.open_room(&room).await;
             let _ = s.api().mark_read(&room).await;
+            s.note_read(&room);
             let all = s.messages(&room);
             let err = r.err().map(|e| friendly(&e));
             ui(move |app| {
@@ -406,6 +442,7 @@ impl Conv {
                     c.rebuild(app);
                     c.win.invoke_scroll_to_end();
                 }
+                app.schedule_rebuild();
             });
         });
     }
@@ -451,6 +488,7 @@ impl Conv {
         if self.win.window().is_visible() {
             if let Some(s) = app.session() {
                 let room = self.room_id.clone();
+                s.note_read(&room);
                 tokio::spawn(async move {
                     let _ = s.api().mark_read(&room).await;
                 });
@@ -494,13 +532,15 @@ impl Conv {
         let session = app.session();
         let says_always = app.prefs.borrow().says;
         let group = self.win.get_is_group();
-        let search = self.search.borrow().trim().to_lowercase();
+        let room = self.room(app);
+        let jump = self.jump_to.borrow().clone();
         let msgs = self.messages.borrow();
         let extra = self.extra_lines.borrow();
         let mut rows: Vec<Msg> = vec![];
         let mut ids: Vec<Option<String>> = vec![];
         let mut last_day = String::new();
         let mut last_sender: Option<String> = None;
+        let mut last_at: i64 = 0;
         let mut extra_i = 0;
         let pinned: Vec<String> = self.pinned.borrow().iter().filter_map(|m| m.id.clone()).collect();
         for m in msgs.iter() {
@@ -510,13 +550,12 @@ impl Conv {
                 extra_i += 1;
                 last_sender = None;
             }
-            if m.deleted_at.is_some() {
-                continue;
-            }
-            let body = session.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_else(|| m.body.clone().unwrap_or_default());
-            if !search.is_empty() && !body.to_lowercase().contains(&search) {
-                continue;
-            }
+            let deleted = m.deleted_at.is_some();
+            let body = if deleted {
+                "This message was deleted.".to_string()
+            } else {
+                session.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_else(|| m.body.clone().unwrap_or_default())
+            };
             let day = day_line(m.created_at);
             if day != last_day {
                 rows.push(Msg { kind: "day".into(), body: day.clone().into(), ..Default::default() });
@@ -532,18 +571,38 @@ impl Conv {
             }
             let uid = m.user_id.clone().unwrap_or_default();
             let own = uid == me;
-            let show_name = last_sender.as_deref() != Some(uid.as_str()) && (says_always || group);
+            // a new run (and its "says:") after a new sender, a new day or a 3 minute gap, as on Android
+            let new_run = last_sender.as_deref() != Some(uid.as_str()) || m.created_at - last_at > 3 * 60_000;
+            let show_name = new_run && (says_always || (group && !own));
             last_sender = Some(uid.clone());
+            last_at = m.created_at;
             let who = if own {
                 "You".to_string()
             } else {
                 app.user(&uid).map(|u| u.name().to_string()).or_else(|| m.user.as_ref().map(|u| u.name().to_string())).unwrap_or_else(|| "Someone".into())
             };
-            let reply = m.reply_to.as_ref().filter(|r| !r.deleted).map(|r| {
+            let reply = m.reply_to.as_ref().map(|r| {
                 let author = if r.user_id.as_deref() == Some(me.as_str()) { "You".to_string() } else { app.user_name(r.user_id.as_deref().unwrap_or("")) };
-                let text = session.as_ref().and_then(|s| s.readable(&self.room_id, r.body.as_deref())).unwrap_or_default();
+                let text = if r.deleted {
+                    "Message deleted".to_string()
+                } else {
+                    let t = session.as_ref().and_then(|s| s.readable(&self.room_id, r.body.as_deref())).unwrap_or_default().replace('\n', " ");
+                    if t.trim().is_empty() { "Attachment".to_string() } else { t }
+                };
                 format!("{author}: {}", text.chars().take(70).collect::<String>())
             });
+            // ✓ sent, ✓✓ once someone else has read it
+            let ticks = if !own || deleted {
+                ""
+            } else {
+                let read = room
+                    .as_ref()
+                    .and_then(|r| r.reads.clone())
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|r| r.user_id.as_deref() != Some(me.as_str()) && r.last_read_at >= m.created_at);
+                if read { "✓✓" } else { "✓" }
+            };
             let mut reactions: Vec<Reaction> = vec![];
             for r in m.reactions.clone().unwrap_or_default() {
                 let e = r.emoji.clone().unwrap_or_default();
@@ -563,6 +622,7 @@ impl Conv {
                 .clone()
                 .unwrap_or_default()
                 .iter()
+                .filter(|_| !deleted)
                 .map(|a| {
                     let kind = kind_of(a);
                     let pic = if matches!(kind, "image" | "gif" | "sticker") { self.attachment_picture(app, a) } else { None };
@@ -595,7 +655,7 @@ impl Conv {
                 .collect();
             // a body that only names an attached sticker/GIF does not need its own bubble
             let body = if !attachments.is_empty() && body.starts_with('[') && body.ends_with(']') { String::new() } else { body };
-            let rich = linkify(&body, m.is_edited());
+            let rich = if deleted { None } else { linkify(&body, false) };
             rows.push(Msg {
                 has_link: rich.is_some(),
                 rich: rich.unwrap_or_default(),
@@ -606,14 +666,17 @@ impl Conv {
                 body: body.into(),
                 reply: reply.unwrap_or_default().into(),
                 forwarded: m.forwarded,
-                edited: m.is_edited(),
+                edited: m.is_edited() && !deleted,
                 pending: m.id.as_deref().map(|i| i.starts_with("local-")).unwrap_or(false),
                 failed: false,
                 pinned: m.id.as_ref().map(|i| pinned.contains(i)).unwrap_or(false),
                 time: time_of(m.created_at).format("%H:%M").to_string().into(),
-                reactions: ModelRc::new(VecModel::from(reactions)),
+                reactions: ModelRc::new(VecModel::from(if deleted { vec![] } else { reactions })),
+                deleted,
+                ticks: ticks.into(),
+                jump: jump.is_some() && jump == m.id,
                 attachments: ModelRc::new(VecModel::from(attachments)),
-                highlight: m.id.as_ref().map(|i| self.picked.borrow().contains(i)).unwrap_or(false),
+                highlight: m.id.as_ref().map(|i| self.picked.borrow().contains(i)).unwrap_or(false) || (jump.is_some() && jump == m.id),
             });
             ids.push(m.id.clone());
         }
@@ -663,6 +726,18 @@ impl Conv {
     }
 
     pub fn refresh_read_line(&self, app: &App) {
+        // ✓/✓✓ in the bubbles say it now (Android); the separate "Seen" line is gone
+        self.win.set_status_line(SharedString::new());
+        let _ = app;
+    }
+
+    /// Read receipts changed: the ticks in my bubbles follow.
+    pub fn reads_changed(&self, app: &App) {
+        self.rebuild(app);
+    }
+
+    #[allow(dead_code)]
+    fn old_read_line(&self, app: &App) {
         let Some(room) = self.room(app) else { return };
         let me = app.me_id();
         let msgs = self.messages.borrow();
@@ -893,9 +968,109 @@ impl Conv {
                     self.open_attachment(app, i, j, true);
                 }
             }
+            "original" => {
+                if let Some(rid) = m.reply_to.as_ref().and_then(|r| r.id.clone()) {
+                    self.jump(app, &rid);
+                }
+            }
+            "info" => {
+                let me = app.me_id();
+                let when = |ms: i64| format!("{}, {}", day_line(ms), time_of(ms).format("%H:%M"));
+                let mut lines: Vec<SharedString> = vec![format!("Sent {}", when(m.created_at)).into()];
+                if let Some(e) = m.edited_at {
+                    lines.push(format!("Edited {}", when(e)).into());
+                }
+                let readers: Vec<String> = self
+                    .room(app)
+                    .and_then(|r| r.reads)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|r| r.user_id.as_deref() != Some(me.as_str()) && r.last_read_at >= m.created_at)
+                    .filter_map(|r| r.user_id)
+                    .map(|u| app.user_name(&u))
+                    .collect();
+                lines.push(if readers.is_empty() { "Not read yet".into() } else { format!("Read by {}", readers.join(", ")).into() });
+                self.win.set_list_title("Message info".into());
+                self.win.set_list_items(ModelRc::new(VecModel::from(lines)));
+                self.win.set_list_key("info".into());
+                self.win.set_list_open(true);
+            }
             "retry" => {}
             _ => {}
         }
+    }
+
+    /// Search this chat: the hits are listed (newest first); picking one jumps to it in the transcript.
+    fn find(&self, app: &App) {
+        let q = self.search.borrow().trim().to_lowercase();
+        let me = app.me_id();
+        let s = app.session();
+        let mut ids = vec![];
+        let mut items: Vec<SharedString> = vec![];
+        if !q.is_empty() {
+            for m in self.messages.borrow().iter().rev() {
+                if m.deleted_at.is_some() {
+                    continue;
+                }
+                let text = s.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default();
+                if !text.to_lowercase().contains(&q) {
+                    continue;
+                }
+                let uid = m.user_id.clone().unwrap_or_default();
+                let who = if uid == me { "You".to_string() } else { app.user_name(&uid) };
+                items.push(format!("{who} · {}: {}", day_line(m.created_at), text.replace('\n', " ")).into());
+                ids.push(m.id.clone().unwrap_or_default());
+                if ids.len() >= 100 {
+                    break;
+                }
+            }
+        }
+        *self.search_hit_ids.borrow_mut() = ids;
+        self.win.set_search_hits(ModelRc::new(VecModel::from(items)));
+    }
+
+    /// Bring a message into view and mark it for a moment (older history loads first if it is not here yet).
+    fn jump(self: &Rc<Self>, app: &Rc<App>, id: &str) {
+        let here = self.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id));
+        if !here {
+            if !self.no_more_older.get() {
+                // load older pages until it turns up (or there is no more)
+                let Some(s) = app.session() else { return };
+                let room = self.room_id.clone();
+                let id = id.to_string();
+                tokio::spawn(async move {
+                    for _ in 0..20 {
+                        let page = s.load_older(&room, 50).await.unwrap_or_default();
+                        if page.is_empty() || s.messages(&room).iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
+                            break;
+                        }
+                    }
+                    let all = s.messages(&room);
+                    ui(move |app| {
+                        if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                            *c.messages.borrow_mut() = all;
+                            if c.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
+                                c.jump(app, &id);
+                            } else {
+                                c.no_more_older.set(true);
+                                c.rebuild(app);
+                            }
+                        }
+                    });
+                });
+            }
+            return;
+        }
+        *self.jump_to.borrow_mut() = Some(id.to_string());
+        self.rebuild(app);
+        let w = Rc::downgrade(self);
+        let a = Rc::downgrade(app);
+        slint::Timer::single_shot(std::time::Duration::from_millis(1400), move || {
+            if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                *c.jump_to.borrow_mut() = None;
+                c.rebuild(&app);
+            }
+        });
     }
 
     /// A click on a message picks it (or unpicks it); with one picked, its actions open beside it.

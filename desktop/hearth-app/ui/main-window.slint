@@ -6,7 +6,7 @@ import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, R
          DialogCard, HearthSpinner } from "parts.slint";
 
 export struct ListRow {
-    kind: string,        // "header", "contact", "group", "request", "empty"
+    kind: string,        // "header", "contact", "group", "request", "empty", "chat", "archived"
     id: string,
     name: string,
     message: string,     // personal message (soft, after the name)
@@ -16,6 +16,17 @@ export struct ListRow {
     selected: bool,
     expanded: bool,      // headers and groups: open or closed
     blocked: bool,
+    // chat rows (the Chats tab, as on Android)
+    preview: string,
+    preview-kind: string, // "text", "typing", "call", "locked"
+    time: string,
+    muted: bool,
+    is-group: bool,
+    archived: bool,
+    letter: string,
+    fill: color,
+    picture: image,
+    has-picture: bool,
 }
 
 export struct Me {
@@ -68,6 +79,10 @@ export global MainState {
     in-out property <string> footer: "Connected";
     in-out property <string> footer-status: "online";
     in-out property <string> search;
+    in-out property <int> tab: 0;             // 0 Chats, 1 Contacts
+    in-out property <bool> show-archived: false;
+    callback tab-changed(int);
+    callback new-chat();
     callback sign-in();
     callback create-account();
     callback forgot-password();
@@ -246,6 +261,94 @@ component SignInView inherits Rectangle {
             spacing: 10px;
             WordButton { text: "Privacy"; link: true; font-size: T.tiny; clicked => { MainState.open-link("privacy"); } }
             WordButton { text: "Server status"; link: true; font-size: T.tiny; clicked => { MainState.open-link("status"); } }
+        }
+    }
+}
+
+// A tab in the sky header: the chosen one is a white pill with a pale edge, so it stands out on the blue.
+component HeaderTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 26px;
+    min-width: l.preferred-width + 26px;
+    horizontal-stretch: 0;
+    border-radius: 13px;
+    background: on ? H.surface : ta.has-hover ? T.glow : transparent;
+    border-width: on ? 1px : 0;
+    border-color: H.input-line;
+    l := Text { text: root.text; font-family: T.font; font-size: T.body; font-weight: 600; color: on ? H.nav-on-text : H.section; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// .chat: one conversation in the Chats tab (Ember ChatRow): framed tile, name, last message, time, unread count.
+component ChatRow inherits Row {
+    in property <ListRow> data;
+    height: T.compact ? 44px : 56px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            FramedTile {
+                size: T.compact ? 30px : 40px;
+                letter: data.letter;
+                fill: data.fill;
+                picture: data.picture;
+                has-picture: data.has-picture;
+                status: data.status;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: data.name;
+                font-family: T.font;
+                font-size: T.body;
+                font-weight: data.unread > 0 ? 700 : 600;
+                color: H.text;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 3px;
+                if data.preview-kind == "locked": VerticalLayout { alignment: center; Glyph { data: G.lock; size: 10px; colour: H.text-soft; } }
+                Text {
+                    text: data.preview;
+                    font-family: T.font;
+                    font-size: T.small;
+                    color: data.preview-kind == "typing" ? H.typing : data.preview-kind == "call" ? H.sq-online : H.text-soft;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 3px;
+                if data.muted: VerticalLayout { alignment: center; Glyph { data: G.bell-off; size: 11px; colour: H.text-soft; } }
+                Text { text: data.time; font-family: T.font; font-size: 11.5px; color: H.text-soft; }
+            }
+            HorizontalLayout {
+                alignment: end;
+                height: 16px;
+                if data.unread > 0: Rectangle {
+                    height: 16px;
+                    min-width: 16px;
+                    border-radius: 8px;
+                    background: H.badge;
+                    HorizontalLayout {
+                        padding-left: 5px;
+                        padding-right: 5px;
+                        Text { text: data.unread; font-family: T.font; font-size: 10.5px; font-weight: 600; color: white; vertical-alignment: center; horizontal-alignment: center; }
+                    }
+                }
+            }
         }
     }
 }
@@ -459,7 +562,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     spacing: 0;
                     SearchPill {
-                        hint: "Search contacts and rooms";
+                        hint: MainState.tab == 0 ? "Search chats" : "Search contacts";
                         text <=> MainState.search;
                         edited(t) => { MainState.search-edited(t); }
                         escape => { self.clear(); }
@@ -468,6 +571,15 @@ export component MainWindow inherits Window {
                     IconButton { glyph: G.add-person; tip: "Add a contact"; clicked => { MainState.add-contact(); } }
                     IconButton { glyph: G.group; tip: "New group"; clicked => { MainState.new-group(); } }
                     IconButton { glyph: G.menu; size: 16px; tip: "Menu"; clicked => { root.main-menu-open = true; } }
+                }
+                // Chats | Contacts inside the header, under the search bar (che, Dec 20)
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    HeaderTab { text: "Chats"; on: MainState.tab == 0; clicked => { MainState.tab = 0; MainState.show-archived = false; MainState.tab-changed(0); } }
+                    HeaderTab { text: "Contacts"; on: MainState.tab == 1; clicked => { MainState.tab = 1; MainState.tab-changed(1); } }
+                    // Settings opens the Options window (desktop's settings)
+                    HeaderTab { text: "Settings"; on: false; clicked => { MainState.open-options("profile"); } }
                 }
             }
         }
@@ -482,31 +594,67 @@ export component MainWindow inherits Window {
                 close => { MainState.notice-close(); }
             }
         }
-        list := HScroll {
+        Rectangle {
             vertical-stretch: 1;
-            content-height: rows.preferred-height;
-            rows := VerticalLayout {
-                padding-top: 2px;
-                padding-bottom: 8px;
-                padding-left: 1px;
-                padding-right: 1px;
-                for r[i] in MainState.rows: ContactRow {
-                    data: r;
-                    index: i;
-                    clicked => {
-                        if (r.kind == "header") { MainState.header-toggled(i); }
-                        else { MainState.row-clicked(i); }
-                    }
-                    double-clicked => { if (r.kind != "header") { MainState.row-opened(i); } }
-                    right-clicked(p) => {
-                        if (r.kind == "contact" || r.kind == "group") {
-                            MainState.row-clicked(i);
-                            root.menu-row = i;
-                            root.menu-at = { x: p.x + self.absolute-position.x, y: p.y + self.absolute-position.y };
-                            root.row-menu-open = true;
+            list := HScroll {
+                content-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    padding-top: 2px;
+                    padding-bottom: MainState.tab == 0 ? 72px : 8px;
+                    padding-left: 1px;
+                    padding-right: 1px;
+                    for r[i] in MainState.rows: VerticalLayout {
+                        if r.kind == "chat": ChatRow {
+                            data: r;
+                            // one click opens the chat (che, Dec 20)
+                            clicked => { MainState.row-opened(i); }
+                            right-clicked(p) => {
+                                root.menu-row = i;
+                                root.menu-at = { x: p.x + self.absolute-position.x, y: p.y + self.absolute-position.y };
+                                root.row-menu-open = true;
+                            }
+                        }
+                        if r.kind == "archived": Row {
+                            height: 32px;
+                            clicked => { MainState.show-archived = !MainState.show-archived; MainState.tab-changed(0); }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                Text { text: r.name; font-family: T.font; font-size: T.body; font-weight: 600; color: H.section; vertical-alignment: center; }
+                            }
+                        }
+                        if r.kind != "chat" && r.kind != "archived": ContactRow {
+                            data: r;
+                            index: i;
+                            clicked => {
+                                if (r.kind == "header") { MainState.header-toggled(i); }
+                                else if (r.kind == "contact" || r.kind == "group") { MainState.row-opened(i); }
+                                else { MainState.row-clicked(i); }
+                            }
+                            right-clicked(p) => {
+                                if (r.kind == "contact" || r.kind == "group") {
+                                    MainState.row-clicked(i);
+                                    root.menu-row = i;
+                                    root.menu-at = { x: p.x + self.absolute-position.x, y: p.y + self.absolute-position.y };
+                                    root.row-menu-open = true;
+                                }
+                            }
                         }
                     }
                 }
+            }
+            // the rounded-square New chat button, low on the right (Android)
+            if MainState.tab == 0 && !MainState.show-archived: Rectangle {
+                x: parent.width - self.width - 16px;
+                y: parent.height - self.height - 14px;
+                width: 46px;
+                height: 46px;
+                border-radius: 15px;
+                background: nc.pressed ? H.bar-bottom : @linear-gradient(180deg, H.bar-top 0%, H.bar-bottom 100%);
+                drop-shadow-blur: 6px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: #00000050;
+                Text { text: "+"; font-size: 26px; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                nc := TouchArea { mouse-cursor: pointer; clicked => { MainState.new-chat(); } }
             }
         }
         // Connection footer
@@ -573,7 +721,18 @@ export component MainWindow inherits Window {
         MenuItem { text: "Away"; status: "away"; clicked => { root.sign-in-as-open = false; MainState.sign-in-as = "away"; } }
         MenuItem { text: "Appear offline"; status: "offline"; clicked => { root.sign-in-as-open = false; MainState.sign-in-as = "offline"; } }
     }
-    if root.row-menu-open: MenuCard {
+    if root.row-menu-open && MainState.rows[root.menu-row].kind == "chat": MenuCard {
+        x: min(root.menu-at.x, root.width - self.width - 6px);
+        y: min(root.menu-at.y, root.height - self.preferred-height - 6px);
+        width: 190px;
+        MenuItem { text: "Open"; clicked => { root.row-menu-open = false; MainState.row-opened(root.menu-row); } }
+        MenuItem { text: MainState.rows[root.menu-row].muted ? "Unmute" : "Mute"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "mute"); } }
+        MenuItem { text: MainState.rows[root.menu-row].archived ? "Move out of the archive" : "Archive"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "archive"); } }
+        MenuItem { text: "Details"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "profile"); } }
+        if MainState.rows[root.menu-row].is-group: MenuLine { }
+        if MainState.rows[root.menu-row].is-group: MenuItem { text: "Leave group"; danger: true; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "leave"); } }
+    }
+    if root.row-menu-open && MainState.rows[root.menu-row].kind != "chat": MenuCard {
         x: min(root.menu-at.x, root.width - self.width - 6px);
         y: min(root.menu-at.y, root.height - self.preferred-height - 6px);
         width: 190px;
