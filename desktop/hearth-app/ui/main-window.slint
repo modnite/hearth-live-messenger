@@ -1,0 +1,667 @@
+// Window A: sign-in and the contact list (DesktopA board, 310 x 700).
+import { H, T } from "theme.slint";
+
+import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, Row, SearchPill, HearthField, HearthCheck,
+         SectionTitle, Card, SkyBand, PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine,
+         DialogCard, HearthSpinner } from "parts.slint";
+
+export struct ListRow {
+    kind: string,        // "header", "contact", "group", "request", "empty"
+    id: string,
+    name: string,
+    message: string,     // personal message (soft, after the name)
+    status: string,      // online / busy / away / offline
+    count: string,       // header count "(2)" or group "4 new"
+    unread: int,
+    selected: bool,
+    expanded: bool,      // headers and groups: open or closed
+    blocked: bool,
+}
+
+export struct Me {
+    name: string,
+    status: string,
+    status-text: string,
+    message: string,
+    letter: string,
+    fill: color,
+    picture: image,
+    has-picture: bool,
+}
+
+export struct CheckRow { id: string, label: string, checked: bool }
+
+export global MainState {
+    // HearthDialog: the one popup (prompts, confirms, add contact, new group)
+    in-out property <bool> dialog-open: false;
+    in-out property <string> dialog-key;
+    in-out property <string> dialog-title;
+    in-out property <string> dialog-body;
+    in-out property <string> dialog-hint;          // field label; empty = no field
+    in-out property <string> dialog-text;
+    in-out property <string> dialog-hint2;         // second field (new group)
+    in-out property <string> dialog-text2;
+    in-out property <string> dialog-confirm: "OK";
+    in-out property <bool> dialog-danger: false;
+    in-out property <bool> dialog-busy: false;
+    in-out property <string> dialog-error;
+    in-out property <[CheckRow]> dialog-checks;
+    callback dialog-done(string);   // key
+    callback dialog-check(int, bool);
+    in-out property <bool> signed-in: false;
+    in-out property <bool> signing-in: false;
+    in-out property <string> sign-in-error;
+    in-out property <string> server: "call.cdsrv.com";
+    in-out property <string> server-info;
+    in-out property <bool> ask-two-step: false;
+    in-out property <string> two-step-code;
+    in-out property <string> username;
+    in-out property <string> password;
+    in-out property <bool> remember-me: true;
+    in-out property <bool> remember-password: false;
+    in-out property <bool> sign-in-automatically: false;
+    in-out property <string> sign-in-as: "online";
+    in-out property <Me> me;
+    in-out property <[ListRow]> rows;
+    in-out property <string> notice;
+    in-out property <string> notice-action;
+    in-out property <string> footer: "Connected";
+    in-out property <string> footer-status: "online";
+    in-out property <string> search;
+    callback sign-in();
+    callback create-account();
+    callback forgot-password();
+    callback open-link(string);
+    callback search-edited(string);
+    callback row-clicked(int);
+    callback row-opened(int);
+    callback row-menu(int, string);     // row index, action
+    callback header-toggled(int);
+    callback set-status(string);
+    callback edit-message();
+    callback edit-name();
+    callback add-contact();
+    callback new-group();
+    callback open-options(string);
+    callback notice-act();
+    callback notice-close();
+    callback sign-out();
+    callback quit();
+    callback footer-clicked();
+    callback accept-request(int);
+    callback ignore-request(int);
+    public pure function status-label(s: string) -> string {
+        s == "online" ? "Available" : s == "busy" ? "Busy" : s == "away" ? "Away" : "Appear offline"
+    }
+}
+
+
+component SignInView inherits Rectangle {
+    background: T.wall-wash;
+    callback pick-status();
+    SkyBand { y: 0; height: 74px; }
+    VerticalLayout {
+        HScroll {
+            vertical-stretch: 1;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                alignment: start;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 30px;
+                padding-bottom: 16px;
+                HorizontalLayout {
+                    alignment: center;
+                    FramedTile {
+                        size: 74px;
+                        letter: MainState.username == "" ? "" : MainState.me.letter;
+                        fill: MainState.me.fill;
+                        picture: MainState.me.picture;
+                        has-picture: MainState.me.has-picture;
+                        status: "offline";
+                    }
+                }
+                Text {
+                    text: "Sign in";
+                    font-family: T.font;
+                    font-size: T.title;
+                    color: H.section;
+                    horizontal-alignment: center;
+                    height: self.preferred-height + 24px;
+                    vertical-alignment: center;
+                }
+                Card {
+                    VerticalLayout {
+                        padding-left: 13px;
+                        padding-right: 13px;
+                        padding-top: 11px;
+                        padding-bottom: 11px;
+                        spacing: 9px;
+                        HearthField {
+                            hint: "Server";
+                            text <=> MainState.server;
+                            enabled: !MainState.signing-in;
+                        }
+                        if MainState.server-info != "": Text {
+                            text: MainState.server-info;
+                            font-size: T.tiny;
+                            color: H.sq-online;
+                            overflow: elide;
+                        }
+                        user := HearthField {
+                            hint: "Hearth username";
+                            text <=> MainState.username;
+                            accepted => { pass.focus-input(); }
+                        }
+                        pass := HearthField {
+                            hint: "Password";
+                            password: true;
+                            text <=> MainState.password;
+                            accepted => { if (!MainState.signing-in) { MainState.sign-in(); } }
+                        }
+                        if MainState.ask-two-step: HearthField {
+                            hint: "Code from the app";
+                            text <=> MainState.two-step-code;
+                            init => { self.focus-input(); }
+                            accepted => { if (!MainState.signing-in) { MainState.sign-in(); } }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Row {
+                                horizontal-stretch: 0;
+                                height: 24px;
+                                clicked => { root.pick-status(); }
+                                HorizontalLayout {
+                                    padding-left: 2px;
+                                    padding-right: 4px;
+                                    spacing: 7px;
+                                    Label { text: "Sign in as"; }
+                                    VerticalLayout { alignment: center; PresenceSquare { status: MainState.sign-in-as; } }
+                                    Label { text: MainState.status-label(MainState.sign-in-as); }
+                                    VerticalLayout { alignment: center; Caret { colour: H.text-soft; } }
+                                }
+                            }
+                        }
+                        HearthCheck { text: "Remember me"; checked <=> MainState.remember-me; }
+                        HearthCheck { text: "Remember my password"; checked <=> MainState.remember-password; }
+                        HearthCheck { text: "Sign me in automatically"; checked <=> MainState.sign-in-automatically; }
+                        HorizontalLayout {
+                            padding-top: 3px;
+                            WordButton {
+                                text: "Forgot your password?";
+                                link: true;
+                                clicked => { MainState.forgot-password(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if MainState.signing-in: VerticalLayout {
+                                alignment: center;
+                                padding-right: 8px;
+                                HearthSpinner { size: 18px; }
+                            }
+                            PillButton {
+                                text: "Sign in";
+                                kind: PillKind.primary;
+                                enabled: !MainState.signing-in;
+                                clicked => { MainState.sign-in(); }
+                            }
+                        }
+                    }
+                }
+                if MainState.sign-in-error != "": Text {
+                    text: MainState.sign-in-error;
+                    font-family: T.font;
+                    font-size: T.small;
+                    color: H.danger;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    height: self.preferred-height + 12px;
+                    vertical-alignment: bottom;
+                }
+                Rectangle { height: 12px; }
+                Card {
+                    HorizontalLayout {
+                        padding-left: 13px;
+                        padding-right: 9px;
+                        padding-top: 9px;
+                        padding-bottom: 9px;
+                        Text {
+                            text: "New here?";
+                            font-family: T.font;
+                            font-size: T.body;
+                            font-weight: 600;
+                            color: H.section;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        PillButton { text: "Create an account"; clicked => { MainState.create-account(); } }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 6px;
+            padding-bottom: 10px;
+            spacing: 10px;
+            WordButton { text: "Privacy"; link: true; font-size: T.tiny; clicked => { MainState.open-link("privacy"); } }
+            WordButton { text: "Server status"; link: true; font-size: T.tiny; clicked => { MainState.open-link("status"); } }
+        }
+    }
+}
+
+component ContactRow inherits Row {
+    in property <ListRow> data;
+    height: data.kind == "header" ? 30px : (T.compact ? 22px : 25px);
+    selected: data.selected;
+    if data.kind == "header": HorizontalLayout {
+        padding-left: 10px;
+        padding-top: 6px;
+        SectionTitle {
+            text: data.name;
+            count: data.count;
+        }
+    }
+    if data.kind == "empty": HorizontalLayout {
+        padding-left: 24px;
+        Text {
+            text: data.name;
+            font-family: T.font;
+            font-size: T.small;
+            color: H.text-soft;
+            vertical-alignment: center;
+        }
+    }
+    if data.kind == "contact" || data.kind == "group" || data.kind == "request": HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            PresenceSquare { status: data.kind == "group" ? "online" : data.status; }
+        }
+        if data.kind == "group": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 6px;
+                height: 7px;
+                commands: data.expanded ? "M 0 1 L 6 1 L 3 5 Z" : "M 1 0 L 5 3.5 L 1 7 Z";
+                fill: H.text-soft;
+            }
+        }
+        Text {
+            text: data.name;
+            font-family: T.font;
+            font-size: T.body;
+            font-weight: data.kind == "group" || data.unread > 0 ? 600 : 400;
+            color: data.kind == "group" ? H.section : H.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 0;
+            max-width: root.width * 0.62;
+        }
+        Text {
+            text: data.message;
+            font-family: T.font;
+            font-size: T.body;
+            color: H.text-soft;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if data.kind == "request": WordButton {
+            text: "Accept";
+            link: true;
+            font-size: T.small;
+            clicked => { MainState.row-menu(root.index, "accept"); }
+        }
+        if data.kind == "request": WordButton {
+            text: "Ignore";
+            link: true;
+            font-size: T.small;
+            clicked => { MainState.row-menu(root.index, "ignore"); }
+        }
+        if data.count != "" && data.kind == "group": Text {
+            text: data.count;
+            font-family: T.font;
+            font-size: T.tiny;
+            color: H.text-soft;
+            vertical-alignment: center;
+        }
+        if data.unread > 0 && data.kind == "contact": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 16px;
+                min-width: 16px;
+                border-radius: 8px;
+                background: H.badge;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    Text {
+                        text: data.unread;
+                        font-family: T.font;
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        color: white;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+    in property <int> index;
+}
+
+export component MainWindow inherits Window {
+    title: "Hearth Live Messenger";
+    preferred-width: 310px;
+    preferred-height: 700px;
+    min-width: 280px;
+    min-height: 420px;
+    background: H.surface;
+    default-font-family: T.font;
+    default-font-size: T.body;
+    icon: @image-url("icons/hearth.png");
+
+    property <bool> status-menu-open: false;
+    property <bool> main-menu-open: false;
+    property <bool> sign-in-as-open: false;
+    property <int> menu-row: -1;
+    property <Point> menu-at;
+    property <bool> row-menu-open: false;
+
+    if !MainState.signed-in: SignInView {
+        pick-status => { root.sign-in-as-open = true; }
+    }
+
+    if MainState.signed-in: VerticalLayout {
+        // Sky band: my tile, name (status), personal message, search pill and the add buttons.
+        SkyBand {
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                padding-top: 10px;
+                padding-bottom: 9px;
+                spacing: 9px;
+                HorizontalLayout {
+                    spacing: 11px;
+                    tile := FramedTile {
+                        size: 56px;
+                        letter: MainState.me.letter;
+                        fill: MainState.me.fill;
+                        picture: MainState.me.picture;
+                        has-picture: MainState.me.has-picture;
+                        status: MainState.me.status;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { MainState.open-options("profile"); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: start;
+                            Row {
+                                horizontal-stretch: 0;
+                                clicked => { root.status-menu-open = true; }
+                                HorizontalLayout {
+                                    padding-left: 3px;
+                                    padding-right: 3px;
+                                    padding-top: 1px;
+                                    padding-bottom: 1px;
+                                    spacing: 5px;
+                                    Text {
+                                        text: MainState.me.name;
+                                        font-family: T.font;
+                                        font-size: T.name;
+                                        color: H.caption;
+                                        overflow: elide;
+                                        max-width: 150px;
+                                    }
+                                    Text {
+                                        text: "(" + MainState.me.status-text + ")";
+                                        font-family: T.font;
+                                        font-size: T.small;
+                                        color: H.text;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout { alignment: center; Caret { colour: H.text; } }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Row {
+                                horizontal-stretch: 0;
+                                clicked => { MainState.edit-message(); }
+                                HorizontalLayout {
+                                    padding-left: 3px;
+                                    padding-right: 3px;
+                                    padding-top: 1px;
+                                    padding-bottom: 1px;
+                                    spacing: 5px;
+                                    Text {
+                                        text: MainState.me.message == "" ? "Share a quick message" : MainState.me.message;
+                                        font-family: T.font;
+                                        font-size: 12.5px;
+                                        color: MainState.me.message == "" ? H.text-soft : H.text;
+                                        overflow: elide;
+                                        max-width: 170px;
+                                    }
+                                    VerticalLayout { alignment: center; Caret { colour: H.text; } }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 0;
+                    SearchPill {
+                        hint: "Search contacts and rooms";
+                        text <=> MainState.search;
+                        edited(t) => { MainState.search-edited(t); }
+                        escape => { self.clear(); }
+                    }
+                    Rectangle { width: 4px; }
+                    IconButton { glyph: G.add-person; tip: "Add a contact"; clicked => { MainState.add-contact(); } }
+                    IconButton { glyph: G.group; tip: "New group"; clicked => { MainState.new-group(); } }
+                    IconButton { glyph: G.menu; size: 16px; tip: "Menu"; clicked => { root.main-menu-open = true; } }
+                }
+            }
+        }
+        if MainState.notice != "": HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 7px;
+            padding-top: 6px;
+            NoticeStrip {
+                text: MainState.notice;
+                action: MainState.notice-action;
+                act => { MainState.notice-act(); }
+                close => { MainState.notice-close(); }
+            }
+        }
+        list := HScroll {
+            vertical-stretch: 1;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                padding-top: 2px;
+                padding-bottom: 8px;
+                padding-left: 1px;
+                padding-right: 1px;
+                for r[i] in MainState.rows: ContactRow {
+                    data: r;
+                    index: i;
+                    clicked => {
+                        if (r.kind == "header") { MainState.header-toggled(i); }
+                        else { MainState.row-clicked(i); }
+                    }
+                    double-clicked => { if (r.kind != "header") { MainState.row-opened(i); } }
+                    right-clicked(p) => {
+                        if (r.kind == "contact" || r.kind == "group") {
+                            MainState.row-clicked(i);
+                            root.menu-row = i;
+                            root.menu-at = { x: p.x + self.absolute-position.x, y: p.y + self.absolute-position.y };
+                            root.row-menu-open = true;
+                        }
+                    }
+                }
+            }
+        }
+        // Connection footer
+        Rectangle {
+            height: 26px;
+            background: T.nav;
+            Rectangle { y: 0; height: 1px; background: H.line; }
+            HorizontalLayout {
+                padding-left: 10px;
+                spacing: 7px;
+                VerticalLayout { alignment: center; PresenceSquare { size: 9px; status: MainState.footer-status; } }
+                Text {
+                    text: MainState.footer;
+                    font-family: T.font;
+                    font-size: T.tiny;
+                    color: H.text-soft;
+                    vertical-alignment: center;
+                    TouchArea { mouse-cursor: pointer; clicked => { MainState.footer-clicked(); } }
+                }
+            }
+        }
+    }
+
+    // ---- popups (close on outside click / Escape) ----
+    if root.status-menu-open || root.main-menu-open || root.sign-in-as-open || root.row-menu-open: TouchArea {
+        clicked => { root.status-menu-open = false; root.main-menu-open = false; root.sign-in-as-open = false; root.row-menu-open = false; }
+        scroll-event(e) => { accept }
+    }
+    if root.status-menu-open: MenuCard {
+        x: 76px;
+        y: 38px;
+        width: 200px;
+        MenuItem { text: "Available"; status: "online"; checked: MainState.me.status == "online"; clicked => { root.status-menu-open = false; MainState.set-status("online"); } }
+        MenuItem { text: "Busy"; status: "busy"; checked: MainState.me.status == "busy"; clicked => { root.status-menu-open = false; MainState.set-status("busy"); } }
+        MenuItem { text: "Away"; status: "away"; checked: MainState.me.status == "away"; clicked => { root.status-menu-open = false; MainState.set-status("away"); } }
+        MenuItem { text: "Appear offline"; status: "offline"; checked: MainState.me.status == "offline"; clicked => { root.status-menu-open = false; MainState.set-status("offline"); } }
+        MenuLine { }
+        MenuItem { text: "Change my name"; clicked => { root.status-menu-open = false; MainState.edit-name(); } }
+        MenuItem { text: "Change my picture"; clicked => { root.status-menu-open = false; MainState.open-options("picture"); } }
+        MenuItem { text: "Options"; clicked => { root.status-menu-open = false; MainState.open-options("profile"); } }
+        MenuLine { }
+        MenuItem { text: "Sign out"; clicked => { root.status-menu-open = false; MainState.sign-out(); } }
+    }
+    if root.main-menu-open: MenuCard {
+        x: root.width - self.width - 8px;
+        y: 112px;
+        width: 190px;
+        MenuItem { text: "Add a contact"; clicked => { root.main-menu-open = false; MainState.add-contact(); } }
+        MenuItem { text: "New group"; clicked => { root.main-menu-open = false; MainState.new-group(); } }
+        MenuLine { }
+        MenuItem { text: "Options"; clicked => { root.main-menu-open = false; MainState.open-options("profile"); } }
+        MenuItem { text: "Appearance"; clicked => { root.main-menu-open = false; MainState.open-options("appearance"); } }
+        MenuItem { text: "About"; clicked => { root.main-menu-open = false; MainState.open-options("about"); } }
+        MenuLine { }
+        MenuItem { text: "Sign out"; clicked => { root.main-menu-open = false; MainState.sign-out(); } }
+        MenuItem { text: "Quit"; clicked => { root.main-menu-open = false; MainState.quit(); } }
+    }
+    if root.sign-in-as-open: MenuCard {
+        x: 40px;
+        y: 250px;
+        width: 180px;
+        MenuItem { text: "Available"; status: "online"; clicked => { root.sign-in-as-open = false; MainState.sign-in-as = "online"; } }
+        MenuItem { text: "Busy"; status: "busy"; clicked => { root.sign-in-as-open = false; MainState.sign-in-as = "busy"; } }
+        MenuItem { text: "Away"; status: "away"; clicked => { root.sign-in-as-open = false; MainState.sign-in-as = "away"; } }
+        MenuItem { text: "Appear offline"; status: "offline"; clicked => { root.sign-in-as-open = false; MainState.sign-in-as = "offline"; } }
+    }
+    if root.row-menu-open: MenuCard {
+        x: min(root.menu-at.x, root.width - self.width - 6px);
+        y: min(root.menu-at.y, root.height - self.preferred-height - 6px);
+        width: 190px;
+        MenuItem { text: "Send a message"; clicked => { root.row-menu-open = false; MainState.row-opened(root.menu-row); } }
+        MenuItem { text: "Call"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "call"); } }
+        MenuItem { text: "View profile"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "profile"); } }
+        MenuItem { text: "Rename"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "rename"); } }
+        MenuLine { }
+        MenuItem {
+            text: MainState.rows[root.menu-row].kind == "group" ? "Leave group" : MainState.rows[root.menu-row].blocked ? "Unblock" : "Block";
+            danger: true;
+            clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, MainState.rows[root.menu-row].kind == "group" ? "leave" : "block"); }
+        }
+        if MainState.rows[root.menu-row].kind == "contact": MenuItem {
+            text: "Remove contact";
+            danger: true;
+            clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "remove"); }
+        }
+    }
+
+    if MainState.dialog-open: Rectangle {
+        background: T.scrim;
+        TouchArea {
+            clicked => { if (!MainState.dialog-busy) { MainState.dialog-open = false; } }
+            scroll-event(e) => { accept }
+        }
+        FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape && !MainState.dialog-busy) { MainState.dialog-open = false; return accept; }
+                reject
+            }
+        }
+        DialogCard {
+            x: 14px;
+            width: root.width - 28px;
+            y: max(20px, (root.height - self.preferred-height) / 3);
+            height: self.preferred-height;
+            title: MainState.dialog-title;
+            TouchArea { height: 0; }
+            if MainState.dialog-body != "": Text {
+                text: MainState.dialog-body;
+                color: H.text;
+                wrap: word-wrap;
+            }
+            if MainState.dialog-hint != "": f1 := HearthField {
+                hint: MainState.dialog-hint;
+                text <=> MainState.dialog-text;
+                enabled: !MainState.dialog-busy;
+                init => { self.focus-input(); }
+                accepted => { if (MainState.dialog-hint2 == "" && MainState.dialog-checks.length == 0) { MainState.dialog-done(MainState.dialog-key); } }
+            }
+            if MainState.dialog-hint2 != "": HearthField {
+                hint: MainState.dialog-hint2;
+                text <=> MainState.dialog-text2;
+                enabled: !MainState.dialog-busy;
+            }
+            if MainState.dialog-checks.length > 0: HScroll {
+                height: min(240px, cl.preferred-height);
+                content-height: cl.preferred-height;
+                cl := VerticalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for c[i] in MainState.dialog-checks: HearthCheck {
+                        text: c.label;
+                        checked: c.checked;
+                        toggled(v) => { MainState.dialog-check(i, v); }
+                    }
+                }
+            }
+            if MainState.dialog-error != "": Text { text: MainState.dialog-error; color: H.danger; font-size: T.small; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if MainState.dialog-busy: VerticalLayout { alignment: center; HearthSpinner { size: 18px; } }
+                if MainState.dialog-confirm != "": PillButton {
+                    text: "Cancel";
+                    enabled: !MainState.dialog-busy;
+                    clicked => { MainState.dialog-open = false; }
+                }
+                PillButton {
+                    text: MainState.dialog-confirm == "" ? "Close" : MainState.dialog-confirm;
+                    kind: MainState.dialog-danger ? PillKind.danger : PillKind.primary;
+                    enabled: !MainState.dialog-busy;
+                    clicked => {
+                        if (MainState.dialog-confirm == "") { MainState.dialog-open = false; }
+                        else { MainState.dialog-done(MainState.dialog-key); }
+                    }
+                }
+            }
+        }
+    }
+}

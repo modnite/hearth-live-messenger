@@ -1,0 +1,51 @@
+//! Look and behaviour settings kept on this computer (the account's own settings live on the server).
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub theme: i32,           // 0 Light, 1 Dark, 2 Black
+    pub accent: i32,
+    pub says: bool,           // "Name says:" lines in 1:1 chats
+    pub tiles: bool,
+    pub compact: bool,
+    pub footer: bool,
+    pub sounds: bool,
+    pub notify: bool,
+    pub shake_on_nudge: bool,
+    pub keep_running: bool,
+    pub away_minutes: i32,
+    pub mic: Option<String>,
+    pub speaker: Option<String>,
+    pub camera: Option<String>,
+    pub collapsed: Vec<String>,
+    pub list_w: f32,
+    pub list_h: f32,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            theme: 0, accent: 0, says: true, tiles: true, compact: false, footer: true, sounds: true, notify: true,
+            shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
+            collapsed: vec![], list_w: 310.0, list_h: 700.0,
+        }
+    }
+}
+
+fn path() -> PathBuf {
+    hearth_core::store::data_dir().join("desktop-prefs.json")
+}
+
+impl Prefs {
+    pub fn load() -> Prefs {
+        std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) {
+        if let Ok(b) = serde_json::to_vec_pretty(self) {
+            let _ = std::fs::create_dir_all(hearth_core::store::data_dir());
+            let _ = hearth_core::store::write_atomic(&path(), &b);
+        }
+    }
+}

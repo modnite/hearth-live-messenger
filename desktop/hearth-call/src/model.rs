@@ -1,0 +1,83 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// One person in the call, rebuilt from the room's current state on every change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallParticipant {
+    /// LiveKit identity: "userId:deviceId" for Hearth clients.
+    pub id: String,
+    /// The Hearth user id (the identity before the first ':').
+    pub user_id: String,
+    pub name: String,
+    pub has_video: bool,
+    pub mic_on: bool,
+    pub speaking: bool,
+    /// Silenced for this person only ("Mute for me").
+    pub muted_for_me: bool,
+    pub is_local: bool,
+}
+
+/// What this device is really sending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalMedia {
+    pub mic: bool,
+    pub cam: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    Connected,
+    Reconnecting,
+    Reconnected,
+}
+
+#[derive(Clone, Debug)]
+pub enum CallEvent {
+    /// In the media room; this device's identity, and whether this was a rejoin.
+    Joined { identity: String, rejoined: bool },
+    /// Out of the call: "left" (we left), "ended", "removed".
+    Left { reason: String },
+    Participants(Vec<CallParticipant>),
+    /// Something the person should know (a device that will not open, a lost connection).
+    Failed(String),
+    Local(LocalMedia),
+    Connection(Connection),
+    /// The connection could not be resumed: fetch a fresh token and join again.
+    RejoinNeeded(String),
+    /// This identity joined from somewhere else.
+    Replaced,
+    /// A new picture is waiting for this id (CallEngine::LOCAL for the own camera).
+    Picture(String),
+}
+
+/// A microphone, speaker or camera the person can pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaDevice {
+    pub id: String,
+    pub name: String,
+}
+
+static SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// One video picture, RGBA, rows top to bottom, no padding.
+#[derive(Clone)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<Vec<u8>>,
+    /// Increases with every picture, so a viewer can tell a new one from the one it shows.
+    pub serial: u64,
+}
+
+impl Picture {
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Picture { width, height, rgba: Arc::new(rgba), serial: SERIAL.fetch_add(1, Ordering::Relaxed) }
+    }
+}
+
+pub(crate) fn user_of(identity: &str) -> String {
+    match identity.find(':') {
+        Some(i) if i > 0 => identity[..i].to_string(),
+        _ => identity.to_string(),
+    }
+}

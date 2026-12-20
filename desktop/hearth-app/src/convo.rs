@@ -1,0 +1,975 @@
+//! One conversation window per chat (1:1 or group).
+use crate::app::{friendly, ui, App};
+use crate::pictures::{letter, name_colour};
+use crate::*;
+use chrono::{Local, TimeZone};
+use hearth_core::models::{Attachment as CoreAttachment, Message, Room};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+pub struct Conv {
+    pub win: ConversationWindow,
+    pub room_id: String,
+    model: Rc<VecModel<Msg>>,
+    /// The message behind each transcript row (None for day lines and system lines).
+    row_ids: RefCell<Vec<Option<String>>>,
+    messages: RefCell<Vec<Message>>,
+    extra_lines: RefCell<Vec<(i64, String)>>,
+    reply_to: RefCell<Option<String>>,
+    editing: RefCell<Option<String>>,
+    typing_sent: Cell<Option<Instant>>,
+    typers: RefCell<HashMap<String, Instant>>,
+    search: RefCell<String>,
+    pinned: RefCell<Vec<Message>>,
+    list_targets: RefCell<Vec<String>>,
+    no_more_older: Cell<bool>,
+}
+
+fn time_of(ms: i64) -> chrono::DateTime<Local> {
+    Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now)
+}
+
+fn day_line(ms: i64) -> String {
+    let d = time_of(ms).date_naive();
+    let today = Local::now().date_naive();
+    if d == today {
+        "Today".into()
+    } else if Some(d) == today.pred_opt() {
+        "Yesterday".into()
+    } else {
+        time_of(ms).format("%A %-d %B %Y").to_string()
+    }
+}
+
+fn kind_of(a: &CoreAttachment) -> &'static str {
+    let mime = a.real_mime().unwrap_or_default();
+    if mime == "image/gif" {
+        "gif"
+    } else if mime.starts_with("image/") {
+        if a.filename.as_deref().map(|f| f.starts_with("sticker")).unwrap_or(false) { "sticker" } else { "image" }
+    } else if mime.starts_with("video/") {
+        "video"
+    } else if mime.starts_with("audio/") {
+        "voice"
+    } else {
+        "file"
+    }
+}
+
+fn size_text(n: i64) -> String {
+    let n = n as f64;
+    if n >= 1_048_576.0 {
+        format!("{:.1} MB", n / 1_048_576.0)
+    } else if n >= 1024.0 {
+        format!("{:.0} KB", n / 1024.0)
+    } else {
+        format!("{} B", n as i64)
+    }
+}
+
+impl Conv {
+    pub fn open(app: &Rc<App>, room_id: &str) -> anyhow::Result<Rc<Conv>> {
+        let win = ConversationWindow::new()?;
+        let model = Rc::new(VecModel::<Msg>::default());
+        win.set_messages(ModelRc::from(model.clone()));
+        win.set_room_id(room_id.into());
+        let c = Rc::new(Conv {
+            win,
+            room_id: room_id.to_string(),
+            model,
+            row_ids: RefCell::new(vec![]),
+            messages: RefCell::new(vec![]),
+            extra_lines: RefCell::new(vec![]),
+            reply_to: RefCell::new(None),
+            editing: RefCell::new(None),
+            typing_sent: Cell::new(None),
+            typers: RefCell::new(HashMap::new()),
+            search: RefCell::new(String::new()),
+            pinned: RefCell::new(vec![]),
+            list_targets: RefCell::new(vec![]),
+            no_more_older: Cell::new(false),
+        });
+        c.wire(app);
+        c.refresh_header(app);
+        c.call_changed(app);
+        crate::emoji::fill(&c.win);
+        c.win.show()?;
+        c.reload(app);
+        // the typing line fades by itself
+        let w = Rc::downgrade(&c);
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(2), move || {
+            if let Some(c) = w.upgrade() {
+                let stale = c.typers.borrow().values().any(|t| t.elapsed().as_secs() > 6);
+                if stale {
+                    c.typers.borrow_mut().retain(|_, t| t.elapsed().as_secs() <= 6);
+                    ui(|_| {});
+                    c.win.set_typing_line(SharedString::new());
+                }
+            }
+        });
+        std::mem::forget(t);
+        Ok(c)
+    }
+
+    fn session(&self, app: &App) -> Option<hearth_core::session::Session> {
+        app.session()
+    }
+
+    fn room(&self, app: &App) -> Option<Room> {
+        app.session()?.room(&self.room_id)
+    }
+
+    fn wire(self: &Rc<Self>, app: &Rc<App>) {
+        let w = Rc::downgrade(self);
+        let a = Rc::downgrade(app);
+        macro_rules! on {
+            ($method:ident, |$c:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
+                let w = w.clone();
+                let a = a.clone();
+                self.win.$method(move |$($arg),*| {
+                    if let (Some($c), Some($app)) = (w.upgrade(), a.upgrade()) {
+                        $body
+                    }
+                });
+            }};
+        }
+        on!(on_send, |c, app, text| c.send(&app, text.to_string()));
+        on!(on_typing, |c, app| c.typed(&app));
+        on!(on_call, |c, app| c.start_call(&app));
+        on!(on_join_call, |c, app| crate::calls::join(&app, &c.room_id, false));
+        on!(on_shared, |c, app| c.show_shared(&app));
+        on!(on_pins, |c, app| c.show_pins(&app));
+        on!(on_invite, |c, app| c.show_invite(&app));
+        on!(on_search, |c, app, t| {
+            *c.search.borrow_mut() = t.to_string();
+            c.rebuild(&app);
+        });
+        on!(on_attach, |c, app| c.attach(&app));
+        on!(on_nudge, |c, app| {
+            if let Some(s) = c.session(&app) {
+                let room = c.room_id.clone();
+                tokio::spawn(async move {
+                    let _ = s.api().nudge(&room).await;
+                });
+            }
+            c.system_line(&app, "You sent a nudge.");
+            crate::shake::shake(&c.win);
+        });
+        on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
+        on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
+        on!(on_gif_search, |c, app, q| crate::emoji::gif_search(&app, &c.win, &q));
+        on!(on_stickers_opened, |c, app| crate::emoji::stickers(&app, &c.win));
+        on!(on_message_action, |c, app, i, action| c.message_action(&app, i as usize, &action));
+        on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
+        on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
+        on!(on_member_clicked, |c, app, i| {
+            let id = c.room(&app).and_then(|r| r.members).and_then(|m| m.get(i as usize).and_then(|u| u.id.clone()));
+            if let Some(id) = id {
+                if id != app.me_id() {
+                    app.open_direct(&id, false);
+                }
+            }
+        });
+        on!(on_cancel_reply, |c, app| {
+            let _ = &app;
+            *c.reply_to.borrow_mut() = None;
+            if c.editing.borrow_mut().take().is_some() {
+                c.win.set_draft(SharedString::new());
+            }
+            c.win.set_reply_line(SharedString::new());
+            c.win.set_editing(false);
+        });
+        on!(on_load_older, |c, app| c.load_older(&app));
+        on!(on_asked, |c, app, key| c.asked(&app, &key));
+        on!(on_list_picked, |c, app, key, i| c.list_picked(&app, &key, i as usize));
+        {
+            let room = self.room_id.clone();
+            let a = a.clone();
+            self.win.window().on_close_requested(move || {
+                if let Some(app) = a.upgrade() {
+                    app.conv_closed(&room);
+                }
+                slint::CloseRequestResponse::HideWindow
+            });
+        }
+    }
+
+    pub fn refresh_header(&self, app: &App) {
+        let Some(room) = self.room(app) else { return };
+        let me = app.me_id();
+        let group = !room.is_direct();
+        self.win.set_is_group(group);
+        self.win.set_e2ee(room.encrypted);
+        let title = room.title(&me);
+        self.win.set_peer_name(title.clone().into());
+        if group {
+            self.win.set_letter(letter(&title).into());
+            self.win.set_fill(name_colour(&title, None));
+            let pic = app.avatar(room.avatar.as_deref());
+            self.win.set_has_picture(pic.is_some());
+            self.win.set_picture(pic.map(|p| p.0).unwrap_or_default());
+            let owner = room.created_by.clone().unwrap_or_default();
+            let members: Vec<Member> = room
+                .members
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| {
+                    let id = m.id.clone().unwrap_or_default();
+                    let live = app.user(&id).unwrap_or(m.clone());
+                    let name = if id == me { "You".to_string() } else { live.name().to_string() };
+                    let pic = app.avatar(live.avatar.as_deref().or(m.avatar.as_deref()));
+                    Member {
+                        id: id.clone().into(),
+                        name: name.clone().into(),
+                        status: status_word(live.status.as_deref()).into(),
+                        letter: letter(&name).into(),
+                        fill: name_colour(live.name(), live.avatar_color.as_deref()),
+                        has_picture: pic.is_some(),
+                        picture: pic.map(|p| p.0).unwrap_or_default(),
+                        role: if id == owner { "owner".into() } else { SharedString::new() },
+                    }
+                })
+                .collect();
+            self.win.set_members(ModelRc::new(VecModel::from(members)));
+        } else if let Some(other) = room.other_member(&me) {
+            let id = other.id.clone().unwrap_or_default();
+            let live = app.user(&id).unwrap_or_else(|| other.clone());
+            let st = status_word(live.status.as_deref());
+            self.win.set_peer_name(live.name().into());
+            self.win.set_peer_status(st.into());
+            self.win.set_peer_status_text(app.main.global::<MainState>().invoke_status_label(st.into()));
+            self.win.set_peer_message(live.status_message.clone().unwrap_or_default().into());
+            self.win.set_letter(letter(live.name()).into());
+            self.win.set_fill(name_colour(live.name(), live.avatar_color.as_deref()));
+            let pic = app.avatar(live.avatar.as_deref());
+            self.win.set_has_picture(pic.is_some());
+            self.win.set_picture(pic.map(|p| p.0).unwrap_or_default());
+            self.win.set_blocked(app.data.borrow().blocked.contains(&id));
+        }
+        let pins = room.pinned.clone().unwrap_or_default();
+        *self.pinned.borrow_mut() = pins;
+        self.update_pinned_line(app);
+    }
+
+    fn update_pinned_line(&self, app: &App) {
+        let pins = self.pinned.borrow();
+        let line = match pins.last() {
+            Some(m) => {
+                let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default();
+                if pins.len() > 1 { format!("Pinned ({}): {}", pins.len(), body) } else { format!("Pinned: {body}") }
+            }
+            None => String::new(),
+        };
+        self.win.set_pinned_text(line.into());
+    }
+
+    pub fn pins_changed(&self, app: &App, pinned: Vec<Message>) {
+        *self.pinned.borrow_mut() = pinned;
+        self.update_pinned_line(app);
+    }
+
+    pub fn call_changed(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let call = s.active_calls().into_iter().find(|c| c.room_id.as_deref() == Some(self.room_id.as_str()));
+        let people = call.as_ref().and_then(|c| c.participants.clone()).unwrap_or_default();
+        let live = !people.is_empty();
+        let in_call = app.call.borrow().as_ref().map(|c| c.room_id == self.room_id && c.joined()).unwrap_or(false);
+        self.win.set_call_live(live);
+        self.win.set_in_call(in_call);
+        let names: Vec<String> = people
+            .iter()
+            .map(|p| p.split(':').next().unwrap_or(p).to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|id| app.user_name(&id))
+            .collect();
+        self.win.set_call_line(if names.is_empty() { SharedString::new() } else { format!("In a call: {}", names.join(", ")).into() });
+    }
+
+    // ------------------------------------------------------------------ transcript
+    pub fn reload(self: &Rc<Self>, app: &Rc<App>) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            let r = s.open_room(&room).await;
+            let _ = s.api().mark_read(&room).await;
+            let all = s.messages(&room);
+            let err = r.err().map(|e| friendly(&e));
+            ui(move |app| {
+                if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                    *c.messages.borrow_mut() = all;
+                    c.win.set_notice(err.unwrap_or_default().into());
+                    c.rebuild(app);
+                    c.win.invoke_scroll_to_end();
+                }
+            });
+        });
+    }
+
+    fn load_older(self: &Rc<Self>, app: &Rc<App>) {
+        if self.no_more_older.get() || self.win.get_loading_older() {
+            return;
+        }
+        let Some(s) = app.session() else { return };
+        self.win.set_loading_older(true);
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            let page = s.load_older(&room, 50).await.unwrap_or_default();
+            let all = s.messages(&room);
+            ui(move |app| {
+                if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                    c.win.set_loading_older(false);
+                    if page.is_empty() {
+                        c.no_more_older.set(true);
+                    }
+                    *c.messages.borrow_mut() = all;
+                    c.rebuild(app);
+                }
+            });
+        });
+    }
+
+    pub fn message_added(self: &Rc<Self>, app: &Rc<App>, m: Message) {
+        {
+            let mut list = self.messages.borrow_mut();
+            if let Some(pos) = list.iter().position(|x| x.id == m.id) {
+                list[pos] = m.clone();
+            } else {
+                list.push(m.clone());
+                list.sort_by_key(|x| x.created_at);
+            }
+        }
+        if let Some(uid) = m.user_id.as_deref() {
+            self.typers.borrow_mut().remove(uid);
+            self.update_typing_line(app);
+        }
+        self.rebuild(app);
+        if self.win.window().is_visible() {
+            if let Some(s) = app.session() {
+                let room = self.room_id.clone();
+                tokio::spawn(async move {
+                    let _ = s.api().mark_read(&room).await;
+                });
+            }
+        }
+    }
+
+    pub fn message_updated(self: &Rc<Self>, app: &Rc<App>, m: Message) {
+        {
+            let mut list = self.messages.borrow_mut();
+            if let Some(pos) = list.iter().position(|x| x.id == m.id) {
+                list[pos] = m;
+            }
+        }
+        self.rebuild(app);
+    }
+
+    pub fn message_removed(self: &Rc<Self>, app: &Rc<App>, id: &str) {
+        self.messages.borrow_mut().retain(|x| x.id.as_deref() != Some(id));
+        self.rebuild(app);
+    }
+
+    pub fn system_line(self: &Rc<Self>, app: &Rc<App>, text: &str) {
+        self.extra_lines.borrow_mut().push((chrono::Utc::now().timestamp_millis(), text.to_string()));
+        self.rebuild(app);
+    }
+
+    pub fn pictures_changed(self: &Rc<Self>, app: &Rc<App>) {
+        self.refresh_header(app);
+        self.rebuild(app);
+    }
+
+    pub fn rebuild(&self, app: &App) {
+        let me = app.me_id();
+        let session = app.session();
+        let says_always = app.prefs.borrow().says;
+        let group = self.win.get_is_group();
+        let search = self.search.borrow().trim().to_lowercase();
+        let msgs = self.messages.borrow();
+        let extra = self.extra_lines.borrow();
+        let mut rows: Vec<Msg> = vec![];
+        let mut ids: Vec<Option<String>> = vec![];
+        let mut last_day = String::new();
+        let mut last_sender: Option<String> = None;
+        let mut extra_i = 0;
+        let pinned: Vec<String> = self.pinned.borrow().iter().filter_map(|m| m.id.clone()).collect();
+        for m in msgs.iter() {
+            while extra_i < extra.len() && extra[extra_i].0 <= m.created_at {
+                rows.push(Msg { kind: "system".into(), body: extra[extra_i].1.clone().into(), ..Default::default() });
+                ids.push(None);
+                extra_i += 1;
+                last_sender = None;
+            }
+            if m.deleted_at.is_some() {
+                continue;
+            }
+            let body = session.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_else(|| m.body.clone().unwrap_or_default());
+            if !search.is_empty() && !body.to_lowercase().contains(&search) {
+                continue;
+            }
+            let day = day_line(m.created_at);
+            if day != last_day {
+                rows.push(Msg { kind: "day".into(), body: day.clone().into(), ..Default::default() });
+                ids.push(None);
+                last_day = day;
+                last_sender = None;
+            }
+            if m.is_system_text() {
+                rows.push(Msg { kind: "system".into(), body: body.into(), ..Default::default() });
+                ids.push(None);
+                last_sender = None;
+                continue;
+            }
+            let uid = m.user_id.clone().unwrap_or_default();
+            let own = uid == me;
+            let show_name = last_sender.as_deref() != Some(uid.as_str()) && (says_always || group);
+            last_sender = Some(uid.clone());
+            let who = if own {
+                "You".to_string()
+            } else {
+                app.user(&uid).map(|u| u.name().to_string()).or_else(|| m.user.as_ref().map(|u| u.name().to_string())).unwrap_or_else(|| "Someone".into())
+            };
+            let reply = m.reply_to.as_ref().filter(|r| !r.deleted).map(|r| {
+                let author = if r.user_id.as_deref() == Some(me.as_str()) { "You".to_string() } else { app.user_name(r.user_id.as_deref().unwrap_or("")) };
+                let text = session.as_ref().and_then(|s| s.readable(&self.room_id, r.body.as_deref())).unwrap_or_default();
+                format!("{author}: {}", text.chars().take(70).collect::<String>())
+            });
+            let mut reactions: Vec<Reaction> = vec![];
+            for r in m.reactions.clone().unwrap_or_default() {
+                let e = r.emoji.clone().unwrap_or_default();
+                if e.is_empty() {
+                    continue;
+                }
+                let mine = r.user_id.as_deref() == Some(me.as_str());
+                if let Some(x) = reactions.iter_mut().find(|x| x.emoji == e.as_str()) {
+                    x.count += 1;
+                    x.mine |= mine;
+                } else {
+                    reactions.push(Reaction { emoji: e.into(), count: 1, mine });
+                }
+            }
+            let attachments: Vec<Attachment> = m
+                .attachments
+                .clone()
+                .unwrap_or_default()
+                .iter()
+                .map(|a| {
+                    let kind = kind_of(a);
+                    let pic = if matches!(kind, "image" | "gif" | "sticker") { self.attachment_picture(app, a) } else { None };
+                    let aspect = match (a.width, a.height) {
+                        (Some(w), Some(h)) if w > 0 && h > 0 => w as f32 / h as f32,
+                        _ => pic.as_ref().map(|p| p.1).unwrap_or(1.33),
+                    };
+                    Attachment {
+                        kind: kind.into(),
+                        name: a.filename.clone().unwrap_or_else(|| "file".into()).into(),
+                        detail: size_text(a.size).into(),
+                        has_picture: pic.is_some(),
+                        picture: pic.map(|p| p.0).unwrap_or_default(),
+                        aspect,
+                        progress: -1.0,
+                    }
+                })
+                .collect();
+            // a body that only names an attached sticker/GIF does not need its own bubble
+            let body = if !attachments.is_empty() && body.starts_with('[') && body.ends_with(']') { String::new() } else { body };
+            rows.push(Msg {
+                id: m.id.clone().unwrap_or_default().into(),
+                kind: "msg".into(),
+                own,
+                says: if show_name { if own { "You say:".into() } else { format!("{who} says:").into() } } else { SharedString::new() },
+                body: body.into(),
+                reply: reply.unwrap_or_default().into(),
+                forwarded: m.forwarded,
+                edited: m.is_edited(),
+                pending: m.id.as_deref().map(|i| i.starts_with("local-")).unwrap_or(false),
+                failed: false,
+                pinned: m.id.as_ref().map(|i| pinned.contains(i)).unwrap_or(false),
+                time: time_of(m.created_at).format("%H:%M").to_string().into(),
+                reactions: ModelRc::new(VecModel::from(reactions)),
+                attachments: ModelRc::new(VecModel::from(attachments)),
+                highlight: false,
+            });
+            ids.push(m.id.clone());
+        }
+        while extra_i < extra.len() {
+            rows.push(Msg { kind: "system".into(), body: extra[extra_i].1.clone().into(), ..Default::default() });
+            ids.push(None);
+            extra_i += 1;
+        }
+        drop(msgs);
+        drop(extra);
+        self.model.set_vec(rows);
+        *self.row_ids.borrow_mut() = ids;
+        self.refresh_read_line(app);
+    }
+
+    fn attachment_picture(&self, app: &App, a: &CoreAttachment) -> Option<(slint::Image, f32)> {
+        let id = a.id.clone()?;
+        let session = app.session()?;
+        let room = self.room_id.clone();
+        let a = a.clone();
+        app.pictures.get(&format!("att:{id}"), 900, move || async move { session.download_attachment(&room, &a).await.ok().flatten() })
+    }
+
+    pub fn refresh_read_line(&self, app: &App) {
+        let Some(room) = self.room(app) else { return };
+        let me = app.me_id();
+        let msgs = self.messages.borrow();
+        let Some(last_own) = msgs.iter().rev().find(|m| m.user_id.as_deref() == Some(me.as_str())) else {
+            self.win.set_status_line(SharedString::new());
+            return;
+        };
+        let last_any = msgs.last().map(|m| m.created_at).unwrap_or(0);
+        if last_own.created_at < last_any {
+            self.win.set_status_line(SharedString::new());
+            return;
+        }
+        let readers: Vec<String> = room
+            .reads
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.user_id.as_deref() != Some(me.as_str()) && r.last_read_at >= last_own.created_at)
+            .filter_map(|r| r.user_id)
+            .collect();
+        let line = if readers.is_empty() {
+            String::new()
+        } else if room.is_direct() {
+            "Seen".to_string()
+        } else {
+            let names: Vec<String> = readers.iter().take(3).map(|id| app.user_name(id)).collect();
+            let more = readers.len().saturating_sub(3);
+            if more > 0 { format!("Seen by {} +{more}", names.join(", ")) } else { format!("Seen by {}", names.join(", ")) }
+        };
+        self.win.set_status_line(line.into());
+    }
+
+    pub fn typing(&self, app: &App, user_id: &str, typing: bool) {
+        if user_id == app.me_id() {
+            return;
+        }
+        if typing {
+            self.typers.borrow_mut().insert(user_id.to_string(), Instant::now());
+        } else {
+            self.typers.borrow_mut().remove(user_id);
+        }
+        self.update_typing_line(app);
+    }
+
+    fn update_typing_line(&self, app: &App) {
+        let names: Vec<String> = self.typers.borrow().keys().map(|id| app.user_name(id)).collect();
+        let line = match names.len() {
+            0 => String::new(),
+            1 => format!("{} is typing...", names[0]),
+            2 => format!("{} and {} are typing...", names[0], names[1]),
+            _ => "Several people are typing...".into(),
+        };
+        self.win.set_typing_line(line.into());
+    }
+
+    pub fn nudged(&self, app: &App, from: &str) {
+        let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
+        self.extra_lines.borrow_mut().push((chrono::Utc::now().timestamp_millis(), format!("{name} sent a nudge.")));
+        self.rebuild(app);
+        if app.prefs.borrow().shake_on_nudge {
+            crate::shake::shake(&self.win);
+        }
+    }
+
+    // ------------------------------------------------------------------ composing
+    fn typed(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let due = self.typing_sent.get().map(|t| t.elapsed().as_secs() >= 3).unwrap_or(true);
+        if due {
+            self.typing_sent.set(Some(Instant::now()));
+            let room = self.room_id.clone();
+            tokio::spawn(async move {
+                let _ = s.set_typing(&room, true).await;
+            });
+        }
+    }
+
+    fn send(self: &Rc<Self>, app: &Rc<App>, text: String) {
+        let text = text.trim_end().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(s) = app.session() else { return };
+        self.win.set_draft(SharedString::new());
+        self.win.set_reply_line(SharedString::new());
+        self.win.set_editing(false);
+        self.typing_sent.set(None);
+        let reply = self.reply_to.borrow_mut().take();
+        let edit = self.editing.borrow_mut().take();
+        let room = self.room_id.clone();
+        self.win.invoke_scroll_to_end();
+        tokio::spawn(async move {
+            let _ = s.set_typing(&room, false).await;
+            let r = match edit {
+                Some(id) => s.edit_message(&room, &id, &text).await.map(|_| ()),
+                None => s.send_message(&room, &text, reply.as_deref()).await.map(|_| ()),
+            };
+            if let Err(e) = r {
+                let msg = friendly(&e);
+                ui(move |app| {
+                    if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                        if c.win.get_draft().is_empty() {
+                            c.win.set_draft(text.into());
+                        }
+                        c.win.set_notice(format!("Not sent: {msg}").into());
+                    }
+                });
+            } else {
+                ui(move |app| {
+                    if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                        c.win.set_notice(SharedString::new());
+                    }
+                });
+            }
+        });
+    }
+
+    fn attach(self: &Rc<Self>, app: &Rc<App>) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            let Some(files) = rfd::AsyncFileDialog::new().set_title("Send a file").pick_files().await else { return };
+            for f in files {
+                let path = f.path().to_path_buf();
+                let name = f.file_name();
+                let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
+                if let Err(e) = s.send_file(&room, path, &name, &mime, None).await {
+                    let msg = friendly(&e);
+                    ui(move |app| {
+                        if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                            c.win.set_notice(format!("{name} was not sent: {msg}").into());
+                        }
+                    });
+                    return;
+                }
+            }
+        });
+    }
+
+    pub fn send_bytes(&self, app: &App, bytes: Vec<u8>, name: String, mime: String) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            if let Err(e) = s.send_file(&room, bytes, &name, &mime, None).await {
+                let msg = friendly(&e);
+                ui(move |app| {
+                    if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                        c.win.set_notice(format!("Not sent: {msg}").into());
+                    }
+                });
+            }
+        });
+    }
+
+    fn send_sticker(&self, app: &App, key: &str) {
+        crate::emoji::send_sticker(app, self, key);
+    }
+
+    fn send_gif(&self, app: &App, key: &str) {
+        crate::emoji::send_gif(app, self, key);
+    }
+
+    fn message_id(&self, i: usize) -> Option<String> {
+        self.row_ids.borrow().get(i).cloned().flatten()
+    }
+
+    fn message(&self, id: &str) -> Option<Message> {
+        self.messages.borrow().iter().find(|m| m.id.as_deref() == Some(id)).cloned()
+    }
+
+    fn message_action(self: &Rc<Self>, app: &Rc<App>, i: usize, action: &str) {
+        let Some(id) = self.message_id(i) else { return };
+        let Some(s) = app.session() else { return };
+        let Some(m) = self.message(&id) else { return };
+        let body = s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default();
+        if let Some(emoji) = action.strip_prefix("react:") {
+            let emoji = emoji.to_string();
+            tokio::spawn(async move {
+                let _ = s.api().toggle_reaction(&id, &emoji).await;
+            });
+            return;
+        }
+        match action {
+            "reply" => {
+                let who = if m.user_id.as_deref() == Some(app.me_id().as_str()) { "You".to_string() } else { app.user_name(m.user_id.as_deref().unwrap_or("")) };
+                *self.reply_to.borrow_mut() = Some(id);
+                *self.editing.borrow_mut() = None;
+                self.win.set_editing(false);
+                self.win.set_reply_line(format!("{who}: {}", body.chars().take(80).collect::<String>()).into());
+                self.win.invoke_focus_composer();
+            }
+            "edit" => {
+                *self.editing.borrow_mut() = Some(id);
+                *self.reply_to.borrow_mut() = None;
+                self.win.set_editing(true);
+                self.win.set_reply_line(body.chars().take(80).collect::<String>().into());
+                self.win.set_draft(body.into());
+                self.win.invoke_focus_composer();
+            }
+            "copy" => crate::clipboard::set_text(self.win.window(), &body),
+            "pin" => {
+                tokio::spawn(async move {
+                    let _ = s.api().toggle_pin(&id).await;
+                });
+            }
+            "delete" => {
+                self.win.set_ask_title("Delete this message for everyone?".into());
+                self.win.set_ask_confirm("Delete".into());
+                self.win.set_ask_key(format!("delete:{id}").into());
+                self.win.set_ask_open(true);
+            }
+            "forward" => {
+                let me = app.me_id();
+                let rooms: Vec<Room> = s.visible_rooms();
+                let names: Vec<SharedString> = rooms.iter().map(|r| r.title(&me).into()).collect();
+                *self.list_targets.borrow_mut() = rooms.iter().map(|r| r.id.clone().unwrap_or_default()).collect();
+                self.win.set_list_title("Forward to".into());
+                self.win.set_list_items(ModelRc::new(VecModel::from(names)));
+                self.win.set_list_key(format!("forward:{id}").into());
+                self.win.set_list_open(true);
+            }
+            "save" => {
+                for j in 0..m.attachments.as_ref().map(|a| a.len()).unwrap_or(0) {
+                    self.open_attachment(app, i, j, true);
+                }
+            }
+            "retry" => {}
+            _ => {}
+        }
+    }
+
+    fn asked(self: &Rc<Self>, app: &Rc<App>, key: &str) {
+        let Some(s) = app.session() else { return };
+        if let Some(id) = key.strip_prefix("delete:") {
+            let id = id.to_string();
+            tokio::spawn(async move {
+                let _ = s.api().delete_message(&id).await;
+            });
+        } else if key == "leave" {
+            let room = self.room_id.clone();
+            tokio::spawn(async move {
+                let _ = s.api().leave_room(&room).await;
+                let _ = s.refresh_rooms().await;
+                ui(move |app| {
+                    if let Some(c) = app.convs.borrow_mut().remove(&room) {
+                        let _ = c.win.hide();
+                    }
+                });
+            });
+        } else if key == "block" {
+            if let Some(other) = self.room(app).and_then(|r| r.other_member(&app.me_id()).and_then(|m| m.id.clone())) {
+                tokio::spawn(async move {
+                    let _ = s.api().block(&other).await;
+                    ui(|app| app.reload_everything());
+                });
+            }
+        } else if key == "clear" {
+            self.messages.borrow_mut().clear();
+            self.extra_lines.borrow_mut().clear();
+            s.with_store(&self.room_id, |st| st.clear());
+            self.rebuild(app);
+        }
+    }
+
+    fn list_picked(self: &Rc<Self>, app: &Rc<App>, key: &str, i: usize) {
+        let Some(s) = app.session() else { return };
+        if let Some(id) = key.strip_prefix("forward:") {
+            let Some(target) = self.list_targets.borrow().get(i).cloned() else { return };
+            let id = id.to_string();
+            tokio::spawn(async move {
+                let _ = s.api().forward_message(&id, &target).await;
+            });
+        } else if key == "pins" {
+            // jump: show that message by searching for it
+            if let Some(m) = self.pinned.borrow().get(i) {
+                let body = s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default();
+                *self.search.borrow_mut() = body.chars().take(40).collect();
+                self.rebuild(app);
+            }
+        } else if key == "shared" {
+            if let Some((mi, ai)) = self.list_targets.borrow().get(i).and_then(|t| {
+                let (a, b) = t.split_once(':')?;
+                Some((a.to_string(), b.parse::<usize>().ok()?))
+            }) {
+                if let Some(m) = self.message(&mi) {
+                    if let Some(a) = m.attachments.and_then(|v| v.get(ai).cloned()) {
+                        open_file(app, &self.room_id, a, false);
+                    }
+                }
+            }
+        } else if key == "invite" {
+            let Some(target) = self.list_targets.borrow().get(i).cloned() else { return };
+            let room = self.room_id.clone();
+            tokio::spawn(async move {
+                let _ = s.api().add_members(&room, &[target]).await;
+                let _ = s.refresh_rooms().await;
+            });
+        }
+    }
+
+    fn show_pins(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let items: Vec<SharedString> = self
+            .pinned
+            .borrow()
+            .iter()
+            .map(|m| {
+                let who = app.user_name(m.user_id.as_deref().unwrap_or(""));
+                format!("{who}: {}", s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default()).into()
+            })
+            .collect();
+        self.win.set_list_title("Pins".into());
+        self.win.set_list_items(ModelRc::new(VecModel::from(items)));
+        self.win.set_list_key("pins".into());
+        self.win.set_list_open(true);
+    }
+
+    fn show_shared(&self, _app: &App) {
+        let mut items: Vec<SharedString> = vec![];
+        let mut targets = vec![];
+        for m in self.messages.borrow().iter().rev() {
+            for (j, a) in m.attachments.clone().unwrap_or_default().iter().enumerate() {
+                items.push(format!("{} · {}", a.filename.clone().unwrap_or_default(), time_of(m.created_at).format("%-d %b")).into());
+                targets.push(format!("{}:{j}", m.id.clone().unwrap_or_default()));
+            }
+        }
+        *self.list_targets.borrow_mut() = targets;
+        self.win.set_list_title("Shared".into());
+        self.win.set_list_items(ModelRc::new(VecModel::from(items)));
+        self.win.set_list_key("shared".into());
+        self.win.set_list_open(true);
+    }
+
+    fn show_invite(&self, app: &App) {
+        let members: Vec<String> = self.room(app).and_then(|r| r.members).unwrap_or_default().into_iter().filter_map(|m| m.id).collect();
+        let d = app.data.borrow();
+        let mut people: Vec<(String, String)> = d
+            .contacts
+            .iter()
+            .filter(|id| !members.contains(id))
+            .map(|id| (id.clone(), d.users.get(id).map(|u| u.name().to_string()).unwrap_or_default()))
+            .collect();
+        people.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        *self.list_targets.borrow_mut() = people.iter().map(|p| p.0.clone()).collect();
+        let items: Vec<SharedString> = people.into_iter().map(|p| p.1.into()).collect();
+        self.win.set_list_title("Invite".into());
+        self.win.set_list_items(ModelRc::new(VecModel::from(items)));
+        self.win.set_list_key("invite".into());
+        self.win.set_list_open(true);
+    }
+
+    fn peer_action(self: &Rc<Self>, app: &Rc<App>, action: &str) {
+        match action {
+            "profile" => {
+                if let Some(other) = self.room(app).and_then(|r| r.other_member(&app.me_id()).and_then(|m| m.id.clone())) {
+                    let u = app.user(&other);
+                    if let Some(u) = u {
+                        let mut items: Vec<SharedString> = vec![format!("@{}", u.username.clone().unwrap_or_default()).into()];
+                        if let Some(m) = u.status_message.clone().filter(|m| !m.is_empty()) {
+                            items.push(m.into());
+                        }
+                        self.win.set_list_title(u.name().into());
+                        self.win.set_list_items(ModelRc::new(VecModel::from(items)));
+                        self.win.set_list_key("profile".into());
+                        self.win.set_list_open(true);
+                    }
+                }
+            }
+            "mute" => {
+                if let Some(s) = app.session() {
+                    let room = self.room_id.clone();
+                    let muted = self.room(app).map(|r| r.is_muted(chrono::Utc::now().timestamp_millis())).unwrap_or(false);
+                    tokio::spawn(async move {
+                        let _ = s.api().set_room_muted(&room, if muted { None } else { Some(i64::MAX / 2) }).await;
+                    });
+                }
+            }
+            "clear" => {
+                self.win.set_ask_title("Clear this chat's history on this computer?".into());
+                self.win.set_ask_confirm("Clear".into());
+                self.win.set_ask_key("clear".into());
+                self.win.set_ask_open(true);
+            }
+            "leave" => {
+                self.win.set_ask_title("Leave this group?".into());
+                self.win.set_ask_confirm("Leave".into());
+                self.win.set_ask_key("leave".into());
+                self.win.set_ask_open(true);
+            }
+            "block" => {
+                if self.win.get_blocked() {
+                    if let (Some(s), Some(other)) = (app.session(), self.room(app).and_then(|r| r.other_member(&app.me_id()).and_then(|m| m.id.clone()))) {
+                        tokio::spawn(async move {
+                            let _ = s.api().unblock(&other).await;
+                            ui(|app| app.reload_everything());
+                        });
+                    }
+                } else {
+                    self.win.set_ask_title("Block this contact?".into());
+                    self.win.set_ask_confirm("Block".into());
+                    self.win.set_ask_key("block".into());
+                    self.win.set_ask_open(true);
+                }
+            }
+            "settings" => {
+                let name = self.room(app).map(|r| r.title(&app.me_id())).unwrap_or_default();
+                app.prompt(&format!("rename:{}", self.room_id), "Rename group", "", "Group name", &name, "Save");
+            }
+            _ => {}
+        }
+    }
+
+    fn open_attachment(&self, app: &App, i: usize, j: usize, save: bool) {
+        let Some(id) = self.message_id(i) else { return };
+        let Some(m) = self.message(&id) else { return };
+        let Some(a) = m.attachments.and_then(|v| v.get(j).cloned()) else { return };
+        open_file(app, &self.room_id, a, save);
+    }
+
+    pub fn start_call(self: &Rc<Self>, app: &Rc<App>) {
+        crate::calls::start(app, &self.room_id);
+    }
+}
+
+/// Downloads an attachment and opens it with the system app (or asks where to save it).
+fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
+    let Some(s) = app.session() else { return };
+    let room = room_id.to_string();
+    tokio::spawn(async move {
+        let name = a.filename.clone().unwrap_or_else(|| "file".into());
+        let Ok(Some(bytes)) = s.download_attachment(&room, &a).await else { return };
+        let path = if save {
+            match rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
+                Some(f) => f.path().to_path_buf(),
+                None => return,
+            }
+        } else {
+            let dir = hearth_core::store::data_dir().join("downloads");
+            let _ = std::fs::create_dir_all(&dir);
+            dir.join(&name)
+        };
+        if std::fs::write(&path, bytes).is_ok() && !save {
+            let _ = open::that_detached(path);
+        }
+    });
+}
+
+pub fn status_word(s: Option<&str>) -> &'static str {
+    match s {
+        Some("online") => "online",
+        Some("busy") => "busy",
+        Some("away") => "away",
+        _ => "offline",
+    }
+}

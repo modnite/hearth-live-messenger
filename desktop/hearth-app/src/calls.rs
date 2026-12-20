@@ -1,0 +1,552 @@
+//! The call window and its native media (hearth-call: LiveKit's Rust SDK with WebRTC's own audio
+//! device module). One call at a time. A call stays open while anyone is in it.
+use crate::app::{friendly, ui, App};
+use crate::pictures::{letter, name_colour};
+use crate::*;
+use hearth_call::{CallEngine, CallEvent, CallParticipant, Connection};
+use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+pub struct CallCtl {
+    pub win: CallWindow,
+    pub room_id: String,
+    engine: CallEngine,
+    tiles: Rc<VecModel<CallTile>>,
+    parts: RefCell<Vec<CallParticipant>>,
+    joined: Cell<bool>,
+    joining: Cell<bool>,
+    started: Cell<Option<Instant>>,
+    serials: RefCell<HashMap<String, u64>>,
+    timers: RefCell<Vec<slint::Timer>>,
+    reconnecting: Cell<bool>,
+    last_report: Cell<Option<Instant>>,
+    closed: Cell<bool>,
+}
+
+impl CallCtl {
+    pub fn joined(&self) -> bool {
+        self.joined.get() || self.joining.get()
+    }
+
+    fn new(app: &Rc<App>, room_id: &str) -> anyhow::Result<Rc<CallCtl>> {
+        let win = CallWindow::new()?;
+        let title = app
+            .session()
+            .and_then(|s| s.room(room_id))
+            .map(|r| r.title(&app.me_id()))
+            .unwrap_or_else(|| "Call".into());
+        win.set_call_title(title.into());
+        let tiles = Rc::new(VecModel::<CallTile>::default());
+        win.set_tiles(ModelRc::from(tiles.clone()));
+        let engine = CallEngine::new();
+        {
+            let p = app.prefs.borrow();
+            engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
+        }
+        let ctl = Rc::new(CallCtl {
+            win,
+            room_id: room_id.to_string(),
+            engine,
+            tiles,
+            parts: RefCell::new(vec![]),
+            joined: Cell::new(false),
+            joining: Cell::new(false),
+            started: Cell::new(None),
+            serials: RefCell::new(HashMap::new()),
+            timers: RefCell::new(vec![]),
+            reconnecting: Cell::new(false),
+            last_report: Cell::new(None),
+            closed: Cell::new(false),
+        });
+        ctl.wire(app);
+        ctl.listen();
+        ctl.fill_devices();
+        // pictures ~30 times a second, the clock and the 10 s state report once a second
+        let w = Rc::downgrade(&ctl);
+        let frames = slint::Timer::default();
+        frames.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+            if let Some(c) = w.upgrade() {
+                c.pull_pictures();
+            }
+        });
+        let w = Rc::downgrade(&ctl);
+        let a = Rc::downgrade(app);
+        let clock = slint::Timer::default();
+        clock.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                c.tick(&app);
+            }
+        });
+        ctl.timers.borrow_mut().extend([frames, clock]);
+        *app.call.borrow_mut() = Some(ctl.clone());
+        app.apply_look();
+        ctl.win.show()?;
+        Ok(ctl)
+    }
+
+    fn wire(self: &Rc<Self>, app: &Rc<App>) {
+        let w = Rc::downgrade(self);
+        let a = Rc::downgrade(app);
+        macro_rules! on {
+            ($method:ident, |$c:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
+                let w = w.clone();
+                let a = a.clone();
+                self.win.$method(move |$($arg),*| {
+                    if let (Some($c), Some($app)) = (w.upgrade(), a.upgrade()) {
+                        $body
+                    }
+                });
+            }};
+        }
+        on!(on_toggle_mic, |c, app| {
+            let on = !c.win.get_mic_on();
+            c.win.set_mic_on(on);
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_mic(on).await });
+            c.report(&app);
+        });
+        on!(on_toggle_camera, |c, app| {
+            let on = !c.win.get_camera_on();
+            c.win.set_camera_on(on);
+            c.win.set_camera_busy(true);
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_camera(on).await });
+            c.report(&app);
+        });
+        on!(on_toggle_full, |c, app| {
+            let _ = &app;
+            let full = !c.win.get_full();
+            c.win.set_full(full);
+            c.win.window().set_fullscreen(full);
+        });
+        on!(on_leave, |c, app| c.leave(&app));
+        on!(on_answer, |c, app| c.answer(&app));
+        on!(on_decline, |c, app| c.decline(&app));
+        on!(on_show_large, |c, app, i| {
+            let _ = &app;
+            c.win.set_focus_index(i);
+            c.win.set_focus_layout(true);
+        });
+        on!(on_mute_for_me, |c, app, i| {
+            let _ = &app;
+            if let Some(t) = c.tiles.row_data(i as usize) {
+                c.engine.set_muted_for_me(&t.id, !t.muted_for_me);
+            }
+        });
+        on!(on_pick_device, |c, app, kind, i| c.pick_device(&app, &kind, i as usize));
+        let a = a.clone();
+        let w = w.clone();
+        self.win.window().on_close_requested(move || {
+            if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                if c.win.get_ringing_in() && !c.joined() {
+                    c.decline(&app);
+                } else {
+                    c.leave(&app);
+                }
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    fn listen(&self) {
+        let mut rx = self.engine.subscribe();
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        let room = room.clone();
+                        ui(move |app| {
+                            let ctl = app.call.borrow().clone();
+                            if let Some(c) = ctl.filter(|c| c.room_id == room) {
+                                c.on_engine(app, ev);
+                            }
+                        });
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    fn on_engine(self: &Rc<Self>, app: &Rc<App>, ev: CallEvent) {
+        match ev {
+            CallEvent::Joined { .. } => {
+                self.joined.set(true);
+                self.joining.set(false);
+                self.win.set_connected(true);
+                self.win.set_notice(SharedString::new());
+                if self.started.get().is_none() {
+                    self.started.set(Some(Instant::now()));
+                }
+                if let Some(s) = app.session() {
+                    let room = self.room_id.clone();
+                    let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
+                    tokio::spawn(async move {
+                        let _ = s.call_join(&room).await;
+                        let _ = s.call_state(&room, mic, cam).await;
+                    });
+                }
+                self.update_conv(app);
+            }
+            CallEvent::Left { reason } => {
+                if reason != "left" {
+                    self.close(app);
+                }
+            }
+            CallEvent::Participants(list) => {
+                *self.parts.borrow_mut() = list;
+                self.refresh_tiles(app);
+            }
+            CallEvent::Failed(msg) => {
+                self.win.set_camera_busy(false);
+                self.win.set_notice(msg.into());
+                let w = Rc::downgrade(self);
+                slint::Timer::single_shot(Duration::from_secs(6), move || {
+                    if let Some(c) = w.upgrade() {
+                        c.win.set_notice(SharedString::new());
+                    }
+                });
+            }
+            CallEvent::Local(m) => {
+                self.win.set_mic_on(m.mic);
+                self.win.set_camera_on(m.cam);
+                self.win.set_camera_busy(false);
+                self.report(app);
+            }
+            CallEvent::Connection(c) => {
+                self.reconnecting.set(matches!(c, Connection::Reconnecting));
+                self.tick(app);
+            }
+            CallEvent::RejoinNeeded(_) => {
+                self.reconnecting.set(true);
+                self.connect(app);
+            }
+            CallEvent::Replaced => {
+                self.win.set_notice("You joined this call from another device.".into());
+                self.close_after(app, 2);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn refresh_tiles(&self, app: &App) {
+        let parts = self.parts.borrow();
+        let me = app.account.borrow().as_ref().and_then(|a| a.me());
+        let tiles: Vec<CallTile> = parts
+            .iter()
+            .map(|p| {
+                let user = if p.is_local { me.clone() } else { app.user(&p.user_id) };
+                let name = user.as_ref().map(|u| u.name().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.clone());
+                let pic = app.avatar(user.as_ref().and_then(|u| u.avatar.as_deref()));
+                let old = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).find(|t| t.id == p.id.as_str());
+                CallTile {
+                    id: p.id.clone().into(),
+                    name: if p.is_local { "You".into() } else { name.clone().into() },
+                    letter: letter(&name).into(),
+                    fill: name_colour(&name, user.as_ref().and_then(|u| u.avatar_color.as_deref())),
+                    has_picture: pic.is_some(),
+                    picture: pic.map(|p| p.0).unwrap_or_default(),
+                    has_video: p.has_video && old.as_ref().map(|t| t.has_video).unwrap_or(false),
+                    video: old.map(|t| t.video).unwrap_or_default(),
+                    mic_on: p.mic_on,
+                    speaking: p.speaking,
+                    muted_for_me: p.muted_for_me,
+                    is_local: p.is_local,
+                }
+            })
+            .collect();
+        drop(parts);
+        if tiles.len() == self.tiles.row_count() {
+            for (i, t) in tiles.into_iter().enumerate() {
+                self.tiles.set_row_data(i, t);
+            }
+        } else {
+            self.tiles.set_vec(tiles);
+        }
+        if self.win.get_focus_index() as usize >= self.tiles.row_count() {
+            self.win.set_focus_index(0);
+        }
+        self.tick(app);
+    }
+
+    fn pull_pictures(&self) {
+        for i in 0..self.tiles.row_count() {
+            let Some(mut t) = self.tiles.row_data(i) else { continue };
+            let want = self.parts.borrow().iter().any(|p| p.id == t.id.as_str() && p.has_video);
+            if !want {
+                if t.has_video {
+                    t.has_video = false;
+                    self.tiles.set_row_data(i, t);
+                }
+                continue;
+            }
+            let Some(pic) = self.engine.picture(&t.id) else { continue };
+            let seen = self.serials.borrow().get(t.id.as_str()).copied();
+            if seen == Some(pic.serial) {
+                continue;
+            }
+            self.serials.borrow_mut().insert(t.id.to_string(), pic.serial);
+            let buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
+            t.video = slint::Image::from_rgba8(buf);
+            t.has_video = true;
+            self.tiles.set_row_data(i, t);
+        }
+    }
+
+    fn tick(&self, app: &App) {
+        if self.win.get_ringing_in() {
+            return;
+        }
+        let line = if self.reconnecting.get() {
+            "Reconnecting".to_string()
+        } else if !self.joined.get() {
+            if self.joining.get() { "Connecting".into() } else { "Calling".into() }
+        } else {
+            let n = self.parts.borrow().len().max(1);
+            let secs = self.started.get().map(|s| s.elapsed().as_secs()).unwrap_or(0);
+            let time = if secs >= 3600 { format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60) } else { format!("{}:{:02}", secs / 60, secs % 60) };
+            format!("{n} connected · {time}")
+        };
+        self.win.set_state_line(line.into());
+        self.win.set_connected(self.joined.get() && !self.reconnecting.get());
+        if self.joined.get() && self.last_report.get().map(|t| t.elapsed().as_secs() >= 10).unwrap_or(true) {
+            self.report(app);
+        }
+    }
+
+    /// Tells the server my mic and camera (every 10 s and on every change).
+    fn report(&self, app: &App) {
+        if !self.joined.get() {
+            return;
+        }
+        self.last_report.set(Some(Instant::now()));
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
+        tokio::spawn(async move {
+            let _ = s.call_state(&room, mic, cam).await;
+        });
+    }
+
+    fn fill_devices(&self) {
+        let mics = self.engine.microphones();
+        let speakers = self.engine.speakers();
+        let cams = CallEngine::cameras();
+        let names = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> { ModelRc::new(VecModel::from(v.iter().map(|d| SharedString::from(d.name.as_str())).collect::<Vec<_>>())) };
+        self.win.set_mics(names(&mics));
+        self.win.set_speakers(names(&speakers));
+        self.win.set_cameras(names(&cams));
+        self.win.set_mic_index(0);
+        self.win.set_speaker_index(0);
+        self.win.set_camera_index(0);
+    }
+
+    fn pick_device(&self, app: &App, kind: &str, i: usize) {
+        let mut p = app.prefs.borrow_mut();
+        match kind {
+            "mic" => {
+                if let Some(d) = self.engine.microphones().get(i) {
+                    p.mic = Some(d.id.clone());
+                    self.win.set_mic_index(i as i32);
+                }
+            }
+            "speaker" => {
+                if let Some(d) = self.engine.speakers().get(i) {
+                    p.speaker = Some(d.id.clone());
+                    self.win.set_speaker_index(i as i32);
+                }
+            }
+            _ => {
+                if let Some(d) = CallEngine::cameras().get(i) {
+                    p.camera = Some(d.id.clone());
+                    self.win.set_camera_index(i as i32);
+                }
+            }
+        }
+        self.engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
+        p.save();
+    }
+
+    /// Fetch a token and join the media room (also used to rejoin with a fresh token).
+    fn connect(self: &Rc<Self>, app: &App) {
+        let Some(s) = app.session() else { return };
+        self.joining.set(true);
+        self.tick(app);
+        let engine = self.engine.clone();
+        let room = self.room_id.clone();
+        let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
+        tokio::spawn(async move {
+            let r = match s.call_token(&room).await {
+                Ok(t) => {
+                    let url = t.url.unwrap_or_default();
+                    let token = t.token.unwrap_or_default();
+                    engine.join(&url, &token, mic, cam).await
+                }
+                Err(e) => Err(friendly(&e)),
+            };
+            if let Err(msg) = r {
+                ui(move |app| {
+                    if let Some(c) = app.call.borrow().clone().filter(|c| c.room_id == room) {
+                        c.joining.set(false);
+                        c.win.set_notice(format!("Could not connect the call: {msg}").into());
+                        c.tick(app);
+                    }
+                });
+            }
+        });
+    }
+
+    fn answer(self: &Rc<Self>, app: &Rc<App>) {
+        self.win.set_ringing_in(false);
+        if let Some(s) = app.session() {
+            let room = self.room_id.clone();
+            tokio::spawn(async move {
+                let _ = s.call_accept(&room).await;
+            });
+        }
+        self.connect(app);
+    }
+
+    fn decline(self: &Rc<Self>, app: &Rc<App>) {
+        if let Some(s) = app.session() {
+            let room = self.room_id.clone();
+            tokio::spawn(async move {
+                let _ = s.call_decline(&room).await;
+            });
+        }
+        self.close(app);
+    }
+
+    /// Leave the call. The call itself stays open for whoever is still in it.
+    pub fn leave(self: &Rc<Self>, app: &Rc<App>) {
+        if let Some(s) = app.session() {
+            let room = self.room_id.clone();
+            let engine = self.engine.clone();
+            tokio::spawn(async move {
+                engine.leave().await;
+                let _ = s.call_leave(&room).await;
+            });
+        }
+        self.close(app);
+    }
+
+    /// Leave without the UI (the app is closing).
+    pub fn leave_now(&self) {
+        let engine = self.engine.clone();
+        let _ = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build();
+            if let Ok(rt) = rt {
+                rt.block_on(async { tokio::time::timeout(Duration::from_secs(3), engine.leave()).await.ok() });
+            }
+        })
+        .join();
+    }
+
+    fn close_after(self: &Rc<Self>, app: &Rc<App>, secs: u64) {
+        let w = Rc::downgrade(self);
+        let a = Rc::downgrade(app);
+        slint::Timer::single_shot(Duration::from_secs(secs), move || {
+            if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                c.close(&app);
+            }
+        });
+    }
+
+    fn close(self: &Rc<Self>, app: &Rc<App>) {
+        if self.closed.replace(true) {
+            return;
+        }
+        self.timers.borrow_mut().clear();
+        let e = self.engine.clone();
+        tokio::spawn(async move { e.leave().await });
+        let _ = self.win.hide();
+        let mine = app.call.borrow().as_ref().map(|c| Rc::ptr_eq(c, self)).unwrap_or(false);
+        if mine {
+            *app.call.borrow_mut() = None;
+        }
+        self.update_conv(app);
+    }
+
+    fn update_conv(&self, app: &App) {
+        if let Some(c) = app.convs.borrow().get(&self.room_id).cloned() {
+            c.call_changed(app);
+        }
+    }
+
+    pub fn server_state(self: &Rc<Self>, app: &Rc<App>, c: &hearth_core::models::CallState) {
+        if c.room_id.as_deref() != Some(self.room_id.as_str()) {
+            return;
+        }
+        // An incoming ring that nobody answered here and that has stopped on the server.
+        if self.win.get_ringing_in() && !self.joined() && !c.ringing && c.participants.as_ref().map(|p| p.is_empty()).unwrap_or(true) {
+            self.close(app);
+        }
+    }
+}
+
+/// The Call button: join the call going on in this chat, or start one.
+pub fn start(app: &Rc<App>, room_id: &str) {
+    if let Some(c) = app.call.borrow().clone() {
+        if c.room_id == room_id {
+            let _ = c.win.show();
+            return;
+        }
+        // one call at a time: leave the other one first
+        c.leave(app);
+    }
+    let live = app
+        .session()
+        .map(|s| s.active_calls().iter().any(|c| c.room_id.as_deref() == Some(room_id) && c.participants.as_ref().map(|p| !p.is_empty()).unwrap_or(false)))
+        .unwrap_or(false);
+    let Ok(ctl) = CallCtl::new(app, room_id) else { return };
+    ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
+    if !live {
+        if let Some(s) = app.session() {
+            let room = room_id.to_string();
+            tokio::spawn(async move {
+                let _ = s.call_start(&room).await;
+            });
+        }
+    }
+    ctl.connect(app);
+}
+
+/// Join the call going on in a chat.
+pub fn join(app: &Rc<App>, room_id: &str, _answering: bool) {
+    start(app, room_id);
+}
+
+pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
+    if let Some(c) = app.call.borrow().clone() {
+        if c.room_id == room_id {
+            return;
+        }
+        if c.joined() {
+            // already in another call: leave the ring on the other chat's strip
+            if let Some(conv) = app.convs.borrow().get(room_id).cloned() {
+                conv.call_changed(app);
+            }
+            return;
+        }
+    }
+    let Ok(ctl) = CallCtl::new(app, room_id) else { return };
+    ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
+    ctl.win.set_ringing_in(true);
+    ctl.win.set_ringing_line(format!("{from} is calling").into());
+    ctl.win.set_state_line("Ringing".into());
+    crate::notify::call(from);
+}
+
+pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
+    let c = app.call.borrow().clone();
+    if let Some(c) = c.filter(|c| c.room_id == room_id) {
+        if c.win.get_ringing_in() && !c.joined() {
+            c.close(app);
+        }
+    }
+}

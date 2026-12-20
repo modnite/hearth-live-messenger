@@ -1,0 +1,412 @@
+// The call window: always night sky. Tiles with video or the person's tile, a round dock:
+// camera, mic, layout, people, fullscreen, Leave.
+import { H, T } from "theme.slint";
+import { G, Glyph, FramedTile, HearthSpinner } from "parts.slint";
+
+export struct CallTile {
+    id: string,
+    name: string,
+    letter: string,
+    fill: color,
+    picture: image,
+    has-picture: bool,
+    video: image,
+    has-video: bool,
+    mic-on: bool,
+    speaking: bool,
+    muted-for-me: bool,
+    is-local: bool,
+}
+
+component DockButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 46px;
+    height: 46px;
+    border-radius: 23px;
+    background: on ? (ta.has-hover ? #63b6e4 : #4aa8dc) : (ta.has-hover ? #364a5a : T.call-button);
+    opacity: enabled ? 1 : 0.45;
+    Glyph { data: root.glyph; size: 21px; colour: white; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Tile inherits Rectangle {
+    in property <CallTile> t;
+    in property <bool> small: false;
+    callback clicked();
+    callback double-clicked();
+    border-radius: 12px;
+    background: T.call-tile;
+    clip: true;
+    border-width: t.speaking ? 2px : 0;
+    border-color: #4cc04c;
+    if t.has-video: Image {
+        width: parent.width;
+        height: parent.height;
+        source: t.video;
+        image-fit: contain;
+    }
+    if !t.has-video: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            FramedTile {
+                size: min(root.width, root.height) * (root.small ? 0.42 : 0.36);
+                letter: t.letter;
+                fill: t.fill;
+                picture: t.picture;
+                has-picture: t.has-picture;
+                status: "";
+            }
+        }
+    }
+    // name pill
+    Rectangle {
+        x: root.t.has-video ? 8px : (root.width - self.width) / 2;
+        y: root.t.has-video ? root.height - self.height - 8px : root.height / 2 + min(root.width, root.height) * (root.small ? 0.21 : 0.18) + 14px;
+        height: 24px;
+        width: pill.preferred-width + 20px;
+        border-radius: 12px;
+        background: #0b1620cc;
+        pill := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 5px;
+            alignment: center;
+            if !t.mic-on || t.muted-for-me: Glyph { y: 5px; data: G.mic-off; size: 13px; colour: #e8a0a0; }
+            Text { text: t.name; color: T.call-text; font-size: T.body; vertical-alignment: center; overflow: elide; max-width: root.width - 60px; }
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+    }
+}
+
+export component CallWindow inherits Window {
+    in-out property <string> call-title;
+    in-out property <string> state-line: "Connecting";   // "Calling", "2 connected · 1:23", "Reconnecting"
+    in-out property <bool> connected: false;
+    in-out property <bool> ringing-in: false;            // someone is calling me
+    in-out property <string> ringing-line;
+    in-out property <[CallTile]> tiles;
+    in-out property <bool> mic-on: true;
+    in-out property <bool> camera-on: false;
+    in-out property <bool> camera-busy: false;
+    in-out property <bool> focus-layout: false;
+    in-out property <int> focus-index: 0;
+    in-out property <string> notice;
+    in-out property <bool> full: false;
+    in-out property <[string]> mics;
+    in-out property <[string]> speakers;
+    in-out property <[string]> cameras;
+    in-out property <int> mic-index;
+    in-out property <int> speaker-index;
+    in-out property <int> camera-index;
+    property <bool> people-open: false;
+    property <bool> devices-open: false;
+    property <int> person-menu: -1;
+    callback toggle-mic();
+    callback toggle-camera();
+    callback toggle-full();
+    callback leave();
+    callback answer();
+    callback decline();
+    callback show-large(int);
+    callback mute-for-me(int);
+    callback pick-device(string, int);   // "mic" / "speaker" / "camera", index
+
+    title: call-title + " - Call";
+    preferred-width: 746px;
+    preferred-height: 520px;
+    min-width: 420px;
+    min-height: 340px;
+    background: @linear-gradient(160deg, #13293a 0%, #0b1620 60%, #0d1b26 100%);
+    default-font-family: T.font;
+    default-font-size: T.body;
+    icon: @image-url("icons/hearth.png");
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape && root.full) { root.toggle-full(); return accept; }
+            if (e.text == "m" && e.modifiers.control) { root.toggle-mic(); return accept; }
+            reject
+        }
+    }
+
+    // header
+    VerticalLayout {
+        x: 18px;
+        y: 14px;
+        width: root.width - 36px;
+        height: self.preferred-height;
+        spacing: 2px;
+        Text { text: root.call-title; font-size: 17px; font-weight: 700; color: T.call-text; overflow: elide; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if root.connected: VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #3fb53f; } }
+            if !root.connected && !root.ringing-in: HearthSpinner { size: 13px; colour: T.call-soft; }
+            Text { text: root.state-line; color: T.call-soft; font-size: T.body; }
+        }
+    }
+
+    if root.notice != "": Rectangle {
+        y: 64px;
+        x: (root.width - self.width) / 2;
+        height: 34px;
+        width: nl.preferred-width + 34px;
+        border-radius: 17px;
+        background: #263746e6;
+        border-width: 1px;
+        border-color: #3a4d5d;
+        nl := Text { text: root.notice; color: T.call-text; font-size: T.body; }
+    }
+
+    // stage
+    property <length> stage-x: 16px;
+    property <length> stage-y: 76px;
+    property <length> stage-w: root.width - 32px;
+    property <length> stage-h: root.height - 76px - 96px;
+    property <int> n: root.tiles.length;
+    property <int> cols: n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+    property <int> rows: ceil(n / cols);
+    property <length> gap: 10px;
+
+    if !root.focus-layout: Rectangle {
+        x: stage-x;
+        y: stage-y;
+        width: stage-w;
+        height: stage-h;
+        property <length> cw: (self.width - (root.cols - 1) * root.gap) / root.cols;
+        property <length> ch: (self.height - (root.rows - 1) * root.gap) / max(1, root.rows);
+        // a single tile stays a modest card, centred
+        property <length> tw: root.n == 1 ? min(cw, 420px) : cw;
+        property <length> th: root.n == 1 ? min(ch, 300px) : min(ch, cw * 0.75);
+        for t[i] in root.tiles: Tile {
+            t: t;
+            small: root.n > 4;
+            x: root.n == 1 ? (parent.width - parent.tw) / 2 : mod(i, root.cols) * (parent.cw + root.gap);
+            y: (parent.height - (root.rows * parent.th + (root.rows - 1) * root.gap)) / 2 + floor(i / root.cols) * (parent.th + root.gap);
+            width: parent.tw;
+            height: parent.th;
+            double-clicked => { root.show-large(i); }
+        }
+    }
+    if root.focus-layout && root.n > 0: Rectangle {
+        x: stage-x;
+        y: stage-y;
+        width: stage-w;
+        height: stage-h;
+        property <length> strip-w: root.n > 1 ? min(180px, self.width * 0.24) : 0;
+        Tile {
+            t: root.tiles[min(root.focus-index, root.n - 1)];
+            x: 0;
+            y: 0;
+            width: parent.width - parent.strip-w - (root.n > 1 ? root.gap : 0);
+            height: parent.height;
+            double-clicked => { root.focus-layout = false; }
+        }
+        for t[i] in root.tiles: Tile {
+            visible: i != root.focus-index;
+            t: t;
+            small: true;
+            x: parent.width - parent.strip-w;
+            y: (i < root.focus-index ? i : i - 1) * (parent.strip-w * 0.62 + root.gap);
+            width: parent.strip-w;
+            height: parent.strip-w * 0.62;
+            clicked => { root.show-large(i); }
+        }
+    }
+
+    // ringing: Answer / Decline
+    if root.ringing-in: Rectangle {
+        background: #0b1620d9;
+        TouchArea { }
+        VerticalLayout {
+            alignment: center;
+            spacing: 18px;
+            Text { text: root.ringing-line; color: T.call-text; font-size: 18px; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 18px;
+                Rectangle {
+                    width: 150px;
+                    height: 46px;
+                    border-radius: 23px;
+                    background: ata.has-hover ? #4fc35a : #3fb53f;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Glyph { y: 13px; data: G.phone; size: 20px; colour: white; }
+                        Text { text: "Answer"; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    ata := TouchArea { mouse-cursor: pointer; clicked => { root.answer(); } }
+                }
+                Rectangle {
+                    width: 150px;
+                    height: 46px;
+                    border-radius: 23px;
+                    background: dta.has-hover ? #e4564c : T.leave;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Glyph { y: 13px; data: G.hang-up; size: 20px; colour: white; }
+                        Text { text: "Decline"; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    dta := TouchArea { mouse-cursor: pointer; clicked => { root.decline(); } }
+                }
+            }
+        }
+    }
+
+    // dock
+    if !root.ringing-in: Rectangle {
+        y: root.height - self.height - 16px;
+        x: (root.width - self.width) / 2;
+        height: 64px;
+        width: dock.preferred-width;
+        border-radius: 32px;
+        background: #0e1c26cc;
+        border-width: 1px;
+        border-color: #2a3a48;
+        dock := HorizontalLayout {
+            padding: 9px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            DockButton { glyph: root.camera-on ? G.camera : G.camera-off; on: root.camera-on; enabled: !root.camera-busy; clicked => { root.toggle-camera(); } }
+            DockButton { glyph: root.mic-on ? G.mic : G.mic-off; on: root.mic-on; clicked => { root.toggle-mic(); } }
+            DockButton { glyph: root.focus-layout ? G.grid : G.focus; clicked => { root.focus-layout = !root.focus-layout; } }
+            DockButton { glyph: G.group; on: root.people-open; clicked => { root.people-open = !root.people-open; root.devices-open = false; } }
+            DockButton { glyph: G.tune; on: root.devices-open; clicked => { root.devices-open = !root.devices-open; root.people-open = false; } }
+            DockButton { glyph: G.fullscreen; on: root.full; clicked => { root.toggle-full(); } }
+            Rectangle { width: 1px; background: #2f4150; }
+            Rectangle {
+                width: 118px;
+                height: 46px;
+                border-radius: 23px;
+                background: lta.has-hover ? #e4564c : T.leave;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Glyph { y: 13px; data: G.hang-up; size: 20px; colour: white; }
+                    Text { text: "Leave"; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; }
+                }
+                lta := TouchArea { mouse-cursor: pointer; clicked => { root.leave(); } }
+            }
+        }
+    }
+
+    // people panel
+    if root.people-open || root.devices-open || root.person-menu >= 0: TouchArea {
+        clicked => { root.people-open = false; root.devices-open = false; root.person-menu = -1; }
+    }
+    if root.people-open: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 92px;
+        width: 260px;
+        height: min(root.height - 180px, plist.preferred-height);
+        border-radius: 12px;
+        background: #16242ff2;
+        border-width: 1px;
+        border-color: #2f4150;
+        clip: true;
+        TouchArea { }
+        plist := VerticalLayout {
+            padding: 6px;
+            for t[i] in root.tiles: Rectangle {
+                height: 36px;
+                border-radius: 7px;
+                background: pta.has-hover ? #ffffff14 : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 9px;
+                    VerticalLayout { alignment: center; FramedTile { size: 20px; letter: t.letter; fill: t.fill; picture: t.picture; has-picture: t.has-picture; status: ""; } }
+                    Text { text: t.name + (t.is-local ? " (you)" : ""); color: T.call-text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    if !t.mic-on || t.muted-for-me: Glyph { y: 11px; data: G.mic-off; size: 14px; colour: #e8a0a0; }
+                    if t.speaking: Glyph { y: 11px; data: G.speaking; size: 14px; colour: #4cc04c; }
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.person-menu = i; }
+                }
+            }
+        }
+    }
+    if root.person-menu >= 0: Rectangle {
+        x: (root.width - 260px) / 2 + 120px;
+        y: root.height - 92px - 60px;
+        width: 170px;
+        height: pm.preferred-height;
+        border-radius: 9px;
+        background: #1d2e3b;
+        border-width: 1px;
+        border-color: #3a4d5d;
+        pm := VerticalLayout {
+            padding: 4px;
+            Rectangle {
+                height: 30px;
+                border-radius: 6px;
+                background: s1.has-hover ? #ffffff14 : transparent;
+                Text { x: 10px; text: "Show large"; color: T.call-text; vertical-alignment: center; height: parent.height; }
+                s1 := TouchArea { clicked => { root.show-large(root.person-menu); root.person-menu = -1; root.people-open = false; } }
+            }
+            if !root.tiles[root.person-menu].is-local: Rectangle {
+                height: 30px;
+                border-radius: 6px;
+                background: s2.has-hover ? #ffffff14 : transparent;
+                Text { x: 10px; text: root.tiles[root.person-menu].muted-for-me ? "Unmute for me" : "Mute for me"; color: T.call-text; vertical-alignment: center; height: parent.height; }
+                s2 := TouchArea { clicked => { root.mute-for-me(root.person-menu); root.person-menu = -1; } }
+            }
+        }
+    }
+
+    // devices panel
+    if root.devices-open: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 92px;
+        width: 300px;
+        height: dl.preferred-height;
+        border-radius: 12px;
+        background: #16242ff2;
+        border-width: 1px;
+        border-color: #2f4150;
+        TouchArea { }
+        dl := VerticalLayout {
+            padding: 10px;
+            spacing: 2px;
+            Text { text: "Microphone"; color: T.call-soft; font-size: T.tiny; }
+            for d[i] in root.mics: Rectangle {
+                height: 26px;
+                border-radius: 6px;
+                background: i == root.mic-index ? #4aa8dc40 : m1.has-hover ? #ffffff14 : transparent;
+                Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; vertical-alignment: center; height: parent.height; overflow: elide; }
+                m1 := TouchArea { clicked => { root.pick-device("mic", i); } }
+            }
+            Rectangle { height: 6px; }
+            Text { text: "Speaker"; color: T.call-soft; font-size: T.tiny; }
+            for d[i] in root.speakers: Rectangle {
+                height: 26px;
+                border-radius: 6px;
+                background: i == root.speaker-index ? #4aa8dc40 : m2.has-hover ? #ffffff14 : transparent;
+                Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; vertical-alignment: center; height: parent.height; overflow: elide; }
+                m2 := TouchArea { clicked => { root.pick-device("speaker", i); } }
+            }
+            Rectangle { height: 6px; }
+            Text { text: "Camera"; color: T.call-soft; font-size: T.tiny; }
+            for d[i] in root.cameras: Rectangle {
+                height: 26px;
+                border-radius: 6px;
+                background: i == root.camera-index ? #4aa8dc40 : m3.has-hover ? #ffffff14 : transparent;
+                Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; vertical-alignment: center; height: parent.height; overflow: elide; }
+                m3 := TouchArea { clicked => { root.pick-device("camera", i); } }
+            }
+        }
+    }
+}

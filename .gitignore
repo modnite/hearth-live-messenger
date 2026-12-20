@@ -44,3 +44,6 @@ linux/dist/
 *.tar.gz
 *.tgz
 TestResults/
+
+# Rust desktop app
+desktop/target/

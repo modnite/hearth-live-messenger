@@ -1,0 +1,217 @@
+// Options: page list on the left (Ember's page names), one card of rows on the right.
+import { H, T } from "theme.slint";
+import { G, Glyph, PillButton, PillKind, WordButton, Row, SearchPill, HearthField, HearthSwitch, FramedTile, HScroll,
+         HearthSpinner, HearthProgress } from "parts.slint";
+
+export struct SettingItem {
+    kind: string,        // title, switch, choice, value, action, field, password, swatches, picture, progress, line
+    key: string,
+    label: string,
+    value: string,       // value text, field text, or button word
+    on: bool,
+    options: [string],   // choice pills / swatch colours as "#rrggbb"
+    selected: int,
+    danger: bool,
+    picture: image,
+    has-picture: bool,
+    progress: float,
+}
+
+export component OptionsWindow inherits Window {
+    in-out property <[string]> pages: ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
+    in-out property <int> page: 0;
+    in-out property <[SettingItem]> items;
+    in-out property <string> status;
+    in-out property <bool> busy: false;
+    in-out property <string> letter;
+    in-out property <color> fill: #6fa8d6;
+    callback page-changed(int);
+    callback search(string);
+    callback switched(string, bool);
+    callback chose(string, int);
+    callback act(string);
+    callback field-done(string, string);
+    callback done();
+
+    title: "Options";
+    preferred-width: 706px;
+    preferred-height: 560px;
+    min-width: 560px;
+    min-height: 420px;
+    background: H.surface;
+    default-font-family: T.font;
+    default-font-size: T.body;
+    icon: @image-url("icons/hearth.png");
+
+    HorizontalLayout {
+        // page list
+        Rectangle {
+            width: 196px;
+            background: H.surface;
+            Rectangle { x: parent.width - 1px; width: 1px; background: H.line; }
+            VerticalLayout {
+                padding: 10px;
+                padding-right: 9px;
+                spacing: 2px;
+                alignment: start;
+                SearchPill {
+                    hint: "Search settings";
+                    height: 34px;
+                    border-radius: 17px;
+                    edited(t) => { root.search(t); }
+                }
+                Rectangle { height: 8px; }
+                for p[i] in root.pages: Row {
+                    height: 32px;
+                    selected: i == root.page;
+                    clicked => { root.page = i; root.page-changed(i); }
+                    Text { x: 9px; text: p; color: H.text; vertical-alignment: center; height: parent.height; }
+                }
+            }
+        }
+        // page
+        Rectangle {
+            background: T.wall-wash;
+            VerticalLayout {
+                HScroll {
+                    vertical-stretch: 1;
+                    content-height: pg.preferred-height;
+                    pg := VerticalLayout {
+                        alignment: start;
+                        padding: 18px;
+                        padding-top: 14px;
+                        spacing: 10px;
+                        Text { text: root.pages[root.page]; font-size: T.title; color: H.section; }
+                        Rectangle {
+                            background: H.card;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: H.card-line;
+                            height: rows.preferred-height;
+                            rows := VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                for it[i] in root.items: Rectangle {
+                                    min-height: it.kind == "title" ? 34px : it.kind == "line" ? 1px : it.kind == "picture" ? 84px : (it.kind == "field" || it.kind == "password") ? 64px : 46px;
+                                    if i != root.items.length - 1 && it.kind != "title" && it.kind != "line": Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
+                                    if it.kind == "title": Text {
+                                        x: 0;
+                                        y: parent.height - self.height - 4px;
+                                        text: it.label;
+                                        font-size: T.section;
+                                        color: H.section;
+                                    }
+                                    if it.kind == "switch": HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                                        VerticalLayout { alignment: center; HearthSwitch { checked: it.on; enabled: !root.busy; toggled(v) => { root.switched(it.key, v); } } }
+                                    }
+                                    if it.kind == "choice": HorizontalLayout {
+                                        spacing: 6px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
+                                        for o[j] in it.options: VerticalLayout {
+                                            alignment: center;
+                                            PillButton { text: o; kind: j == it.selected ? PillKind.primary : PillKind.plain; clicked => { root.chose(it.key, j); } }
+                                        }
+                                    }
+                                    if it.kind == "swatches": HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
+                                        for o[j] in it.options: VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 26px;
+                                                height: 26px;
+                                                border-radius: 13px;
+                                                border-width: j == it.selected ? 2px : 0;
+                                                border-color: H.section;
+                                                Rectangle {
+                                                    width: 20px;
+                                                    height: 20px;
+                                                    border-radius: 10px;
+                                                    background: SwatchColour.of(o);
+                                                }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.chose(it.key, j); } }
+                                            }
+                                        }
+                                    }
+                                    if it.kind == "value": HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; }
+                                        Text { text: it.value; color: H.text-soft; vertical-alignment: center; horizontal-alignment: right; wrap: word-wrap; horizontal-stretch: 1; }
+                                    }
+                                    if it.kind == "action": HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            PillButton { text: it.value; kind: it.danger ? PillKind.danger : PillKind.plain; enabled: !root.busy; clicked => { root.act(it.key); } }
+                                        }
+                                    }
+                                    if it.kind == "link": HorizontalLayout {
+                                        alignment: start;
+                                        VerticalLayout { alignment: center; WordButton { text: it.label; link: !it.danger; danger: it.danger; clicked => { root.act(it.key); } } }
+                                    }
+                                    if it.kind == "field" || it.kind == "password": VerticalLayout {
+                                        alignment: center;
+                                        spacing: 4px;
+                                        Text { text: it.label; color: H.text-soft; font-size: T.small; }
+                                        HearthField {
+                                            text: it.value;
+                                            hint: "";
+                                            password: it.kind == "password";
+                                            accepted(t) => { root.field-done(it.key, t); }
+                                            edited(t) => { root.field-done(it.key + ":edit", t); }
+                                        }
+                                    }
+                                    if it.kind == "progress": VerticalLayout {
+                                        alignment: center;
+                                        spacing: 6px;
+                                        Text { text: it.label; color: H.text; }
+                                        HearthProgress { progress: it.progress; }
+                                    }
+                                    if it.kind == "picture": HorizontalLayout {
+                                        spacing: 14px;
+                                        alignment: start;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            FramedTile { size: 60px; letter: root.letter; fill: root.fill; picture: it.picture; has-picture: it.has-picture; status: "online"; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 6px;
+                                            PillButton { text: "Choose a picture"; clicked => { root.act("picture"); } }
+                                            if it.has-picture: WordButton { text: "Remove picture"; danger: true; clicked => { root.act("remove-picture"); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.status != "": Text { text: root.status; color: H.text-soft; font-size: T.small; wrap: word-wrap; }
+                    }
+                }
+                Rectangle {
+                    height: 46px;
+                    Rectangle { y: 0; height: 1px; background: H.line; }
+                    HorizontalLayout {
+                        padding-right: 14px;
+                        alignment: end;
+                        if root.busy: VerticalLayout { alignment: center; padding-right: 8px; HearthSpinner { size: 18px; } }
+                        VerticalLayout { alignment: center; PillButton { text: "Done"; kind: PillKind.primary; clicked => { root.done(); } } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export global SwatchColour {
+    // accent swatches, the same set as Ember
+    public pure function of(name: string) -> color {
+        name == "blue" ? #2f93c4 : name == "royal" ? #3b6fe0 : name == "teal" ? #15998a : name == "green" ? #2e9e4a
+        : name == "amber" ? #e0a00e : name == "red" ? #d93636 : name == "pink" ? #d83a78 : name == "violet" ? #7a47e0
+        : name == "graphite" ? #5e707d : #2f93c4
+    }
+}

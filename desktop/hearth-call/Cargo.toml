@@ -1,0 +1,15 @@
+[package]
+name = "hearth-call"
+description = "Native Hearth calls: LiveKit's Rust WebRTC engine, the platform's own sound devices (with WebRTC echo cancelling) and the webcam."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+livekit = { version = "0.14", features = ["rustls-tls-native-roots"] }
+tokio = { workspace = true }
+parking_lot = { workspace = true }
+log = { workspace = true }
+futures = { workspace = true }
+nokhwa = { version = "0.10", default-features = false, features = ["input-native", "output-threaded"] }
+zune-jpeg = "0.4"
