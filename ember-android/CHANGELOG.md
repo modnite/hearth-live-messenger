@@ -2,7 +2,7 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.20.4 (20 Dec)
 - Chat list menu: "Delete chat" on one-to-one chats (gone from your list and its history hidden for you only; needs server 1.3.3), "Leave group" on groups. Both ask first.
 - Contacts: Available, Busy, Away, Offline and Requests fold and unfold with a tap on their heading, remembered between launches.
 - Read ticks: ✓ and ✓✓ are one drawn mark, the two ticks tight together, the same shape as the desktop app.
