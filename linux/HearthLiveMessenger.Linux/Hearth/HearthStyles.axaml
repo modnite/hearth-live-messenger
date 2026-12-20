@@ -1,0 +1,431 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!--
+    Hearth parts for the Linux client: the same component set as Ember Android
+    (docs/HEARTH_PARTS.md there; project files design/hearth-parts.md), drawn with
+    the palette in HearthResources ("H.*" brushes). No stock-looking widget is left
+    on screen: every button is a pill, every search a pill, every field a 5 px box.
+  -->
+
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="avares://hearth-live-messenger/Assets/fonts#Selawik, Noto Color Emoji, Noto Sans, DejaVu Sans" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="Background" Value="{DynamicResource H.Surface}" />
+  </Style>
+  <Style Selector="TextBlock, SelectableTextBlock">
+    <Setter Property="FontFamily" Value="avares://hearth-live-messenger/Assets/fonts#Selawik, Noto Color Emoji, Noto Sans, DejaVu Sans" />
+  </Style>
+  <Style Selector="TemplatedControl">
+    <Setter Property="FontFamily" Value="avares://hearth-live-messenger/Assets/fonts#Selawik, Noto Color Emoji, Noto Sans, DejaVu Sans" />
+  </Style>
+  <Style Selector="SelectableTextBlock">
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource H.Selection}" />
+  </Style>
+
+  <!-- Text styles -->
+  <Style Selector="TextBlock.section">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Section}" />
+  </Style>
+  <Style Selector="TextBlock.title">
+    <Setter Property="FontSize" Value="19" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Caption}" />
+  </Style>
+  <Style Selector="TextBlock.soft">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource H.TextSoft}" />
+  </Style>
+  <Style Selector="TextBlock.faint">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource H.TextFaint}" />
+  </Style>
+  <Style Selector="TextBlock.link">
+    <Setter Property="Foreground" Value="{DynamicResource H.Link}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="TextBlock.link:pointerover">
+    <Setter Property="TextDecorations" Value="Underline" />
+  </Style>
+  <Style Selector="TextBlock.danger">
+    <Setter Property="Foreground" Value="{DynamicResource H.Danger}" />
+  </Style>
+
+  <!-- ===================================================== PillButton -->
+  <Style Selector="Button">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="Background" Value="{DynamicResource H.Plain}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.PlainLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="Padding" Value="16,4" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Name="face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+          <Border Name="glow" CornerRadius="{TemplateBinding CornerRadius}" Background="Transparent">
+            <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                              Padding="{TemplateBinding Padding}" />
+          </Border>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button:pointerover /template/ Border#glow">
+    <Setter Property="Background" Value="{DynamicResource H.Glow}" />
+  </Style>
+  <Style Selector="Button:pressed /template/ Border#glow">
+    <Setter Property="Background" Value="{DynamicResource H.GlowStrong}" />
+  </Style>
+  <Style Selector="Button:disabled">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource H.Glossy}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.OutLine}" />
+    <Setter Property="Foreground" Value="{DynamicResource H.GlossyText}" />
+  </Style>
+  <Style Selector="Button.danger">
+    <Setter Property="BorderBrush" Value="{DynamicResource H.DangerLine}" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Danger}" />
+  </Style>
+
+  <!-- Words: the toolbar and menu-bar words, the "Accept · Ignore" links. -->
+  <Style Selector="Button.word">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Section}" />
+    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="Button.word.danger">
+    <Setter Property="Foreground" Value="{DynamicResource H.Danger}" />
+  </Style>
+  <Style Selector="Button.word.link">
+    <Setter Property="Foreground" Value="{DynamicResource H.Link}" />
+    <Setter Property="Padding" Value="3,1" />
+  </Style>
+  <!-- Words on the blue strip under a chat window's title. -->
+  <Style Selector="Button.bar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource H.OnBar}" />
+    <Setter Property="Padding" Value="7,3" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="CornerRadius" Value="5" />
+  </Style>
+  <Style Selector="Button.bar:pointerover /template/ Border#glow">
+    <Setter Property="Background" Value="#2EFFFFFF" />
+  </Style>
+  <Style Selector="Button.bar:pressed /template/ Border#glow">
+    <Setter Property="Background" Value="#47FFFFFF" />
+  </Style>
+  <Style Selector="Button.bar.on">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <!-- HearthIconButton: a glyph target with the press glow. -->
+  <Style Selector="Button.icon">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Section}" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="FontWeight" Value="Normal" />
+  </Style>
+
+  <!-- ===================================================== Fields -->
+  <Style Selector="TextBox">
+    <Setter Property="Background" Value="{DynamicResource H.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.Field}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="9,6" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="CaretBrush" Value="{DynamicResource H.Accent}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource H.Selection}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource H.Text}" />
+  </Style>
+  <Style Selector="TextBox:pointerover /template/ Border#border">
+    <Setter Property="BorderBrush" Value="{DynamicResource H.Accent}" />
+    <Setter Property="Background" Value="{DynamicResource H.Surface}" />
+  </Style>
+  <Style Selector="TextBox:focus /template/ Border#border">
+    <Setter Property="BorderBrush" Value="{DynamicResource H.Accent}" />
+    <Setter Property="Background" Value="{DynamicResource H.Surface}" />
+  </Style>
+  <Style Selector="TextBox /template/ TextBlock#watermark, TextBox /template/ TextBlock#PART_Watermark">
+    <Setter Property="Foreground" Value="{DynamicResource H.Hint}" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <!-- SearchPill: the only search field. -->
+  <Style Selector="TextBox.search">
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Padding" Value="13,5" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
+  <!-- The message box: a pill on the composer's gradient. -->
+  <Style Selector="TextBox.composer">
+    <Setter Property="Background" Value="{DynamicResource H.InputFill}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.InputLine}" />
+    <Setter Property="CornerRadius" Value="17" />
+    <Setter Property="Padding" Value="14,8" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="AcceptsReturn" Value="True" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBox.composer:focus /template/ Border#border, TextBox.composer:pointerover /template/ Border#border">
+    <Setter Property="Background" Value="{DynamicResource H.InputFill}" />
+  </Style>
+  <!-- Bare: no chrome (in-place edits). -->
+  <Style Selector="TextBox.bare">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="TextBox.bare:pointerover /template/ Border#border, TextBox.bare:focus /template/ Border#border">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <!-- ===================================================== HearthCheck / HearthSwitch -->
+  <Style Selector="CheckBox">
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="Auto,*" Background="Transparent">
+          <Border Name="box" Width="15" Height="15" VerticalAlignment="Center"
+                  Background="{DynamicResource H.Surface}" BorderBrush="{DynamicResource H.PlainLine}" BorderThickness="1">
+            <Path Name="tick" Data="M 2.5,7 L 5.8,10.2 L 11.5,3.6" Stroke="White" StrokeThickness="1.8"
+                  StrokeLineCap="Round" StrokeJoin="Round" IsVisible="False" />
+          </Border>
+          <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Margin="8,0,0,0"
+                            Content="{TemplateBinding Content}" VerticalAlignment="Center"
+                            Foreground="{TemplateBinding Foreground}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox:checked /template/ Border#box">
+    <Setter Property="Background" Value="{DynamicResource H.Sky}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.CheckOn}" />
+  </Style>
+  <Style Selector="CheckBox:checked /template/ Path#tick">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="CheckBox:disabled">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <!-- A setting row's switch: label left, 38 x 22 switch right. -->
+  <Style Selector="CheckBox.switch">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="*,Auto" Background="Transparent">
+          <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" VerticalAlignment="Center"
+                            Foreground="{TemplateBinding Foreground}" Margin="0,0,12,0" />
+          <Border Name="track" Grid.Column="1" Width="38" Height="22" CornerRadius="11" VerticalAlignment="Center"
+                  Background="{DynamicResource H.SwitchOff}">
+            <Border Name="knob" Width="18" Height="18" CornerRadius="9" HorizontalAlignment="Left" Margin="2,0,0,0"
+                    Background="{DynamicResource H.Knob}" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox.switch:checked /template/ Border#track">
+    <Setter Property="Background" Value="{DynamicResource H.Accent}" />
+  </Style>
+  <Style Selector="CheckBox.switch:checked /template/ Border#knob">
+    <Setter Property="Margin" Value="18,0,0,0" />
+  </Style>
+  <Style Selector="RadioButton">
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="Auto,*" Background="Transparent">
+          <Border Name="ring" Width="15" Height="15" CornerRadius="8" VerticalAlignment="Center"
+                  Background="{DynamicResource H.Surface}" BorderBrush="{DynamicResource H.PlainLine}" BorderThickness="1">
+            <Ellipse Name="dot" Width="7" Height="7" Fill="{DynamicResource H.Sky}" IsVisible="False" />
+          </Border>
+          <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Margin="8,0,0,0"
+                            Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RadioButton:checked /template/ Ellipse#dot">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="RadioButton:checked /template/ Border#ring">
+    <Setter Property="BorderBrush" Value="{DynamicResource H.CheckOn}" />
+  </Style>
+
+  <!-- ===================================================== Pickers -->
+  <Style Selector="ComboBox">
+    <Setter Property="Background" Value="{DynamicResource H.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.Field}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="9,4" />
+  </Style>
+  <Style Selector="ComboBoxItem">
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+  </Style>
+  <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter, ComboBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource H.Glow}" />
+  </Style>
+
+  <!-- ===================================================== HearthMenu -->
+  <Style Selector="ContextMenu, MenuFlyoutPresenter">
+    <Setter Property="Background" Value="{DynamicResource H.Menu}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.MenuLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="0,5" />
+  </Style>
+  <Style Selector="MenuItem">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="Padding" Value="12,6" />
+  </Style>
+  <Style Selector="MenuItem:pointerover /template/ Border#root, MenuItem:selected /template/ Border#root">
+    <Setter Property="Background" Value="{DynamicResource H.Glow}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="MenuItem.danger">
+    <Setter Property="Foreground" Value="{DynamicResource H.Danger}" />
+  </Style>
+  <Style Selector="Separator">
+    <Setter Property="Background" Value="{DynamicResource H.LineMenu}" />
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Margin" Value="0,4" />
+  </Style>
+
+  <Style Selector="ToolTip">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{DynamicResource H.Text}" />
+    <Setter Property="Background" Value="{DynamicResource H.Menu}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.MenuLine}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,4" />
+  </Style>
+
+  <!-- ===================================================== Thin scroll bar -->
+  <Style Selector="ScrollBar">
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <Track Name="track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}"
+                 Orientation="Vertical" IsDirectionReversed="True">
+            <Thumb Name="thumb" />
+          </Track>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="10" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <Track Name="track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}"
+                 Orientation="Horizontal">
+            <Thumb Name="thumb" />
+          </Track>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb#thumb">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Name="bar" Background="{DynamicResource H.Line}" CornerRadius="3" Margin="2" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb#thumb:pointerover /template/ Border#bar">
+    <Setter Property="Background" Value="{DynamicResource H.Field}" />
+  </Style>
+
+  <!-- ===================================================== Surfaces -->
+  <!-- HearthCard -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource H.Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.CardLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="13,11" />
+  </Style>
+  <!-- Sky band, clean edge: Sky2 to Sky3, ending in a 1 px Line. -->
+  <Style Selector="Border.sky">
+    <Setter Property="Background" Value="{DynamicResource H.SkyBand}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.Line}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <!-- The blue word strip under a chat window's title. -->
+  <Style Selector="Border.strip">
+    <Setter Property="Background" Value="{DynamicResource H.Bar}" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="Padding" Value="5,0" />
+  </Style>
+  <!-- The composer's gradient. -->
+  <Style Selector="Border.composer">
+    <Setter Property="Background" Value="{DynamicResource H.Composer}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.Line}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+  <!-- NoticeStrip -->
+  <Style Selector="Border.notice">
+    <Setter Property="Background" Value="{DynamicResource H.NoticeFill}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.NoticeEdge}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="9,5" />
+  </Style>
+  <!-- Press glow on any clickable row. -->
+  <Style Selector="Border.row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.row:pointerover">
+    <Setter Property="Background" Value="{DynamicResource H.Glow}" />
+  </Style>
+  <Style Selector="Border.row.selected">
+    <Setter Property="Background" Value="{DynamicResource H.Sel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource H.SelLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+</Styles>

@@ -1,23 +1,22 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
         x:Class="HearthLiveMessenger.App.AddContactWindow"
-        Title="Hearth Live Messenger" Icon="/Assets/app.ico"
-        Width="500" Height="440" CanResize="False" ShowInTaskbar="False"
-        WindowStartupLocation="CenterOwner" Background="#EAF4FA">
-  <Canvas Width="500" Height="440" ClipToBounds="True" Background="#EAF4FA">
-    <ui:WlmText Canvas.Left="24" Canvas.Top="45" Text="Add a contact" FontSize="19" Foreground="#355A88" />
-    <ui:WlmText Canvas.Left="24" Canvas.Top="78" Text="Invite someone to your Hearth contact list." />
-    <ui:WlmText Canvas.Left="24" Canvas.Top="94" Text="They become part of your network once they accept." />
-    <ui:WlmText Canvas.Left="24" Canvas.Top="132" Text="Hearth username or friend code:" />
-    <TextBox x:Name="Address" Classes="wlm" Canvas.Left="24" Canvas.Top="148" Width="452" Height="24" />
-    <ui:WlmText Canvas.Left="24" Canvas.Top="180" FontSize="11" Foreground="#6D6D6D" Text="Example: b or TEH-ZXG" />
-    <ui:WlmText x:Name="StatusText" Canvas.Left="24" Canvas.Top="212" Foreground="#C03535" MaxInkWidth="452" />
-    <Rectangle Canvas.Left="0" Canvas.Top="404" Width="500" Height="36" Fill="White" />
-    <Rectangle Canvas.Left="0" Canvas.Top="404" Width="500" Height="1" Fill="#DFDFDF" />
-    <Button x:Name="AddButton" Classes="default" Content="Add" Width="58" Height="23" Padding="0"
-            Canvas.Left="362" Canvas.Top="410" IsDefault="True" />
-    <Button x:Name="CancelButton" Content="Cancel" Width="58" Height="23" Padding="0"
-            Canvas.Left="426" Canvas.Top="410" IsCancel="True" />
-  </Canvas>
+        Title="Add a contact" Icon="/Assets/app.ico"
+        Width="440" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Padding="14,10" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource H.Line}">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" />
+        <Button x:Name="AddButton" Classes="primary" Content="Send request" IsDefault="True" />
+      </StackPanel>
+    </Border>
+    <Border Classes="sky" Padding="20,16,20,18">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Find someone" FontSize="19" Foreground="{DynamicResource H.Section}" />
+        <TextBox x:Name="Address" Watermark="Username or friend code" />
+        <TextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+      </StackPanel>
+    </Border>
+  </DockPanel>
 </Window>

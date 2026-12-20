@@ -1,25 +1,9 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
         x:Class="HearthLiveMessenger.App.OptionsWindow"
         Title="Options" Icon="/Assets/app.ico"
-        Width="414" Height="333" CanResize="False" ShowInTaskbar="False"
-        WindowStartupLocation="CenterOwner" Background="#EAF4FA">
-  <Canvas Width="414" Height="333" ClipToBounds="True" Background="#EAF4FA">
-    <ui:WlmText Canvas.Left="20" Canvas.Top="16" Text="Options" FontSize="19" Foreground="#355A88" />
-    <ui:WlmText Canvas.Left="20" Canvas.Top="56" Text="Display name" />
-    <TextBox x:Name="DisplayName" Classes="wlm" Canvas.Left="20" Canvas.Top="72" Width="374" Height="24" />
-    <ui:WlmText Canvas.Left="20" Canvas.Top="106" Text="Personal message" />
-    <TextBox x:Name="PersonalMessage" Classes="wlm" Canvas.Left="20" Canvas.Top="122" Width="374" Height="24" />
-    <CheckBox x:Name="SoundsBox" Content="Play sounds" Canvas.Left="20" Canvas.Top="160" />
-    <CheckBox x:Name="CloseToTray" Content="Keep running in the notification area when closed"
-              Canvas.Left="20" Canvas.Top="184" />
-    <ui:WlmText x:Name="StatusText" Canvas.Left="20" Canvas.Top="226" Foreground="#C03535" MaxInkWidth="374" />
-    <Rectangle Canvas.Left="0" Canvas.Top="297" Width="414" Height="36" Fill="White" />
-    <Rectangle Canvas.Left="0" Canvas.Top="297" Width="414" Height="1" Fill="#DFDFDF" />
-    <Button x:Name="OkButton" Classes="default" Content="OK" Width="58" Height="23" Padding="0"
-            Canvas.Left="278" Canvas.Top="303" IsDefault="True" />
-    <Button x:Name="CancelButton" Content="Cancel" Width="58" Height="23" Padding="0"
-            Canvas.Left="342" Canvas.Top="303" IsCancel="True" />
-  </Canvas>
+        Width="680" Height="520" MinWidth="520" MinHeight="380"
+        WindowStartupLocation="CenterOwner">
+  <!-- Built in code (OptionsWindow.axaml.cs): search, page list, cards of rows. -->
+  <Grid x:Name="Root" />
 </Window>

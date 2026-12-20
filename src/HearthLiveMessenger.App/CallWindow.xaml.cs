@@ -40,6 +40,10 @@ namespace HearthLiveMessenger.App
         private int _rejoinAttempts;
         private System.Windows.Threading.DispatcherTimer _stateTimer;
         private Action<int> _onRealtimeReopened;
+        private readonly System.Windows.Threading.DispatcherTimer _clock;
+        private DateTime? _since;
+        private string _focusId;
+        private List<Tuple<string, string>> _people = new List<Tuple<string, string>>();
 
         public CallWindow(HearthAccount account, Room room, string title, bool incoming, string callerName)
         {
@@ -53,18 +57,30 @@ namespace HearthLiveMessenger.App
             _incoming = incoming;
             _callerName = callerName ?? string.Empty;
 
-            Title = "Call - " + _title;
+            Title = _title + " - Call";
             CallTitle.Text = _title;
+            EncryptedPill.Visibility = room.Encrypted ? Visibility.Visible : Visibility.Collapsed;
+            G(LockGlyph, Hearth.HearthParts.Glyphs.Lock);
+            G(JoinGlyph, Hearth.HearthParts.Glyphs.Phone);
+            G(AnswerGlyph, Hearth.HearthParts.Glyphs.Phone);
+            G(DeclineGlyph, Hearth.HearthParts.Glyphs.HangUp);
+            G(LeaveGlyph, Hearth.HearthParts.Glyphs.HangUp);
+            G(PeopleGlyph, Hearth.HearthParts.Glyphs.Group);
+            G(FullscreenGlyph, Hearth.HearthParts.Glyphs.Fullscreen);
+            ShowToggles();
+            _clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _clock.Tick += (s, e) => { if (_mediaJoined && !_closing && CallStatus.Text != "Reconnecting...") ShowCallStatus(); };
+            Closed += (s, e) => _clock.Stop();
 
             if (incoming)
             {
-                CallStatus.Text = (_callerName.Length > 0 ? _callerName : "Someone") + " is calling.";
+                CallStatus.Text = (_callerName.Length > 0 ? _callerName : "Someone") + " is calling";
                 PreJoinPanel.Visibility = Visibility.Collapsed;
                 RingPanel.Visibility = Visibility.Visible;
             }
             else
             {
-                CallStatus.Text = "Camera preview - not in the call yet";
+                CallStatus.Text = "Calling…";
             }
 
             Loaded += OnLoaded;
@@ -82,6 +98,8 @@ namespace HearthLiveMessenger.App
             e.Cancel = true;
             if (_closing) return;
             _closing = true;
+            // Close() throws while this event is still running, which it is when the work below finishes at once.
+            await System.Windows.Threading.Dispatcher.Yield();
             await CleanupAsync().ConfigureAwait(true);
             _leftCleanly = true;
             Close();
@@ -96,7 +114,7 @@ namespace HearthLiveMessenger.App
                 var media = new CallMediaView();
                 media.PreviewStateChanged += ok => Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (!_joined) CallStatus.Text = "Camera preview - not in the call yet";
+                    if (!_joined && _incoming) CallStatus.Text = (_callerName.Length > 0 ? _callerName : "Someone") + " is calling";
                 }));
                 media.Joined += identity => Dispatcher.BeginInvoke(new Action(OnMediaJoined));
                 media.LeftWithReason += reason => Dispatcher.BeginInvoke(new Action(() =>
@@ -130,6 +148,8 @@ namespace HearthLiveMessenger.App
                 {
                     _media = media;
                     await media.PreviewAsync().ConfigureAwait(true);
+                    // One Call button: an outgoing call goes straight in, camera on.
+                    if (!_incoming) OnJoin(this, new RoutedEventArgs());
                     return;
                 }
                 media.Dispose();
@@ -174,7 +194,14 @@ namespace HearthLiveMessenger.App
         /// <summary>"In call" only once someone else is really in it: until then the call is still waiting for an answer.</summary>
         private void ShowCallStatus()
         {
-            CallStatus.Text = _others > 0 ? "In call - " + (_others + 1) + " people" : "Waiting for others to join...";
+            if (_others > 0)
+            {
+                if (_since == null) _since = DateTime.UtcNow;
+                var t = DateTime.UtcNow - _since.Value;
+                var clock = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+                CallStatus.Text = (_others + 1) + " connected · " + clock;
+            }
+            else CallStatus.Text = _incoming ? "Connecting…" : "Calling…";
         }
 
         private void OnMediaJoined()
@@ -185,6 +212,7 @@ namespace HearthLiveMessenger.App
             _rejoining = false;
             _rejoinAttempts = 0;
             ShowCallStatus();
+            _clock.Start();
             AudioHint.Text = string.Empty;
             // Seat this device in the server's call list (the media room is where it really is).
             try { var _ = _account.Session.Realtime.CallJoinAsync(_room.Id); } catch (Exception) { }
@@ -198,8 +226,7 @@ namespace HearthLiveMessenger.App
             // Buttons say what is really happening, not what was last clicked.
             _micOn = local.Mic;
             _cameraOn = local.Cam;
-            MicButton.Content = _micOn ? "Mic on" : "Mic off";
-            CameraButton.Content = _cameraOn ? "Camera on" : "Camera off";
+            ShowToggles();
             if (_mediaJoined && local.Mic && !local.MicLive) AudioHint.Text = "Your microphone stopped; reconnecting it...";
             else if (AudioHint.Text.StartsWith("Your microphone stopped", StringComparison.Ordinal)) AudioHint.Text = string.Empty;
             SendCallState();
@@ -276,21 +303,8 @@ namespace HearthLiveMessenger.App
                            others.FirstOrDefault(p => p.Id.EndsWith(":" + DeviceId(), StringComparison.OrdinalIgnoreCase));
                 var othersOnly = others.Where(p => p != self).ToList();
 
-                var focusSelection = FocusBox.SelectedItem as ComboBoxItem;
-                var focusId = focusSelection == null ? null : (string)focusSelection.Tag;
-
-                FocusBox.Items.Clear();
-                MuteBox.Items.Clear();
-                foreach (var participant in othersOnly)
-                {
-                    FocusBox.Items.Add(new ComboBoxItem { Content = participant.Name, Tag = participant.Id });
-                    MuteBox.Items.Add(new ComboBoxItem
-                    {
-                        Content = participant.Name + (_muted.Contains(participant.Id) ? "  (muted)" : string.Empty),
-                        Tag = participant.Id,
-                    });
-                }
-                FocusBox.SelectedIndex = focusId == null ? -1 : Math.Max(0, FocusBox.Items.Count > 0 ? 0 : -1);
+                _people = othersOnly.Select(p => Tuple.Create(p.Id, p.Name)).ToList();
+                if (_focusId != null && !_people.Any(p => p.Item1 == _focusId)) _focusId = null;
 
                 _others = othersOnly.Count;
                 if (_media != null && _mediaJoined && CallStatus.Text != "Reconnecting...") ShowCallStatus();
@@ -347,7 +361,7 @@ namespace HearthLiveMessenger.App
         private async void OnCamera(object sender, RoutedEventArgs e)
         {
             _cameraOn = !_cameraOn;
-            CameraButton.Content = _cameraOn ? "Camera on" : "Camera off";
+            ShowToggles();
             // The page answers with what really happened (a camera can be missing or busy).
             if (_media != null) await _media.SetCameraAsync(_cameraOn).ConfigureAwait(true);
         }
@@ -355,7 +369,7 @@ namespace HearthLiveMessenger.App
         private async void OnMic(object sender, RoutedEventArgs e)
         {
             _micOn = !_micOn;
-            MicButton.Content = _micOn ? "Mic on" : "Mic off";
+            ShowToggles();
             if (_media != null) await _media.SetMicAsync(_micOn).ConfigureAwait(true);
             SendCallState();
         }
@@ -363,20 +377,55 @@ namespace HearthLiveMessenger.App
         private async void OnLayout(object sender, RoutedEventArgs e)
         {
             _focusLayout = !_focusLayout;
-            LayoutButton.Content = _focusLayout ? "Focus" : "Tile";
-            var focusId = _focusLayout ? SelectedId(FocusBox) : null;
-            if (_media != null) await _media.SetLayoutAsync(_focusLayout ? "focus" : "tile", focusId).ConfigureAwait(true);
+            if (_focusLayout && _focusId == null && _people.Count > 0) _focusId = _people[0].Item1;
+            ShowToggles();
+            if (_media != null) await _media.SetLayoutAsync(_focusLayout ? "focus" : "tile", _focusLayout ? _focusId : null).ConfigureAwait(true);
         }
 
-        private async void OnMuteParticipant(object sender, RoutedEventArgs e)
+        /// <summary>The People button: per person, show them large or mute them for me.</summary>
+        private void OnPeople(object sender, RoutedEventArgs e)
         {
-            var id = SelectedId(MuteBox);
-            if (id == null) return;
+            var menu = new ContextMenu { PlacementTarget = PeopleButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            if (_people.Count == 0) menu.Items.Add(new MenuItem { Header = "Nobody else yet", IsEnabled = false });
+            foreach (var person in _people)
+            {
+                var id = person.Item1;
+                var item = new MenuItem { Header = person.Item2 };
+                item.Items.Add(Hearth.HearthParts.Item("Show large", async () =>
+                {
+                    _focusId = id;
+                    _focusLayout = true;
+                    ShowToggles();
+                    if (_media != null) await _media.SetLayoutAsync("focus", id).ConfigureAwait(true);
+                }));
+                var muted = _muted.Contains(id);
+                item.Items.Add(Hearth.HearthParts.Item(muted ? "Unmute for me" : "Mute for me", async () =>
+                {
+                    if (muted) _muted.Remove(id); else _muted.Add(id);
+                    if (_media != null) await _media.SetMutedAsync(id, !muted).ConfigureAwait(true);
+                }));
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
 
-            var mute = !_muted.Contains(id);
-            if (mute) _muted.Add(id); else _muted.Remove(id);
-            MuteButton.Content = mute ? "Unmute" : "Mute";
-            if (_media != null) await _media.SetMutedAsync(id, mute).ConfigureAwait(true);
+        private static void G(System.Windows.Shapes.Path path, string data)
+        {
+            path.Data = System.Windows.Media.Geometry.Parse(data);
+        }
+
+        /// <summary>Dock buttons say what is really happening: glyph and fill follow the state.</summary>
+        private void ShowToggles()
+        {
+            G(CameraGlyph, _cameraOn ? Hearth.HearthParts.Glyphs.Camera : Hearth.HearthParts.Glyphs.CameraOff);
+            G(MicGlyph, _micOn ? Hearth.HearthParts.Glyphs.Mic : Hearth.HearthParts.Glyphs.MicOff);
+            G(LayoutGlyph, _focusLayout ? Hearth.HearthParts.Glyphs.Focus : Hearth.HearthParts.Glyphs.Grid);
+            CameraButton.Tag = _cameraOn ? "on" : null;
+            MicButton.Tag = _micOn ? "on" : null;
+            CameraButton.ToolTip = _cameraOn ? "Turn camera off" : "Turn camera on";
+            MicButton.ToolTip = _micOn ? "Mute microphone" : "Unmute microphone";
+            LayoutButton.ToolTip = _focusLayout ? "Show everyone" : "Show one person large";
+            FullscreenButton.ToolTip = _fullscreen ? "Leave full screen" : "Full screen";
         }
 
         private void OnFullscreen(object sender, RoutedEventArgs e)
@@ -388,20 +437,14 @@ namespace HearthLiveMessenger.App
                 _styleBeforeFullscreen = WindowStyle;
                 WindowStyle = WindowStyle.None;
                 WindowState = WindowState.Maximized;
-                FullscreenButton.Content = "Windowed";
+                ShowToggles();
             }
             else
             {
                 WindowStyle = _styleBeforeFullscreen;
                 WindowState = _beforeFullscreen;
-                FullscreenButton.Content = "Full screen";
+                ShowToggles();
             }
-        }
-
-        private static string SelectedId(ComboBox box)
-        {
-            var item = box == null ? null : box.SelectedItem as ComboBoxItem;
-            return item == null ? null : (string)item.Tag;
         }
 
         private void OnHangUp(object sender, RoutedEventArgs e)
@@ -536,9 +579,9 @@ namespace HearthLiveMessenger.App
             AudioHint.Text = (oldWindows
                                  ? "Calls with sound are not available on this Windows version ("
                                  : "Sound and video could not start in this window (")
-                             + reason + "). Open the call in your browser for sound; the call keeps running here.";
+                             + reason + ").";
             var open = new System.Windows.Documents.Hyperlink(
-                new System.Windows.Documents.Run("Open the call in your browser"));
+                new System.Windows.Documents.Run("Open the call in your browser")) { Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xD3, 0xF2)) };
             open.RequestNavigate += (s, e) =>
             {
                 try
@@ -551,9 +594,15 @@ namespace HearthLiveMessenger.App
                 catch (Exception) { }
                 e.Handled = true;
             };
-            var text = new TextBlock { FontSize = 11, Margin = new Thickness(0, 0, 0, 4) };
+            var text = new TextBlock { FontSize = 12.5, Margin = new Thickness(0, 4, 0, 0) };
             text.Inlines.Add(open);
-            ((Panel)AudioHint.Parent).Children.Insert(((Panel)AudioHint.Parent).Children.IndexOf(AudioHint), text);
+            ((Panel)AudioHint.Parent).Children.Insert(((Panel)AudioHint.Parent).Children.IndexOf(AudioHint) + 1, text);
+        }
+
+        private async void LoadTile(Hearth.FramedTile tile, string path)
+        {
+            try { tile.SetPicture(await AvatarCache.GetAsync(_account.Session.Api, path)); }
+            catch (Exception) { }
         }
 
         private string BrowserCallUri()
@@ -577,13 +626,20 @@ namespace HearthLiveMessenger.App
                     var name = member == null
                         ? id
                         : (string.IsNullOrWhiteSpace(member.DisplayName) ? member.Username : member.DisplayName);
-                    Participants.Children.Add(new TextBlock
-                    {
-                        Text = name,
-                        FontSize = 12,
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)),
-                        Margin = new Thickness(2),
-                    });
+                    // Same tile as Linux: a dark card with the framed picture and a name pill.
+                    var tile = new Hearth.FramedTile(72);
+                    tile.SetName(name);
+                    var avatar = member != null ? member.Avatar : (_account.Me != null && _account.Me.Id == id ? _account.Me.Avatar : null);
+                    if (!string.IsNullOrEmpty(avatar)) LoadTile(tile, avatar);
+                    var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center,
+                        Child = new TextBlock { Text = name, Foreground = Brushes.White, FontSize = 12.5 } };
+                    pill.SetResourceReference(Border.BackgroundProperty, "H.CallGlass");
+                    var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    stack.Children.Add(tile);
+                    stack.Children.Add(pill);
+                    var card = new Border { Width = 200, Height = 150, CornerRadius = new CornerRadius(12), Margin = new Thickness(6), Child = stack };
+                    card.SetResourceReference(Border.BackgroundProperty, "H.CallTile");
+                    Participants.Children.Add(card);
                 }
             }));
         }

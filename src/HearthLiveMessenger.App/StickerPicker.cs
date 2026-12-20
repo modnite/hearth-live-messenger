@@ -25,17 +25,17 @@ namespace HearthLiveMessenger.App
     internal sealed class StickerPicker : Border
     {
         // Hearth desktop tokens (DesktopA board).
-        private static readonly Brush Ink = Hex("#1b3c5a");
-        private static readonly Brush Section = Hex("#355a88");
-        private static readonly Brush Muted = Hex("#6b7b88");
-        private static readonly Brush Line = Hex("#cfe3ef");
-        private static readonly Brush Field = Hex("#f6fcff");
-        private static readonly Brush FieldLine = Hex("#9cc7dc");
-        private static readonly Brush Hover = Hex("#e3f5fe");
-        private static readonly Brush On = Hex("#bfe4f5");
-        private static readonly Brush OnInk = Hex("#0a4a6b");
+        private static Brush Ink { get { return Hearth.HearthResources.Brush("Caption"); } }
+        private static Brush Section { get { return Hearth.HearthResources.Brush("Section"); } }
+        private static Brush Muted { get { return Hearth.HearthResources.Brush("TextSoft"); } }
+        private static Brush Line { get { return Hearth.HearthResources.Brush("Line"); } }
+        private static Brush Field { get { return Hearth.HearthResources.Brush("InputFill"); } }
+        private static Brush FieldLine { get { return Hearth.HearthResources.Brush("InputLine"); } }
+        private static Brush Hover { get { return Hearth.HearthResources.Brush("Glow"); } }
+        private static Brush On { get { return Hearth.HearthResources.Brush("NavOn"); } }
+        private static Brush OnInk { get { return Hearth.HearthResources.Brush("NavOnText"); } }
         private static readonly Brush Star = Hex("#f2b632");
-        private static readonly Brush GifBack = Hex("#eaf5fb");
+        private static Brush GifBack { get { return Hearth.HearthResources.Brush("Wall"); } }
 
         private const string RecentShelf = "recent", FavouriteShelf = "favourites", PacksShelf = "packs";
 
@@ -49,21 +49,26 @@ namespace HearthLiveMessenger.App
         private readonly ScrollViewer _body;
         private readonly Border _shelfBar;
         private readonly Border _packsButton;
-        private readonly Border _stickerTab, _gifTab;
+        private readonly Border _stickerTab, _gifTab, _emojiTab;
+        private readonly FrameworkElement _emoji;
+        private readonly Border _searchBox;
+        private bool _emojiShown;
         private bool _gifs;
         private string _shelf;
         private CancellationTokenSource _searchCts;
         private DispatcherTimer _debounce;
 
-        public StickerPicker(StickerService stickers, Action<Sticker> onSticker, Action<GifItem> onGif)
+        /// <summary>The one drawer behind the emoji button: Emoji, GIFs and Stickers (as on Ember Android).</summary>
+        public StickerPicker(StickerService stickers, Action<Sticker> onSticker, Action<GifItem> onGif, FrameworkElement emoji = null)
         {
+            _emoji = emoji;
             _stickers = stickers;
             _onSticker = onSticker;
             _onGif = onGif;
             Width = 392;
             Height = 360;
-            Background = Brushes.White;
-            BorderBrush = FieldLine;
+            Background = Hearth.HearthResources.Brush("Menu");
+            BorderBrush = Hearth.HearthResources.Brush("MenuLine");
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(10);
             Margin = new Thickness(0, 0, 8, 8);
@@ -73,6 +78,8 @@ namespace HearthLiveMessenger.App
             _stickerTab = Tab("Stickers", () => ShowTab(false));
             _gifTab = Tab("GIFs", () => ShowTab(true));
             var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 10, 10, 0) };
+            _emojiTab = Tab("Emoji", ShowEmoji);
+            if (_emoji != null) tabs.Children.Add(_emojiTab);
             tabs.Children.Add(_stickerTab);
             tabs.Children.Add(_gifTab);
 
@@ -97,7 +104,7 @@ namespace HearthLiveMessenger.App
             var searchGrid = new Grid();
             searchGrid.Children.Add(_searchHint);
             searchGrid.Children.Add(_search);
-            var searchBox = new Border
+            var searchBox = _searchBox = new Border
             {
                 Margin = new Thickness(10, 8, 10, 6),
                 CornerRadius = new CornerRadius(16),
@@ -159,11 +166,11 @@ namespace HearthLiveMessenger.App
             dock.Children.Add(_shelfBar);
             dock.Children.Add(_body);
             // Round the inside too, so the grid does not poke out of the corners.
-            Child = new Border { CornerRadius = new CornerRadius(9), Background = Brushes.White, Child = dock, ClipToBounds = true };
+            Child = new Border { CornerRadius = new CornerRadius(9), Background = Hearth.HearthResources.Brush("Menu"), Child = dock, ClipToBounds = true };
 
             _stickers.Changed += OnChanged;
             Unloaded += (s, e) => _stickers.Changed -= OnChanged;
-            ShowTab(false);
+            if (_emoji != null) ShowEmoji(); else ShowTab(false);
             if (!_stickers.Loaded) _ = _stickers.RefreshAsync();
         }
 
@@ -201,7 +208,7 @@ namespace HearthLiveMessenger.App
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_gifs) return;
+                if (_gifs || _emojiShown) return;
                 BuildShelves();
                 if (string.IsNullOrWhiteSpace(_search.Text)) ShowShelf(_shelf);
             }));
@@ -223,10 +230,26 @@ namespace HearthLiveMessenger.App
             return tab;
         }
 
+        private void ShowEmoji()
+        {
+            _emojiShown = true;
+            _gifs = false;
+            foreach (var pair in new[] { Tuple.Create(_stickerTab, false), Tuple.Create(_gifTab, false), Tuple.Create(_emojiTab, true) })
+            {
+                pair.Item1.Background = pair.Item2 ? On : Brushes.Transparent;
+                ((TextBlock)pair.Item1.Child).Foreground = pair.Item2 ? OnInk : Section;
+            }
+            _searchBox.Visibility = Visibility.Collapsed;
+            _shelfBar.Visibility = Visibility.Collapsed;
+            _body.Content = _emoji;
+        }
+
         private void ShowTab(bool gifs)
         {
+            _emojiShown = false;
+            _searchBox.Visibility = Visibility.Visible;
             _gifs = gifs;
-            foreach (var pair in new[] { Tuple.Create(_stickerTab, !gifs), Tuple.Create(_gifTab, gifs) })
+            foreach (var pair in new[] { Tuple.Create(_stickerTab, !gifs), Tuple.Create(_gifTab, gifs), Tuple.Create(_emojiTab, false) })
             {
                 pair.Item1.Background = pair.Item2 ? On : Brushes.Transparent;
                 ((TextBlock)pair.Item1.Child).Foreground = pair.Item2 ? OnInk : Section;

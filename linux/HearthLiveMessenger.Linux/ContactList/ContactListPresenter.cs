@@ -8,40 +8,27 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HearthLiveMessenger.App.Rendering;
+using HearthLiveMessenger.App.Hearth;
+using HearthLiveMessenger.App.Infrastructure;
 using HearthLiveMessenger.Core;
 
 namespace HearthLiveMessenger.App.ContactList
 {
     /// <summary>
-    /// The contact list's data and rows: the same sections, glyphs, indents and
-    /// selection look as the Windows build's presenter, built from Avalonia
-    /// elements.
+    /// The contact list (DesktopA board, window A): Favorites, Groups, the presence sections and
+    /// Requests, in Hearth rows: presence square, name, personal message, a soft note on the right.
     /// </summary>
     internal sealed class ContactListPresenter
     {
-        /// <summary>
-        /// Finger-sized rows for the phone: taller rows, wider tap targets, and no desktop-only
-        /// parts (the drag-to-favorites area, empty presence sections). The desktop keeps the
-        /// client's exact 20 px rows.
-        /// </summary>
+        /// <summary>Finger-sized rows (the old Avalonia phone build).</summary>
         public static bool Touch { get; set; }
 
-        private static double RowHeight => Touch ? 36 : 20;
-        private static double SectionHeight => Touch ? 28 : 18;
-        private static double SectionGap => Touch ? 10 : 5;
-        private static double MemberHeight => Touch ? 32 : 20;
-
-        private static readonly IBrush SectionBrush = new SolidColorBrush(Color.FromRgb(0x35, 0x5A, 0x88));
-        private static readonly IBrush NameBrush = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
-        private static readonly IBrush HintBrush = new SolidColorBrush(Color.FromRgb(0x6D, 0x6D, 0x6D));
-        private static readonly IBrush SelectionBorder = new SolidColorBrush(Color.FromRgb(0x9A, 0xDF, 0xFE));
-        private static readonly IBrush SelectedFill = Vertical(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xD6, 0xF0, 0xFD));
-        private static readonly IBrush HoverFill = Vertical(Color.FromRgb(0xF7, 0xFC, 0xFE), Color.FromRgb(0xE3, 0xF5, 0xFE));
+        private static double RowHeight => Touch ? 36 : HearthResources.Compact ? 21 : 25;
 
         private readonly Panel _host;
         private readonly HearthAccount _account;
         private readonly List<Contact> _contacts = new List<Contact>();
+        private readonly List<Contact> _outgoing = new List<Contact>();
         private readonly List<Room> _rooms = new List<Room>();
         private string _filterText = string.Empty;
         private string _selectedId;
@@ -49,6 +36,7 @@ namespace HearthLiveMessenger.App.ContactList
         private readonly HashSet<string> _expanded = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _collapsedSections = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _unread = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly HashSet<string> _typing = new HashSet<string>(StringComparer.Ordinal);
 
         public ContactListPresenter(Panel host, HearthAccount account)
         {
@@ -60,16 +48,10 @@ namespace HearthLiveMessenger.App.ContactList
         public event Action<Room> RoomActivated;
         public event Action<Contact, Control> ContactMenuRequested;
         public event Action<Room, Control> RoomMenuRequested;
+        /// <summary>Accept (true) or Ignore (false) on a request row.</summary>
+        public event Action<Contact, bool> RequestAnswered;
 
-        private static IBrush Vertical(Color top, Color bottom)
-        {
-            return new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            };
-        }
+        public LocalSettings Settings { get; set; }
 
         public void SetFilter(string text)
         {
@@ -102,12 +84,26 @@ namespace HearthLiveMessenger.App.ContactList
                     if (!_contacts.Any(c => c.User.Id == user.Id)) _contacts.Add(new Contact(user) { IsIncomingRequest = true });
                 }
             }
+            _outgoing.Clear();
+            if (list.Outgoing != null) foreach (var user in list.Outgoing) _outgoing.Add(new Contact(user) { IsOutgoingRequest = true });
 
             _rooms.Clear();
             _rooms.AddRange(rooms.Where(r => !r.Archived && !r.IsDirect));
+            foreach (var room in rooms)
+            {
+                if (room.Unread <= 0) continue;
+                var key = room.IsDirect ? OtherId(room) : room.Id;
+                if (key != null) _unread[key] = room.Unread;
+            }
 
             _loaded = true;
             Render();
+        }
+
+        private string OtherId(Room room)
+        {
+            var other = room.OtherMember(_account.Me == null ? null : _account.Me.Id);
+            return other == null ? null : other.Id;
         }
 
         /// <summary>Groups made, renamed or left while signed in.</summary>
@@ -130,6 +126,13 @@ namespace HearthLiveMessenger.App.ContactList
             _unread.TryGetValue(key, out count);
             _unread[key] = count + 1;
             Render();
+        }
+
+        public void NoteTyping(string userId, bool typing)
+        {
+            if (string.IsNullOrEmpty(userId)) return;
+            var changed = typing ? _typing.Add(userId) : _typing.Remove(userId);
+            if (changed && _loaded) Render();
         }
 
         public void MarkRead(string id)
@@ -160,52 +163,83 @@ namespace HearthLiveMessenger.App.ContactList
                 .Where(c => Matches(_filterText, c.User.Username) || Matches(_filterText, c.User.DisplayName))
                 .OrderBy(c => c.User.DisplayName ?? c.User.Username, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
+            var friends = visible.Where(c => !c.IsIncomingRequest).ToList();
+            var requests = visible.Where(c => c.IsIncomingRequest).ToList();
 
             if (_filterText.Length == 0)
             {
-                if (!Touch)
+                if (requests.Count > 0 && !Touch) _host.Children.Add(RequestsNotice(requests.Count));
+
+                var favorites = friends.Where(c => Settings != null && Settings.IsFavorite(c.User.Id)).ToList();
+                if (favorites.Count > 0 && AddSection("Favorites", "(" + favorites.Count(f => f.Status != PresenceStatus.Offline) + "/" + favorites.Count + ")", true))
                 {
-                    AddSection("Favorites (0/0)", -1, "Assets/glyph-favorite.png");
-                    AddHint("Drag your favorite contacts here, or add them", 0, 46);
-                    AddHint("from your contact list.", 0, 46);
+                    foreach (var contact in favorites) _host.Children.Add(BuildRow(contact, "fav:"));
                 }
 
-                if (rooms.Count > 0)
+                if (rooms.Count > 0 && AddSection("Groups", "(" + rooms.Count + ")"))
                 {
-                    if (AddSection("Groups", rooms.Count, "Assets/glyph-group2.png"))
+                    foreach (var room in rooms)
                     {
-                        foreach (var room in rooms)
-                        {
-                            _host.Children.Add(BuildRoomRow(room));
-                            if (_expanded.Contains(room.Id)) AddMemberRows(room);
-                        }
+                        _host.Children.Add(BuildRoomRow(room));
+                        if (_expanded.Contains(room.Id)) AddMemberRows(room);
                     }
                 }
 
-                AddBucket("Available", visible.Where(c => c.Status == PresenceStatus.Online).ToList());
-                AddBucket("Busy", visible.Where(c => c.Status == PresenceStatus.Busy).ToList());
-                AddBucket("Away", visible.Where(c => c.Status == PresenceStatus.Away).ToList());
-                AddBucket("Offline", visible.Where(c => c.Status == PresenceStatus.Offline).ToList());
+                AddBucket("Available", friends.Where(c => c.Status == PresenceStatus.Online).ToList());
+                AddBucket("Busy", friends.Where(c => c.Status == PresenceStatus.Busy).ToList());
+                AddBucket("Away", friends.Where(c => c.Status == PresenceStatus.Away).ToList());
+                AddBucket("Offline", friends.Where(c => c.Status == PresenceStatus.Offline).ToList());
 
-                if (visible.Count == 0 && rooms.Count == 0)
+                if (requests.Count + _outgoing.Count > 0)
                 {
-                    AddHint("No contacts or groups yet.", 12);
-                    AddHint("Use the add-contact button to invite someone.", 4);
+                    var note = "(" + requests.Count + " in" + (_outgoing.Count > 0 ? " · " + _outgoing.Count + " sent" : string.Empty) + ")";
+                    if (AddSection("Requests", note))
+                    {
+                        foreach (var contact in requests) _host.Children.Add(BuildRow(contact));
+                        foreach (var contact in _outgoing) _host.Children.Add(BuildRow(contact));
+                    }
                 }
+
+                if (visible.Count == 0 && rooms.Count == 0) _host.Children.Add(Empty("No contacts yet"));
             }
             else
             {
-                AddSection("Search results", visible.Count + rooms.Count);
+                AddSection("Search results", "(" + (visible.Count + rooms.Count) + ")");
                 foreach (var room in rooms) _host.Children.Add(BuildRoomRow(room));
                 foreach (var contact in visible) _host.Children.Add(BuildRow(contact));
-                if (visible.Count == 0 && rooms.Count == 0) AddHint("No matches were found.", 12);
+                if (visible.Count == 0 && rooms.Count == 0) _host.Children.Add(Empty("No matches"));
             }
+        }
+
+        private static Control Empty(string text)
+        {
+            return new TextBlock { Text = text, FontSize = 12.5, Margin = new Thickness(0, 30, 0, 0), HorizontalAlignment = HorizontalAlignment.Center }
+                .Res(TextBlock.ForegroundProperty, "TextSoft");
+        }
+
+        private Control RequestsNotice(int count)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            line.Children.Add(HearthParts.Text(count == 1 ? "1 contact request is waiting." : count + " contact requests are waiting.", 12));
+            var review = HearthParts.Word("Review", () =>
+            {
+                _collapsedSections.Remove("Requests");
+                Render();
+                var last = _host.Children.LastOrDefault();
+                if (last != null) last.BringIntoView();
+            });
+            review.Classes.Add("link");
+            line.Children.Add(review);
+            var strip = new Border { Child = line, Margin = new Thickness(7, 6, 7, 2) };
+            strip.Classes.Add("notice");
+            strip.Padding = new Thickness(9, 3);
+            return strip;
         }
 
         private void AddBucket(string title, List<Contact> contacts)
         {
-            if (Touch && contacts.Count == 0) return;
-            if (AddSection(title, contacts.Count))
+            if (contacts.Count == 0 && (Touch || title != "Available")) return;
+            if (AddSection(title, "(" + contacts.Count + ")"))
             {
                 foreach (var contact in contacts) _host.Children.Add(BuildRow(contact));
             }
@@ -216,132 +250,55 @@ namespace HearthLiveMessenger.App.ContactList
             return MainWindow.Displayable(text);
         }
 
-        private static string PresenceFile(string status)
-        {
-            if (status == PresenceStatus.Online) return "presence-online.png";
-            if (status == PresenceStatus.Busy) return "presence-busy.png";
-            if (status == PresenceStatus.Away) return "presence-away.png";
-            return "presence-offline.png";
-        }
-
         private static bool Matches(string filter, string value)
         {
             if (filter.Length == 0) return true;
             return (value ?? string.Empty).IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) >= 0;
         }
 
-        private static Image Glyph(string path, double size, double left)
-        {
-            return new Image
-            {
-                Source = AppImages.Load(path),
-                Width = size,
-                Height = size,
-                Stretch = Stretch.None,
-                Margin = new Thickness(left, 0, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-        }
-
-        /// <summary>A section heading; clicking it folds the section, as in the client. Returns whether it is open.</summary>
-        private bool AddSection(string title, int count, string icon = null)
+        /// <summary>A section heading; clicking it folds the section. Returns whether it is open.</summary>
+        private bool AddSection(string title, string count, bool star = false)
         {
             var key = title;
-            if (count >= 0) title = title + " (" + count + ")";
             var open = !_collapsedSections.Contains(key);
 
-            var row = new Grid { Height = SectionHeight, Margin = new Thickness(0, SectionGap, 0, 0), Background = Brushes.Transparent };
-            if (icon != null)
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(10, 9, 8, 3), Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+            if (star) row.Children.Add(HearthParts.Glyph(HearthParts.Glyphs.Star, 15, "Section"));
+            row.Children.Add(HearthParts.Text(title, 15, "Section"));
+            if (!string.IsNullOrEmpty(count))
+                row.Children.Add(new TextBlock { Text = count, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) }.Res(TextBlock.ForegroundProperty, "TextFaint"));
+            if (!open) row.Children.Add(new TextBlock { Text = "▸", FontSize = 11, VerticalAlignment = VerticalAlignment.Center }.Res(TextBlock.ForegroundProperty, "TextFaint"));
+            row.PointerReleased += (s, e) =>
             {
-                var image = Glyph(icon, 16, 8);
-                image.Stretch = Stretch.Uniform;
-                row.Children.Add(image);
-            }
-            else
-            {
-                var chevron = new Path
-                {
-                    Data = Geometry.Parse(open ? "M 0,0 L 7,0 L 3.5,4 Z" : "M 0,0 L 4,3.5 L 0,7 Z"),
-                    Fill = new SolidColorBrush(Color.FromRgb(0x4A, 0x6A, 0x86)),
-                    Margin = new Thickness(open ? 13 : 15, 0, 0, 0),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                row.Children.Add(chevron);
-                row.Cursor = new Cursor(StandardCursorType.Hand);
-                row.PointerReleased += (s, e) =>
-                {
-                    if (e.Pointer.Type == PointerType.Touch) return;
-                    if (e.InitialPressMouseButton != MouseButton.Left) return;
-                    if (!_collapsedSections.Remove(key)) _collapsedSections.Add(key);
-                    Render();
-                };
-                // A tap, not a release, so scrolling over a heading doesn't fold it.
-                row.Tapped += (s, e) =>
-                {
-                    if (e.Pointer == null || e.Pointer.Type != PointerType.Touch) return;
-                    if (!_collapsedSections.Remove(key)) _collapsedSections.Add(key);
-                    Render();
-                };
-            }
-
-            row.Children.Add(new WlmText
-            {
-                Text = title,
-                FontSize = 12,
-                Foreground = SectionBrush,
-                Margin = new Thickness(icon == null || Touch ? 30 : 27, 0, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
+                if (e.InitialPressMouseButton != MouseButton.Left) return;
+                if (!_collapsedSections.Remove(key)) _collapsedSections.Add(key);
+                Render();
+            };
             _host.Children.Add(row);
             return open;
         }
 
-        private void AddHint(string text, double top, double left = 40)
-        {
-            _host.Children.Add(new WlmText
-            {
-                Text = text,
-                FontSize = 10.67,
-                Foreground = HintBrush,
-                Margin = new Thickness(left, top + 3, 10, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-            });
-        }
-
         private static string RowKey(string id) => "row:" + id;
 
-        private Grid NewRow(string id)
+        private Border NewRow(string id, double indent)
         {
-            var selected = id == _selectedId;
-            var row = new Grid
+            var row = new Border
             {
                 Tag = RowKey(id),
                 Height = RowHeight,
-                Background = selected ? SelectedFill : Brushes.Transparent,
-                Cursor = new Cursor(StandardCursorType.Hand),
+                Padding = new Thickness(indent, 0, 10, 0),
                 Margin = new Thickness(1, 0, 1, 0),
             };
-            if (selected)
-            {
-                row.Children.Add(new Border { BorderBrush = SelectionBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2) });
-            }
-            row.PointerEntered += (s, e) => { if (id != _selectedId) row.Background = HoverFill; };
-            row.PointerExited += (s, e) => { if (id != _selectedId) row.Background = Brushes.Transparent; };
+            row.Classes.Add("row");
+            if (id == _selectedId) row.Classes.Add("selected");
             return row;
         }
 
-        private void WireRow(Grid row, string id, Action activate, Action<Control> menu)
+        private void WireRow(Border row, string id, Action activate, Action<Control> menu)
         {
-            // Touch (a phone, or a touchscreen laptop): a tap opens, a long press is the
-            // right-click menu. A tap rather than a press, so scrolling the list never opens a chat.
             row.Tapped += (s, e) =>
             {
                 if (e.Handled || e.Pointer == null || e.Pointer.Type != PointerType.Touch) return;
-                // A tap opens the chat without selecting the row: on a phone a selection left
-                // behind stays highlighted on the list after coming back.
                 activate();
             };
             row.Holding += (s, e) =>
@@ -350,9 +307,7 @@ namespace HearthLiveMessenger.App.ContactList
                 e.Handled = true;
                 _selectedId = id;
                 Render();
-                // Render() rebuilt the list, so this row has left the tree: anchor the menu on
-                // its replacement, or it has nowhere to open.
-                var fresh = _host.Children.OfType<Grid>().FirstOrDefault(r => r.Tag as string == RowKey(id));
+                var fresh = _host.Children.OfType<Border>().FirstOrDefault(r => r.Tag as string == RowKey(id));
                 menu(fresh ?? row);
             };
             row.PointerPressed += (s, e) =>
@@ -386,63 +341,55 @@ namespace HearthLiveMessenger.App.ContactList
             };
         }
 
+        private static Grid Line(Control left, Control name, Control rest, Control note)
+        {
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), VerticalAlignment = VerticalAlignment.Center };
+            if (left != null) { left.Margin = new Thickness(0, 0, 8, 0); grid.Children.Add(left); }
+            Grid.SetColumn(name, 1);
+            grid.Children.Add(name);
+            if (rest != null) { Grid.SetColumn(rest, 2); rest.Margin = new Thickness(6, 0, 0, 0); grid.Children.Add(rest); }
+            if (note != null) { Grid.SetColumn(note, 3); note.Margin = new Thickness(8, 0, 0, 0); grid.Children.Add(note); }
+            return grid;
+        }
+
+        private static TextBlock Note(string text, string colour = "TextFaint")
+        {
+            return new TextBlock { Text = text, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }.Res(TextBlock.ForegroundProperty, colour);
+        }
+
         private Control BuildRoomRow(Room room)
         {
-            var row = NewRow(room.Id);
+            var row = NewRow(room.Id, 22);
             var expanded = _expanded.Contains(room.Id);
-
-            var chevron = new Path
-            {
-                Data = Geometry.Parse(expanded ? "M 0,0 L 7,0 L 3.5,4 Z" : "M 0,0 L 4,3.5 L 0,7 Z"),
-                Fill = new SolidColorBrush(Color.FromRgb(0x4A, 0x6A, 0x86)),
-                Margin = new Thickness(expanded ? 8 : 10, 0, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            var chevronHit = new Border
-            {
-                Width = Touch ? 34 : 14,
-                Background = Brushes.Transparent,
-                Margin = new Thickness(5, 0, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-            };
-            chevronHit.Tapped += (s, e) =>
-            {
-                if (e.Pointer == null || e.Pointer.Type != PointerType.Touch) return;
-                if (!_expanded.Remove(room.Id)) _expanded.Add(room.Id);
-                Render();
-                e.Handled = true;
-            };
-            chevronHit.PointerPressed += (s, e) =>
-            {
-                if (e.Pointer.Type == PointerType.Touch) { e.Handled = true; return; }
-                if (!e.GetCurrentPoint(chevronHit).Properties.IsLeftButtonPressed) return;
-                if (!_expanded.Remove(room.Id)) _expanded.Add(room.Id);
-                Render();
-                e.Handled = true;
-            };
-            row.Children.Add(chevron);
-
-            var glyph = Glyph("Assets/glyph-group2.png", 16, 16);
-            glyph.Stretch = Stretch.Uniform;
-            row.Children.Add(glyph);
 
             int unread;
             _unread.TryGetValue(room.Id, out unread);
             var label = string.IsNullOrWhiteSpace(room.Name) ? "Group conversation" : Displayable(room.Name);
-            if (unread > 0) label += " (" + unread + ")";
 
-            row.Children.Add(new WlmText
+            var square = HearthParts.PresenceSquare(room.Members != null && room.Members.Any(m => m != null && m.Id != (_account.Me == null ? null : _account.Me.Id) && HearthParts.IsOnline(m.Status)) ? PresenceStatus.Online : PresenceStatus.Offline);
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            var chevron = new TextBlock { Text = expanded ? "▾" : "▸", FontSize = 11, Width = 10, VerticalAlignment = VerticalAlignment.Center, Cursor = new Cursor(StandardCursorType.Hand), Background = Brushes.Transparent }
+                .Res(TextBlock.ForegroundProperty, "TextSoft");
+            chevron.PointerPressed += (s, e) =>
             {
-                Text = label,
-                FontSize = 12,
-                IsBold = unread > 0,
-                Foreground = unread > 0 ? SectionBrush : NameBrush,
-                Margin = new Thickness(36, 0, 4, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            row.Children.Add(chevronHit);
+                if (!_expanded.Remove(room.Id)) _expanded.Add(room.Id);
+                Render();
+                e.Handled = true;
+            };
+            head.Children.Add(chevron);
+            var name = HearthParts.Text(label, 12.5, unread > 0 ? "Section" : "Text", unread > 0);
+            head.Children.Add(name);
+
+            Control note = null;
+            if (unread > 0) note = Note(unread + " new", "Section");
+            else if (room.Encrypted)
+            {
+                var lockRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+                lockRow.Children.Add(HearthParts.Glyph(HearthParts.Glyphs.Lock, 10, "TextFaint"));
+                lockRow.Children.Add(Note("e2e"));
+                note = lockRow;
+            }
+            row.Child = Line(square, head, null, note);
 
             WireRow(row, room.Id, () => RoomActivated?.Invoke(room), r => RoomMenuRequested?.Invoke(room, r));
             return row;
@@ -450,80 +397,62 @@ namespace HearthLiveMessenger.App.ContactList
 
         private void AddMemberRows(Room room)
         {
-            if (room.Members == null || room.Members.Count == 0)
-            {
-                AddHint("There are no members in this group.", 0, 46);
-                return;
-            }
-
+            if (room.Members == null) return;
             var selfId = _account.Me == null ? null : _account.Me.Id;
             foreach (var member in room.Members
                 .Where(m => m != null && m.Id != selfId)
                 .OrderBy(m => m.DisplayName ?? m.Username, StringComparer.CurrentCultureIgnoreCase))
             {
-                var row = new Grid { Height = MemberHeight };
                 var status = string.IsNullOrEmpty(member.Status) ? PresenceStatus.Offline : member.Status;
-                row.Children.Add(Glyph("Assets/" + PresenceFile(status), 12, 34));
-                row.Children.Add(new WlmText
-                {
-                    Text = string.IsNullOrWhiteSpace(member.DisplayName) ? Displayable(member.Username) : Displayable(member.DisplayName),
-                    FontSize = 12,
-                    Foreground = NameBrush,
-                    Margin = new Thickness(50, 0, 4, 0),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
+                var row = new Border { Height = RowHeight - 3, Padding = new Thickness(50, 0, 10, 0) };
+                var name = string.IsNullOrWhiteSpace(member.DisplayName) ? Displayable(member.Username) : Displayable(member.DisplayName);
+                row.Child = Line(HearthParts.PresenceSquare(status), HearthParts.Text(name, 12, "TextSoft"), null,
+                    member.Id == room.CreatedBy ? Note("maker") : null);
                 _host.Children.Add(row);
             }
         }
 
-        private Control BuildRow(Contact contact)
+        private Control BuildRow(Contact contact, string keyPrefix = "")
         {
-            var row = NewRow(contact.User.Id);
-            row.Children.Add(Glyph("Assets/" + PresenceFile(contact.Status), 12, 20));
+            var row = NewRow(keyPrefix + contact.User.Id, 22);
 
             int unread;
             _unread.TryGetValue(contact.User.Id, out unread);
-            var name = string.IsNullOrWhiteSpace(contact.User.DisplayName)
+            var display = string.IsNullOrWhiteSpace(contact.User.DisplayName)
                 ? Displayable(contact.User.Username)
                 : Displayable(contact.User.DisplayName);
-            if (unread > 0) name += " (" + unread + ")";
-            if (contact.IsIncomingRequest) name += " (wants to add you)";
+            var name = HearthParts.Text(display, 12.5, unread > 0 ? "Section" : "Text", unread > 0);
 
-            var line = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(36, 0, 4, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                ClipToBounds = true,
-            };
-            line.Children.Add(new WlmText
-            {
-                Text = name,
-                FontSize = 12,
-                IsBold = unread > 0,
-                Foreground = unread > 0 ? SectionBrush : NameBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
+            Control personal = null;
+            var message = Displayable(contact.User.StatusMessage);
+            if (!string.IsNullOrWhiteSpace(message) && !contact.IsIncomingRequest && !contact.IsOutgoingRequest)
+                personal = HearthParts.Text(message, 12, "TextSoft");
 
-            // The client prints the personal message after the name, in grey.
-            var personal = Displayable(contact.User.StatusMessage);
-            if (!string.IsNullOrWhiteSpace(personal))
+            Control note = null;
+            if (contact.IsIncomingRequest)
             {
-                line.Children.Add(new WlmText
-                {
-                    Text = "- " + personal,
-                    FontSize = 12,
-                    Foreground = HintBrush,
-                    Margin = new Thickness(5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
+                var answers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+                answers.Children.Add(Small(HearthParts.Word("Accept", () => RequestAnswered?.Invoke(contact, true))));
+                answers.Children.Add(Note("·"));
+                answers.Children.Add(Small(HearthParts.Word("Ignore", () => RequestAnswered?.Invoke(contact, false))));
+                note = answers;
             }
-            row.Children.Add(line);
+            else if (contact.IsOutgoingRequest) note = Note("sent");
+            else if (unread > 0) note = Note(unread + " new", "Section");
+            else if (_typing.Contains(contact.User.Id)) note = Note("writing…", "Typing");
 
-            WireRow(row, contact.User.Id, () => ContactActivated?.Invoke(contact), r => ContactMenuRequested?.Invoke(contact, r));
+            row.Child = Line(HearthParts.PresenceSquare(contact.Status), name, personal, note);
+            if (!contact.IsOutgoingRequest)
+                WireRow(row, keyPrefix + contact.User.Id, () => ContactActivated?.Invoke(contact), r => ContactMenuRequested?.Invoke(contact, r));
             return row;
+        }
+
+        private static Button Small(Button word)
+        {
+            word.FontSize = 11;
+            word.Padding = new Thickness(3, 0);
+            word.Classes.Add("link");
+            return word;
         }
 
         internal sealed class Contact
@@ -534,10 +463,13 @@ namespace HearthLiveMessenger.App.ContactList
 
             public bool IsIncomingRequest { get; set; }
 
+            public bool IsOutgoingRequest { get; set; }
+
             public string Status
             {
                 get
                 {
+                    if (IsIncomingRequest || IsOutgoingRequest) return PresenceStatus.Offline;
                     var status = User.Status;
                     if (status == PresenceStatus.Online || status == PresenceStatus.Busy || status == PresenceStatus.Away) return status;
                     return PresenceStatus.Offline;

@@ -94,14 +94,23 @@
     video.playsInline = true;
     video.muted = true;               // tiles never carry sound; audio has its own elements
     el.appendChild(video);
+    var face = document.createElement('div');
+    face.className = 'face';
+    face.textContent = initial(name || identity);
+    el.appendChild(face);
     var label = document.createElement('div');
     label.className = 'label';
     label.textContent = name || identity;
     el.appendChild(label);
     stage.appendChild(el);
-    var tile = { el: el, video: video, label: label, identity: identity, name: name, isLocal: isLocal, videoTrack: null };
+    var tile = { el: el, video: video, face: face, label: label, identity: identity, name: name, isLocal: isLocal, videoTrack: null };
     tiles.set(identity, tile);
     return tile;
+  }
+
+  function initial(name) {
+    var t = String(name || '?').trim();
+    return t.length ? t.charAt(0).toUpperCase() : '?';
   }
 
   function dropTile(identity) {
@@ -135,6 +144,7 @@
       var tile = tiles.get(id) || makeTile(id, name, item.local);
       tile.name = name;
       tile.label.textContent = name;
+      if (tile.face) tile.face.textContent = initial(name);
       var track = cameraTrackOf(p);
       if (track !== tile.videoTrack) {
         if (tile.videoTrack) { try { tile.videoTrack.detach(tile.video); } catch (e) { } }

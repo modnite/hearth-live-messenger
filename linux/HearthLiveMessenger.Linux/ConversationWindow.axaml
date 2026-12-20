@@ -1,200 +1,108 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ui="using:HearthLiveMessenger.App.Rendering"
+        xmlns:h="using:HearthLiveMessenger.App.Hearth"
         x:Class="HearthLiveMessenger.App.ConversationWindow"
-        Title="Hearth Live Messenger" Icon="/Assets/app.ico"
-        Width="469" Height="351" MinWidth="469" MinHeight="284"
-        WindowStartupLocation="CenterScreen" Background="White"
+        Title="Conversation" Icon="/Assets/app.ico"
+        Width="485" Height="560" MinWidth="380" MinHeight="380"
+        WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True" DragDrop.AllowDrop="True">
-  <!-- Same regions and coordinates as the Windows build's conversation window
-       (client area: the Windows XAML's 485 x 390 minus a 16 x 39 px frame). -->
-  <Window.Styles>
-    <Style Selector="Rectangle.tool">
-      <Setter Property="Fill" Value="Transparent" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Rectangle.tool:pointerover">
-      <Setter Property="Fill" Value="#4080C8F0" />
-    </Style>
-    <Style Selector="Rectangle.hit">
-      <Setter Property="Fill" Value="Transparent" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="SelectableTextBlock">
-      <Setter Property="SelectionBrush" Value="#593399FF" />
-    </Style>
-  </Window.Styles>
-
-  <Grid x:Name="Root" Background="White" RenderOptions.BitmapInterpolationMode="None" RenderOptions.TextRenderingMode="SubpixelAntialias">
+  <!-- DesktopA board: B (1:1, 485 x 520) and C (group, 528 x 519 with members), in Hearth parts. -->
+  <Grid x:Name="Root" RowDefinitions="Auto,Auto,*,Auto">
     <Grid.RenderTransform>
       <TranslateTransform />
     </Grid.RenderTransform>
-    <Grid.RowDefinitions>
-      <RowDefinition Height="30" />
-      <RowDefinition Height="135" />
-      <RowDefinition Height="*" />
-      <RowDefinition Height="59" />
-    </Grid.RowDefinitions>
 
-    <!-- Menu strip: sliced so it stretches; the tail stays right. The cut sits
-         at 400 so the overflow chevron (art x 405-414) moves with the tail
-         instead of splitting in two when the window is wider than 469. -->
-    <Grid Grid.Row="0" ColumnDefinitions="400,*,69">
-      <Canvas Grid.Column="0" Width="400" Height="30" ClipToBounds="True">
-        <Image Width="410" Height="30" Stretch="None" Source="{ui:Art im-strip-left.png}" />
-      </Canvas>
-      <Rectangle Grid.Column="1" Height="30">
-        <Rectangle.Fill>
-          <!-- STRIP stops from tools/svgart/chat.py -->
-          <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-            <GradientStop Offset="0" Color="#c3e7f9" />
-            <GradientStop Offset="0.034" Color="#8dd2f3" />
-            <GradientStop Offset="0.067" Color="#84cff2" />
-            <GradientStop Offset="0.1" Color="#76c9f0" />
-            <GradientStop Offset="0.134" Color="#68c4ef" />
-            <GradientStop Offset="0.2" Color="#61c1ee" />
-            <GradientStop Offset="0.34" Color="#52bbec" />
-            <GradientStop Offset="0.5" Color="#45b6eb" />
-            <GradientStop Offset="0.533" Color="#43b5eb" />
-            <GradientStop Offset="0.534" Color="#39abe1" />
-            <GradientStop Offset="0.7" Color="#3aade4" />
-            <GradientStop Offset="0.9" Color="#3cb2e9" />
-            <GradientStop Offset="1" Color="#3cb2ea" />
-          </LinearGradientBrush>
-        </Rectangle.Fill>
-      </Rectangle>
-      <Canvas Grid.Column="2" Width="69" Height="30" ClipToBounds="True">
-        <Image Canvas.Left="-400" Width="410" Height="30" Stretch="None" Source="{ui:Art im-strip-left.png}" />
-        <Image Canvas.Left="10" Width="59" Height="30" Stretch="None" Source="{ui:Art im-strip-tail.png}" />
-      </Canvas>
-      <Rectangle x:Name="CallHit" Classes="tool" Grid.Column="0" Width="40" Height="28"
-                 HorizontalAlignment="Left" Margin="166,1,0,0" ToolTip.Tip="Start a call" />
-    </Grid>
+    <!-- Word strip -->
+    <Border Grid.Row="0" Classes="strip">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel x:Name="StripWords" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button x:Name="CallHit" Classes="bar" Content="Call" ToolTip.Tip="Call" />
+          <Button x:Name="SharedHit" Classes="bar" Content="Shared" />
+          <Button x:Name="PinsHit" Classes="bar" Content="Pins" />
+          <Button x:Name="SearchHit" Classes="bar" Content="Search" />
+          <Button x:Name="InviteHit" Classes="bar" Content="Invite" IsVisible="False" />
+        </StackPanel>
+        <Button x:Name="PeerMenuHit" Grid.Column="1" Classes="bar" Content="»" FontSize="14" Padding="9,0" ToolTip.Tip="More" />
+      </Grid>
+    </Border>
 
-    <!-- Header band: picture and name stay put, the sky plate scales with the window. -->
-    <Grid x:Name="BandCanvas" Grid.Row="1" ClipToBounds="True">
-      <Image x:Name="BandImage" Stretch="Fill" RenderOptions.BitmapInterpolationMode="HighQuality"
-             Source="{ui:Art im-band-right.png}" />
-      <Image x:Name="CompactImage" Stretch="Fill" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"
-             Source="{ui:Art im-band-compact.png}" />
+    <!-- Sky band (1:1): the peer's large framed tile, name (status), personal message, lock line. -->
+    <Border x:Name="BandCanvas" Grid.Row="1" Classes="sky" Padding="22,16,16,16">
+      <Grid ColumnDefinitions="Auto,*">
+        <Border x:Name="PeerTileHost" Cursor="Hand" Margin="0,0,16,0" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock x:Name="PeerName" FontSize="18" Foreground="{DynamicResource H.Caption}" TextTrimming="CharacterEllipsis" MaxWidth="230" />
+            <TextBlock x:Name="PeerStatus" FontSize="12" Foreground="{DynamicResource H.Caption}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+          </StackPanel>
+          <TextBlock x:Name="PeerMessage" FontSize="12.5" Foreground="{DynamicResource H.Who}" TextTrimming="CharacterEllipsis" />
+          <StackPanel x:Name="LockLine" Orientation="Horizontal" Spacing="5" Margin="0,4,0,0" IsVisible="False">
+            <Path Data="{x:Static h:HearthParts+Glyphs.Lock}" Fill="{DynamicResource H.Link}" Width="11" Height="11" Stretch="Uniform" />
+            <TextBlock Text="End-to-end encrypted" FontSize="12" Foreground="{DynamicResource H.Link}" />
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+    </Border>
 
-      <Border x:Name="BandAvatarClip" Width="94" Height="94" HorizontalAlignment="Left" VerticalAlignment="Top"
-              Margin="47,29,0,0" ClipToBounds="True">
-        <Image x:Name="BandAvatar" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"
-               Source="{ui:Art im-avatar-default.png}" />
+    <!-- Body: (group) member column | pinned line, search bar, transcript, typing line -->
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
+      <Border x:Name="MemberPanel" Grid.Column="0" Width="188" IsVisible="False"
+              Background="{DynamicResource H.Surface}" BorderBrush="{DynamicResource H.LineSoft}" BorderThickness="0,0,1,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel x:Name="MemberStack" Margin="10,10,8,10" Spacing="2" />
+        </ScrollViewer>
       </Border>
-      <Image x:Name="PeerFrameLarge" Width="146" Height="134" HorizontalAlignment="Left" VerticalAlignment="Top"
-             Margin="20,9,0,0" Stretch="None" Source="{ui:Art im-peer-frame.png}" />
-      <Image x:Name="PeerFrameSmall" Width="56" Height="58" HorizontalAlignment="Left" VerticalAlignment="Top"
-             Margin="37,20,0,0" Stretch="None" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"
-             Source="{ui:Art im-peer-frame-small.png}" />
-      <Image x:Name="PeerChevronSmall" Width="24" Height="26" HorizontalAlignment="Left" VerticalAlignment="Top"
-             Margin="8,22,0,0" Stretch="None" Source="{ui:Art im-peer-chevron.png}" />
 
-      <ui:WlmText x:Name="PeerName" HorizontalAlignment="Left" VerticalAlignment="Top"
-                  Margin="182,21,0,0" FontSize="15" Foreground="#1B3C5A" />
-      <ui:WlmText x:Name="PeerStatus" HorizontalAlignment="Left" VerticalAlignment="Top"
-                  Margin="260,25,0,0" FontSize="11" Foreground="#41586B" />
-      <ui:WlmText x:Name="PeerMessage" HorizontalAlignment="Left" VerticalAlignment="Top"
-                  Margin="182,45,0,0" FontSize="11" Foreground="#41586B" />
-
-      <Rectangle x:Name="PeerMenuHit" Classes="hit" Width="22" Height="24" HorizontalAlignment="Left"
-                 VerticalAlignment="Top" Margin="5,18,0,0" ToolTip.Tip="Options" />
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource H.WallWash}">
+        <Border x:Name="PinnedLine" Grid.Row="0" Padding="12,6,12,2" IsVisible="False" Cursor="Hand" Background="Transparent">
+          <TextBlock x:Name="PinnedText" FontSize="12" Foreground="{DynamicResource H.TextSoft}"
+                     HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </Border>
+        <Grid x:Name="SearchBar" Grid.Row="1" ColumnDefinitions="*,Auto" Margin="10,8,10,2" IsVisible="False">
+          <TextBox x:Name="SearchBox" Classes="search" Watermark="Search this chat" />
+          <Button x:Name="SearchClose" Grid.Column="1" Classes="icon" Margin="4,0,0,0">
+            <Path Data="{x:Static h:HearthParts+Glyphs.Close}" Fill="{DynamicResource H.TextSoft}" Width="10" Height="10" Stretch="Uniform" />
+          </Button>
+        </Grid>
+        <ScrollViewer x:Name="TranscriptScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="Transcript" Margin="12,8,12,10" Spacing="3" />
+        </ScrollViewer>
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="14,0,12,4">
+          <TextBlock x:Name="TypingLine" FontSize="12" Foreground="{DynamicResource H.Typing}" IsVisible="False" />
+          <TextBlock x:Name="StatusLine" Grid.Column="1" FontSize="11" Foreground="{DynamicResource H.TextFaint}" />
+        </Grid>
+      </Grid>
     </Grid>
 
-    <!-- Transcript -->
-    <ScrollViewer x:Name="TranscriptScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
-                  HorizontalScrollBarVisibility="Disabled" Background="White">
-      <StackPanel x:Name="Transcript" Margin="0,4,0,0" />
-    </ScrollViewer>
+    <!-- Composer -->
+    <Border Grid.Row="3" Classes="composer" Padding="12,8,12,10">
+      <StackPanel Spacing="7">
+        <Grid x:Name="ReplyBar" ColumnDefinitions="Auto,*,Auto" IsVisible="False">
+          <Border Width="3" CornerRadius="1.5" Background="{DynamicResource H.ReplyBar}" Margin="0,1,7,1" />
+          <TextBlock x:Name="ReplyText" Grid.Column="1" FontSize="12" Foreground="{DynamicResource H.Section}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <Button x:Name="ReplyClose" Grid.Column="2" Classes="icon" Width="22" Height="20">
+            <Path Data="{x:Static h:HearthParts+Glyphs.Close}" Fill="{DynamicResource H.TextSoft}" Width="9" Height="9" Stretch="Uniform" />
+          </Button>
+        </Grid>
+        <TextBox x:Name="Composer" Classes="composer" Watermark="Type a message" MaxHeight="120" />
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Button x:Name="EmoticonHit" Classes="word" ToolTip.Tip="Emoji, GIFs and stickers">
+              <StackPanel Orientation="Horizontal" Spacing="3">
+                <Path Data="{x:Static h:HearthParts+Glyphs.Smile}" Fill="{DynamicResource H.Section}" Width="15" Height="15" Stretch="Uniform" />
+                <Path Data="M 0,0 L 7,0 L 3.5,4 Z" Fill="{DynamicResource H.Section}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="NudgeHit" Classes="word" Content="Nudge" />
+            <Button x:Name="AttachHit" Classes="word" Content="Attach" />
+          </StackPanel>
+          <Button x:Name="SendButton" Grid.Column="2" Classes="primary" Content="Send" />
+        </Grid>
+      </StackPanel>
+    </Border>
 
-    <Border x:Name="MemberPanel" Grid.Row="2" Width="190" HorizontalAlignment="Left"
-            VerticalAlignment="Top" Background="White" Margin="0,8,0,0" IsVisible="False" />
-
-    <!-- Composer: rounded input, then the client's toolbar directly under it. -->
-    <Grid Grid.Row="3">
-      <Grid.Background>
-        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-          <GradientStop Color="#F9FCFE" Offset="0" />
-          <GradientStop Color="#E3F2F8" Offset="1" />
-        </LinearGradientBrush>
-      </Grid.Background>
-      <Border x:Name="ComposerRing" Margin="178,4,18,0" Height="27" VerticalAlignment="Top"
-              Background="#F6FCFF" BorderBrush="#9AC3DE" BorderThickness="1" CornerRadius="4">
-        <TextBox x:Name="Composer" Classes="bare" Margin="6,0,6,0" FontSize="12" AcceptsReturn="False" />
-      </Border>
-      <Rectangle x:Name="ToolbarBack" Margin="452,31,18,0" Height="28" VerticalAlignment="Top">
-        <Rectangle.Fill>
-          <!-- TOOLBAR_BG stops from tools/svgart/chat.py -->
-          <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-            <GradientStop Offset="0" Color="#ffffff" />
-            <GradientStop Offset="0.036" Color="#fcfeff" />
-            <GradientStop Offset="0.07" Color="#f3fcff" />
-            <GradientStop Offset="0.25" Color="#edfaff" />
-            <GradientStop Offset="0.33" Color="#e9f9ff" />
-            <GradientStop Offset="0.5" Color="#e2f4fb" />
-            <GradientStop Offset="0.501" Color="#d8eaf1" />
-            <GradientStop Offset="0.89" Color="#d8eaf1" />
-            <GradientStop Offset="0.9" Color="#dbedf4" />
-            <GradientStop Offset="0.93" Color="#e9f9ff" />
-            <GradientStop Offset="0.96" Color="#e9f9ff" />
-            <GradientStop Offset="0.965" Color="#bdd5df" />
-            <GradientStop Offset="1" Color="#bdd5df" />
-          </LinearGradientBrush>
-        </Rectangle.Fill>
-      </Rectangle>
-      <Image x:Name="ToolbarImage" Width="275" Height="28" Margin="177,31,0,0"
-             HorizontalAlignment="Left" VerticalAlignment="Top" Stretch="None"
-             Source="{ui:Art im-toolbar.png}" />
-      <Canvas>
-        <Rectangle x:Name="EmoticonHit" Classes="tool" Canvas.Left="180" Canvas.Top="34" Width="44" Height="23" ToolTip.Tip="Emoticons" />
-        <Rectangle x:Name="StickerHit" Classes="tool" Canvas.Left="224" Canvas.Top="34" Width="26" Height="23" ToolTip.Tip="Stickers and GIFs" />
-        <Rectangle x:Name="NudgeHit" Classes="tool" Canvas.Left="250" Canvas.Top="34" Width="32" Height="23" ToolTip.Tip="Send a nudge" />
-        <Rectangle x:Name="AttachHit" Classes="tool" Canvas.Left="370" Canvas.Top="34" Width="30" Height="23" ToolTip.Tip="Send a file" />
-      </Canvas>
-    </Grid>
-
-    <TextBlock x:Name="TypingLine" Grid.Row="2" Margin="199,0,8,4" FontSize="11"
-               Foreground="#2F6FA6" Background="White" VerticalAlignment="Bottom"
-               HorizontalAlignment="Left" IsHitTestVisible="False" />
-    <TextBlock x:Name="StatusLine" Grid.Row="2" Margin="8,0,8,6" FontSize="10"
-               Foreground="#8A8A8A" VerticalAlignment="Bottom" HorizontalAlignment="Right" />
-
-    <Rectangle x:Name="ComposerShadow" Grid.Row="2" Height="4" Margin="178,0,18,0"
-               VerticalAlignment="Bottom" IsHitTestVisible="False">
-      <Rectangle.Fill>
-        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-          <GradientStop Color="#00FFFFFF" Offset="0" />
-          <GradientStop Color="#FFE3E7E8" Offset="1" />
-        </LinearGradientBrush>
-      </Rectangle.Fill>
-    </Rectangle>
-
-    <!-- My picture, pinned bottom-left beside the input. -->
-    <Grid x:Name="MyTileHost" Grid.Row="0" Grid.RowSpan="4" Width="146" Height="132"
-          HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="22,0,0,1">
-      <Border x:Name="MyAvatarClip" Width="94" Height="94" HorizontalAlignment="Left" VerticalAlignment="Top"
-              Margin="25,17,0,0" ClipToBounds="True">
-        <Image x:Name="MyAvatar" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"
-               Source="{ui:Art im-avatar-default-mine.png}" />
-      </Border>
-      <Image x:Name="MyFrame" Width="146" Height="132" Stretch="None" Source="{ui:Art im-my-tile.png}" />
-    </Grid>
-
-    <Rectangle Grid.Row="2" Height="1" VerticalAlignment="Top" Fill="White" IsHitTestVisible="False" />
-
-    <!-- My-picture dropdown: anchored to the bottom so it follows the tile on resize. -->
-    <Grid Grid.RowSpan="4" x:Name="MyChrome" Width="24" Height="24" HorizontalAlignment="Left"
-          VerticalAlignment="Bottom" Margin="8,0,0,99">
-      <Image x:Name="MyChevron" Width="24" Height="24" Stretch="None" Source="{ui:Art im-my-chevron.png}" />
-      <Rectangle x:Name="MyChevronHit" Classes="hit" ToolTip.Tip="Options" />
-    </Grid>
-
-    <Popup x:Name="StickerPopup" PlacementTarget="{Binding #StickerHit}" Placement="Top"
-           HorizontalOffset="-60" VerticalOffset="-4" IsLightDismissEnabled="True"
-           x:CompileBindings="False" />
-    <Popup x:Name="EmoticonPopup" PlacementTarget="{Binding #EmoticonHit}" Placement="Top"
-           HorizontalOffset="-40" VerticalOffset="-4" IsLightDismissEnabled="True"
-           x:CompileBindings="False" />
+    <Popup x:Name="StickerPopup" Placement="TopEdgeAlignedLeft" VerticalOffset="-6" IsLightDismissEnabled="True" />
+    <Popup x:Name="EmoticonPopup" Placement="TopEdgeAlignedLeft" VerticalOffset="-6" IsLightDismissEnabled="True" />
   </Grid>
 </Window>

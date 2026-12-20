@@ -413,6 +413,10 @@ namespace HearthLiveMessenger.Core
                 {
                     var call = ev.AsCallState();
                     if (call == null) break;
+                    // Keep the list of calls in progress current, for "in a call · join" lines.
+                    var calls = (ActiveCalls ?? new List<CallState>()).Where(c => c != null && c.RoomId != call.RoomId).ToList();
+                    if (call.Participants != null && call.Participants.Count > 0) calls.Add(call);
+                    ActiveCalls = calls;
                     Raise(CallStateChanged, call);
                     break;
                 }
@@ -453,6 +457,8 @@ namespace HearthLiveMessenger.Core
                 case RealtimeEventKind.CallEnd:
                 {
                     var roomId = ev.Raw.Value<string>("roomId");
+                    if (ActiveCalls != null && !string.IsNullOrEmpty(roomId))
+                        ActiveCalls = ActiveCalls.Where(c => c != null && c.RoomId != roomId).ToList();
                     if (!string.IsNullOrEmpty(roomId)) Raise(CallEnded, roomId);
                     break;
                 }

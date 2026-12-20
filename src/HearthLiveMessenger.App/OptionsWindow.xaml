@@ -1,57 +1,34 @@
 <Window x:Class="HearthLiveMessenger.App.OptionsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Options"
-        Width="700" Height="660" MinWidth="640" MinHeight="520"
-        WindowStartupLocation="CenterOwner"
-        Background="#EEF4F8"
-        FontFamily="Segoe UI"
-        FontSize="12"
-        UseLayoutRounding="True"
-        SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Display">
-  <!-- The nine-page Options of the approved desktop design (Desktop v2, boards E to H): one page per area of the Hearth server,
-       a search box over the pages, and OK / Cancel / Apply. The pages are built in code (OptionsWindow.xaml.cs and OptionsPages.cs). -->
+        xmlns:h="clr-namespace:HearthLiveMessenger.App.Hearth"
+        Title="Options" Style="{StaticResource H.Window}"
+        Width="720" Height="600" MinWidth="620" MinHeight="460"
+        WindowStartupLocation="CenterOwner">
+  <!-- Options laid out like Ember's settings and the Linux client: a searchable page list on the left,
+       cards of rows on the right. Switches apply at once; the rest is saved when the window closes. -->
   <Grid>
-    <Grid.RowDefinitions>
-      <RowDefinition Height="Auto" />
-      <RowDefinition Height="*" />
-      <RowDefinition Height="Auto" />
-    </Grid.RowDefinitions>
-
-    <Border Grid.Row="0" Background="White" BorderBrush="#D8E8F0" BorderThickness="0,0,0,1" Padding="10,8">
-      <Grid>
-        <TextBox x:Name="SearchBox" Height="24" VerticalContentAlignment="Center" Padding="4,0"
-                 BorderBrush="#8FB6CC" BorderThickness="1" TextChanged="OnSearchChanged" />
-        <TextBlock x:Name="SearchHint" IsHitTestVisible="False" Foreground="#6D6D6D" Margin="8,0,0,0"
-                   VerticalAlignment="Center" Text="Search settings (try “backup”, “sound”, “code”)" />
-      </Grid>
-    </Border>
-
-    <Grid Grid.Row="1">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="168" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
-      <Border Grid.Column="0" Background="White" BorderBrush="#D8E8F0" BorderThickness="0,0,1,0" Padding="8">
-        <StackPanel x:Name="NavList" />
-      </Border>
-      <ScrollViewer Grid.Column="1" x:Name="PageScroll" VerticalScrollBarVisibility="Auto" Background="#F4F9FC">
-        <StackPanel x:Name="PageHost" Margin="12,10,12,12" />
-      </ScrollViewer>
-    </Grid>
-
-    <Border Grid.Row="2" Background="#E9F3F9" BorderBrush="#D8E8F0" BorderThickness="0,1,0,0" Padding="10,7">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="196" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Border Grid.Column="0" Background="{DynamicResource H.Card}" BorderBrush="{DynamicResource H.Line}" BorderThickness="0,0,1,0">
       <DockPanel>
-        <TextBlock x:Name="ResetLink" DockPanel.Dock="Left" Text="Reset this page to defaults" Foreground="#777777"
-                   VerticalAlignment="Center" Cursor="Hand" MouseLeftButtonUp="OnResetPage" />
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-          <TextBlock x:Name="StatusText" Foreground="#C03535" VerticalAlignment="Center" Margin="0,0,12,0" MaxWidth="260" TextTrimming="CharacterEllipsis" />
-          <Button Content="OK" Width="72" Height="23" Margin="0,0,8,0" IsDefault="True" Click="OnOk" />
-          <Button Content="Cancel" Width="72" Height="23" Margin="0,0,8,0" IsCancel="True" />
-          <Button x:Name="ApplyButton" Content="Apply" Width="72" Height="23" Click="OnApply" />
-        </StackPanel>
+        <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource H.Search}" h:HA.Watermark="Search settings"
+                 Margin="10,12,10,8" TextChanged="OnSearchChanged" />
+        <h:HStack x:Name="NavList" Spacing="1" Margin="8,4,8,8" />
       </DockPanel>
     </Border>
+    <DockPanel Grid.Column="1" Background="{DynamicResource H.Wall}">
+      <Border DockPanel.Dock="Bottom" Style="{StaticResource H.Footer}" Padding="12,8">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Style="{StaticResource H.Primary}" Content="Done" IsDefault="True" Click="OnOk" />
+          <TextBlock x:Name="StatusText" Foreground="{DynamicResource H.Danger}" VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+      </Border>
+      <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto">
+        <h:HStack x:Name="PageHost" Margin="18,14,18,18" Spacing="10" />
+      </ScrollViewer>
+    </DockPanel>
   </Grid>
 </Window>

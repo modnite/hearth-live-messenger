@@ -52,6 +52,7 @@ namespace HearthLiveMessenger.App
             _instance.ActivationRequested += () => Dispatcher.UIThread.Post(RestoreWindow);
 
             _settings = LocalSettings.Load();
+            Hearth.HearthResources.ApplyFrom(_settings);
             Sounds.Enabled = _settings.SoundsEnabled;
             _account = CreateAccount();
 

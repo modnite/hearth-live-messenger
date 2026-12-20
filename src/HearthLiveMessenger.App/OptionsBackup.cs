@@ -1,4 +1,5 @@
 using System;
+using HearthLiveMessenger.App.Hearth;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -11,7 +12,7 @@ namespace HearthLiveMessenger.App
     /// <summary>Options, page six: sending files, and backup with encryption (board G of the desktop design).</summary>
     public partial class OptionsWindow
     {
-        private void FilesPage(StackPanel host)
+        private void FilesPage(Panel host)
         {
             var folder = Field(_settings.DownloadFolder ?? DefaultDownloads(), 230);
             _apply.Add(() => _settings.DownloadFolder = string.IsNullOrWhiteSpace(folder.Text) ? null : folder.Text.Trim());
@@ -24,12 +25,12 @@ namespace HearthLiveMessenger.App
             });
             host.Children.Add(Group("Sending files",
                 Row("Largest file", limit),
-                Check("Ask before opening a downloaded file", _settings.AskBeforeOpen, v => _settings.AskBeforeOpen = v, DeviceTag),
+                Check("Ask before opening a downloaded file", _settings.AskBeforeOpen, v => _settings.AskBeforeOpen = v),
                 Row("Save downloads to", folder, Btn("Browse…", (s, e) =>
                 {
                     var dialog = new System.Windows.Forms.FolderBrowserDialog { SelectedPath = folder.Text, Description = "Where should downloaded files go?" };
                     if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK) folder.Text = dialog.SelectedPath;
-                }), Tag(DeviceTag, false))));
+                }))));
 
             var backup = AppServices.Backup;
             if (backup == null) { host.Children.Add(Group("Backup and encryption", Note("Backup is not available until you are signed in."))); return; }
@@ -55,7 +56,7 @@ namespace HearthLiveMessenger.App
             Action fill = null;
             fill = () => FillPlaces(backup, places, quota, fill);
 
-            var schedule = new ComboBox { Width = 110, Height = 22 };
+            var schedule = new ComboBox { Width = 110 };
             foreach (var n in new[] { "Off", "Daily", "Weekly", "Monthly" }) schedule.Items.Add(n);
             schedule.SelectedIndex = (int)settings.Schedule;
             var time = Field(string.Format("{0:00}:{1:00}", settings.AtMinute / 60, settings.AtMinute % 60), 54);
@@ -79,15 +80,15 @@ namespace HearthLiveMessenger.App
                     Btn("Back up now", (s, e) => BackUpNow(backup, fill)),
                     Btn("Restore…", (s, e) => RestoreFlow(backup))),
                 progress,
-                Row("Automatic backup", auto, Tag(DeviceTag, false)),
+                Row("Automatic backup", auto),
                 Check("Include chat history", settings.IncludeHistory, v => settings.IncludeHistory = v),
                 Check("Include pictures and files up to 64 MB", settings.IncludeMedia, v => settings.IncludeMedia = v),
                 Row("Keep the last", keep, new TextBlock { Text = "backups in each place", VerticalAlignment = VerticalAlignment.Center }),
                 Row(null, Btn("Show backup key…", (s, e) => Run(async () =>
                 {
                     var key = await backup.KeyAsync();
-                    Prompt.Show(this, "Your backup key", "This key seals every backup of this account (AES-256-GCM). Keep a copy somewhere safe: with it, a backup can be opened without signing in.", new Prompt.Item("Key (" + key.Id + ")", key.Text, false, true));
-                })), new TextBlock { Text = "Seals every backup, AES-256-GCM", Foreground = Brush("#777777"), VerticalAlignment = VerticalAlignment.Center }),
+                    Prompt.Show(this, "Your backup key", null, new Prompt.Item("Key (" + key.Id + ")", key.Text, false, true));
+                }))),
                 Note("Everything is sealed on this PC before it leaves, so the places you choose cannot read it."));
             fill();
             return group;
@@ -162,11 +163,11 @@ namespace HearthLiveMessenger.App
             var window = new Window
             {
                 Title = "Add a place to back up to", Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height, Width = 460,
-                ResizeMode = ResizeMode.NoResize, Background = Brush("#EEF4F8"), FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), FontSize = 12,
+                ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Style = HearthParts.S("Window"),
             };
             var panel = new StackPanel { Margin = new Thickness(16, 14, 16, 14) };
-            panel.Children.Add(new TextBlock { Text = "Add a place", FontSize = 18, Foreground = Brush("#355A88"), Margin = new Thickness(0, 0, 0, 8) });
-            var kind = new ComboBox { Height = 24, Margin = new Thickness(0, 0, 0, 8) };
+            panel.Children.Add(new TextBlock { Text = "Add a place", FontSize = 16, Margin = new Thickness(0, 0, 0, 10) }.Res(TextBlock.ForegroundProperty, "Section"));
+            var kind = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
             var kinds = new[]
             {
                 Tuple.Create(Destination.KindServer, "Hearth server (your own folder there)"), Tuple.Create(Destination.KindFolder, "Folder (this PC, a USB drive or a network share)"),
@@ -178,8 +179,8 @@ namespace HearthLiveMessenger.App
             panel.Children.Add(kind);
             var fields = new StackPanel();
             panel.Children.Add(fields);
-            var label = new TextBox { Height = 24 }; var address = new TextBox { Height = 24 }; var user = new TextBox { Height = 24 }; var pass = new PasswordBox { Height = 24 };
-            var region = new TextBox { Height = 24, Text = "us-east-1" }; var bucket = new TextBox { Height = 24 }; var sub = new TextBox { Height = 24 };
+            var label = new TextBox(); var address = new TextBox(); var user = new TextBox(); var pass = new PasswordBox();
+            var region = new TextBox { Text = "us-east-1" }; var bucket = new TextBox(); var sub = new TextBox();
             Action layout = () =>
             {
                 fields.Children.Clear();
@@ -204,14 +205,14 @@ namespace HearthLiveMessenger.App
                     add(k == Destination.KindS3 ? "Secret" : "Password", pass);
                     if (k == Destination.KindS3) { add("Region", region); add("Bucket", bucket); add("Folder in the bucket (optional)", sub); }
                 }
-                else fields.Children.Add(new TextBlock { Text = "Backups go to your own folder on the Hearth server you are signed in to. The server cannot read them.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("#777777"), Margin = new Thickness(0, 6, 0, 0) });
+                else { }
             };
             kind.SelectionChanged += (s, e) => layout();
             layout();
-            var ok = new Button { Content = "Add", Width = 72, Height = 23, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-            var cancel = new Button { Content = "Cancel", Width = 72, Height = 23, IsCancel = true };
+            var ok = new Button { Content = "Add", MinWidth = 72, IsDefault = true, Style = HearthParts.S("Primary") };
+            var cancel = new Button { Content = "Cancel", MinWidth = 72, IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
             ok.Click += (s, e) => window.DialogResult = true;
-            panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), Children = { ok, cancel } });
+            panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), Children = { cancel, ok } });
             window.Content = panel;
             if (window.ShowDialog() != true) return null;
             var chosen = kinds[Math.Max(0, kind.SelectedIndex)].Item1;

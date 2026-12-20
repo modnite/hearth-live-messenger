@@ -1,280 +1,155 @@
 <Window x:Class="HearthLiveMessenger.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ui="clr-namespace:HearthLiveMessenger.App.Rendering"
+        xmlns:h="clr-namespace:HearthLiveMessenger.App.Hearth"
         Title="Hearth Live Messenger"
         Width="310" Height="700"
-        ResizeMode="CanResize"
-        MinWidth="310" MinHeight="420"
+        MinWidth="280" MinHeight="420"
         WindowStartupLocation="CenterScreen"
-        Background="White"
-        FontFamily="{StaticResource WlmFont}"
-        FontSize="12"
-        UseLayoutRounding="True"
-        SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Display"
-        TextOptions.TextRenderingMode="ClearType">
-  <!--
-    All coordinates below are client-area pixels at 100 % DPI, measured from the
-    real 14.0.8117.0416 client (see docs/PARITY-MEASUREMENTS.md). The window
-    frame itself is drawn by the OS: 8 px borders, 31 px caption.
-
-    Every text element is a ui:GdiText whose TopLeft *is its ink box* (same GDI+
-    rasteriser as the client), so Canvas.Left/Top are the reference ink origins.
-  -->
+        Style="{StaticResource H.Window}">
+  <!-- DesktopA board, window A (contact list 310 x 700), in Hearth parts. Same layout as the Linux client. -->
   <Grid>
-  <Canvas x:Name="SignInView" Width="294" Height="661" ClipToBounds="True" Background="White">
-
-    <!-- Signed-out background art (sky, rays, display-picture frame, help glyph). -->
-    <Image Canvas.Left="0" Canvas.Top="0" Width="294" Height="661"
-           Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-           Source="Assets/signin-plate.png" />
-
-    <!-- Heading and body copy. -->
-    <ui:GdiText Canvas.Left="117" Canvas.Top="164" Text="Sign in"
-                FontSize="19" Foreground="{StaticResource HeadingBrushColor}" />
-
-    <ui:GdiText Canvas.Left="24" Canvas.Top="191"
-                Text="Sign in with your Hearth username. Don't have"
-                Foreground="{StaticResource TextColor}" />
-
-    <ui:GdiText Canvas.Left="24" Canvas.Top="206" Text="one?"
-                Foreground="{StaticResource TextColor}" />
-    <ui:GdiText Canvas.Left="52" Canvas.Top="206" Text="Sign up."
-                Foreground="{StaticResource LinkColor}" Cursor="Hand"
-                MouseLeftButtonUp="OnSignUpClick" />
-
-    <!-- Card frame: 1:1 skin art (outer #D8E8F0 rule + inner #F8F8F8 rule and the
-         soft corner AA). The interior is transparent so the plate shows through. -->
-    <Image Canvas.Left="29" Canvas.Top="238" Width="236" Height="210"
-           Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-           Source="Assets/card.png" />
-
-    <!-- Username field (editable combo) -->
-    <TextBox x:Name="Username" Style="{StaticResource WlmField}"
-             Width="224" Height="24" Canvas.Left="35" Canvas.Top="244"
-             Tag="Hearth username" />
-    <!-- Live text, caret and selection, painted by the client's rasteriser. -->
-    <ui:FieldTextOverlay x:Name="UsernameText"
-                         Width="222" Height="22" Canvas.Left="36" Canvas.Top="245" />
-    <Rectangle Canvas.Left="247" Canvas.Top="255" Width="5" Height="1" Fill="#333333" />
-    <Rectangle Canvas.Left="248" Canvas.Top="256" Width="3" Height="1" Fill="#333333" />
-    <Rectangle Canvas.Left="249" Canvas.Top="257" Width="1" Height="1" Fill="#333333" />
-
-    <!-- Password field -->
-    <TextBox x:Name="Password" Style="{StaticResource WlmPassword}"
-             Width="224" Height="24" Canvas.Left="35" Canvas.Top="278"
-             Tag="Enter your password" />
-    <ui:FieldTextOverlay x:Name="PasswordText"
-                         Width="222" Height="22" Canvas.Left="36" Canvas.Top="279" />
-
-    <!-- "Sign in as:" status row -->
-    <ui:GdiText Canvas.Left="36" Canvas.Top="318" Text="Sign in as:"
-                Foreground="{StaticResource TextColor}" />
-    <Image Canvas.Left="95" Canvas.Top="317" Width="14" Height="14"
-           Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-           Source="Assets/badge-online.png" />
-    <ui:GdiText Canvas.Left="113" Canvas.Top="318" Text="Available"
-                Foreground="{StaticResource TextColor}" />
-    <Rectangle Canvas.Left="168" Canvas.Top="322" Width="5" Height="1" Fill="#333333" />
-    <Rectangle Canvas.Left="169" Canvas.Top="323" Width="3" Height="1" Fill="#333333" />
-    <Rectangle Canvas.Left="170" Canvas.Top="324" Width="1" Height="1" Fill="#333333" />
-
-    <!-- Optional checkboxes -->
-    <CheckBox x:Name="RememberMe" Style="{StaticResource WlmCheckBox}"
-              Width="13" Height="13" Canvas.Left="38" Canvas.Top="348" />
-    <ui:GdiText Canvas.Left="56" Canvas.Top="350" Text="Remember me"
-                Foreground="{StaticResource TextColor}" />
-    <CheckBox x:Name="RememberPassword" Style="{StaticResource WlmCheckBox}"
-              Width="13" Height="13" Canvas.Left="38" Canvas.Top="374" />
-    <ui:GdiText Canvas.Left="56" Canvas.Top="376" Text="Remember my password"
-                Foreground="{StaticResource TextColor}" />
-    <CheckBox x:Name="SignInAutomatically" Style="{StaticResource WlmCheckBox}"
-              Width="13" Height="13" Canvas.Left="38" Canvas.Top="403" />
-    <ui:GdiText Canvas.Left="56" Canvas.Top="405" Text="Sign me in automatically"
-                Foreground="{StaticResource TextColor}" />
-
-    <ui:GdiText Canvas.Left="38" Canvas.Top="429" Text="Forgot your password?"
-                Foreground="{StaticResource LinkColor}" Cursor="Hand"
-                MouseLeftButtonUp="OnForgotPasswordClick" />
-
-    <Button Style="{StaticResource WlmButton}"
-            Canvas.Left="111" Canvas.Top="466" Click="OnSignInClick" IsDefault="True" />
-    <!-- Label is a sibling so its ink lands on the measured pixel grid (ref 130,473). -->
-    <ui:GdiText Canvas.Left="129" Canvas.Top="473" Text="Sign in"
-                Foreground="{StaticResource TextColor}"
-                Background="{StaticResource ButtonLabelBackgroundColor}"
-                IsHitTestVisible="False" />
-
-    <!-- Footer links -->
-    <ui:GdiText Canvas.Left="12" Canvas.Top="637" Text="Privacy statement"
-                Foreground="{StaticResource LinkColor}" Background="{StaticResource FooterWashColor}"
-                Cursor="Hand" MouseLeftButtonUp="OnPrivacyClick" />
-    <ui:GdiText Canvas.Left="126" Canvas.Top="637" Text="Server status"
-                Foreground="{StaticResource LinkColor}" Background="{StaticResource FooterWashColor}"
-                Cursor="Hand" MouseLeftButtonUp="OnServerStatusClick" />
-
-    <!-- Progress and failure text, centred under the button in the panel's own
-         type. Progress gets animated dots and a Cancel link; failures sit on a
-         soft panel so they read as a message, not stray red text. -->
-    <Border x:Name="SignInStatusPanel" Canvas.Left="24" Canvas.Top="502" Width="246"
-            Padding="8,6,8,7" CornerRadius="3" BorderThickness="1"
-            Background="Transparent" BorderBrush="Transparent" Visibility="Collapsed">
-      <StackPanel>
-        <TextBlock x:Name="SignInStatus" FontFamily="{StaticResource WlmFont}" FontSize="12"
-                   Foreground="#333333" TextWrapping="Wrap" TextAlignment="Center"
-                   TextOptions.TextFormattingMode="Display" />
-        <TextBlock x:Name="SignInCancel" Margin="0,4,0,0" HorizontalAlignment="Center"
-                   FontFamily="{StaticResource WlmFont}" FontSize="12"
-                   Foreground="#0066CC" Cursor="Hand"
-                   TextOptions.TextFormattingMode="Display"
-                   Text="Cancel" Visibility="Collapsed"
-                   MouseLeftButtonUp="OnCancelSignInClick" />
+    <!-- ============================================================ sign-in -->
+    <Grid x:Name="SignInView" Background="{DynamicResource H.WallWash}">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <Border Grid.Row="0" Style="{StaticResource H.SkyStyle}" Height="74" />
+      <ScrollViewer Grid.Row="0" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,30,24,16">
+          <Border x:Name="SignInTileHost" HorizontalAlignment="Center" />
+          <TextBlock Text="Sign in" Style="{StaticResource H.TitleText}" HorizontalAlignment="Center" Margin="0,12,0,12" />
+          <Border Style="{StaticResource H.CardStyle}">
+            <StackPanel>
+              <TextBox x:Name="Username" h:HA.Watermark="Hearth username" />
+              <PasswordBox x:Name="Password" h:HA.Watermark="Password" Margin="0,9,0,0" />
+              <Button x:Name="SignInAsButton" Style="{StaticResource H.Word}" HorizontalAlignment="Left" Padding="2,3" Margin="0,7,0,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Sign in as" Foreground="{DynamicResource H.Text}" VerticalAlignment="Center" />
+                  <Border x:Name="SignInAsSquare" Width="10" Height="10" CornerRadius="2" Margin="7,0,6,0" Background="{DynamicResource H.SqOnline}" />
+                  <TextBlock x:Name="SignInAsText" Text="Available" Foreground="{DynamicResource H.Text}" VerticalAlignment="Center" />
+                  <Path Data="M 0,0 L 7,0 L 3.5,4 Z" Fill="{DynamicResource H.TextSoft}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                </StackPanel>
+              </Button>
+              <CheckBox x:Name="RememberMe" Content="Remember me" Margin="0,7,0,0" />
+              <CheckBox x:Name="RememberPassword" Content="Remember my password" Margin="0,9,0,0" />
+              <CheckBox x:Name="SignInAutomatically" Content="Sign me in automatically" Margin="0,9,0,0" />
+              <Grid Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="ForgotLink" Style="{StaticResource H.LinkStyle}" Content="Forgot your password?" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                <Button x:Name="SignInButton" Grid.Column="1" Style="{StaticResource H.Primary}" Content="Sign in" IsDefault="True" />
+              </Grid>
+            </StackPanel>
+          </Border>
+          <TextBlock x:Name="SignInStatus" FontSize="12" Foreground="{DynamicResource H.Danger}" Margin="0,12,0,0"
+                     TextWrapping="Wrap" Visibility="Collapsed" HorizontalAlignment="Center" TextAlignment="Center" />
+          <Border Style="{StaticResource H.CardStyle}" Margin="0,12,0,0">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="New here?" FontWeight="SemiBold" Foreground="{DynamicResource H.Section}" VerticalAlignment="Center" />
+              <Button x:Name="SignUpLink" Grid.Column="1" Content="Create an account" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,10">
+        <Button x:Name="PrivacyLink" Style="{StaticResource H.LinkStyle}" FontSize="11.5" Content="Privacy" Margin="0,0,10,0" />
+        <Button x:Name="ServerStatusLink" Style="{StaticResource H.LinkStyle}" FontSize="11.5" Content="Server status" />
       </StackPanel>
-    </Border>
-  </Canvas>
-
-  <!--
-    Temporary signed-in surface until Milestone 4 (contact list). It exists so the
-    authentication and remember-device paths can be exercised end to end through
-    the real UI; it deliberately carries no chrome parity claims.
-  -->
-  <!-- Contact list (Milestone 4). Header art is cut 1:1 from the reference with
-       the account text removed; live values are drawn over it. -->
-  <!-- Contact list (Milestone 4). The header art is cut 1:1 and the window
-       stretches by tiling a 1 px sky column to its right. -->
-  <Grid x:Name="SignedInView" Background="White" Visibility="Collapsed">
-    <Grid.RowDefinitions>
-      <RowDefinition Height="127" />
-      <RowDefinition Height="20" />
-      <RowDefinition Height="*" />
-      <RowDefinition Height="26" />
-      <RowDefinition Height="22" />
-    </Grid.RowDefinitions>
-
-    <Grid Grid.Row="0">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="294" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
-
-      <Canvas Grid.Column="0" ClipToBounds="True">
-        <Image Canvas.Left="0" Canvas.Top="0" Width="294" Height="127"
-               Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-               Source="Assets/contact-header.png" />
-
-        <!-- The account picture replaces the baked silhouette when one exists. -->
-        <Image x:Name="MyAvatar" Canvas.Left="20" Canvas.Top="15" Width="48" Height="48"
-               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"
-               Visibility="Collapsed" />
-
-        <ui:GdiText x:Name="MyName" Canvas.Left="87" Canvas.Top="17" FontSize="19"
-                    Foreground="#333333" Backdrop="Assets/contact-header.png"
-                    BackdropOriginX="87" BackdropOriginY="17" />
-        <ui:GdiText x:Name="MyStatus" Canvas.Left="115" Canvas.Top="22" FontSize="12"
-                    Foreground="#333333" Backdrop="Assets/contact-header.png"
-                    BackdropOriginX="115" BackdropOriginY="22" />
-        <!-- Both arrows follow the end of their text (PositionHeaderStatus). -->
-        <Path x:Name="NameArrow" Canvas.Left="250" Canvas.Top="21" Fill="#333333"
-              Data="M 0,0 L 7,0 L 3.5,4 Z" />
-
-        <ui:GdiText x:Name="MyPersonalMessage" Canvas.Left="86" Canvas.Top="43" FontSize="12"
-                    Foreground="#333333" Backdrop="Assets/contact-header.png"
-                    BackdropOriginX="86" BackdropOriginY="43" />
-        <Canvas x:Name="PsmArrow" Canvas.Left="213" Canvas.Top="45">
-          <Rectangle Canvas.Left="0" Canvas.Top="0" Width="5" Height="1" Fill="#333333" />
-          <Rectangle Canvas.Left="1" Canvas.Top="1" Width="3" Height="1" Fill="#333333" />
-          <Rectangle Canvas.Left="2" Canvas.Top="2" Width="1" Height="1" Fill="#333333" />
-        </Canvas>
-
-        <!-- Word wheel. Ring and magnifier are part of the header art. -->
-        <TextBox x:Name="Search" Style="{StaticResource WlmSearchField}"
-                 Width="168" Height="26" Canvas.Left="15" Canvas.Top="88" />
-        <Image x:Name="SearchCue" Canvas.Left="27" Canvas.Top="94" Width="130" Height="14"
-               Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-               Source="Assets/placeholder-search.png" IsHitTestVisible="False" />
-        <ui:FieldTextOverlay x:Name="SearchText"
-                             Width="168" Height="26" Canvas.Left="15" Canvas.Top="88"
-                             FontSizePx="12" TextOriginX="11" TextOriginY="3"
-                             CaretTop="3" CaretHeight="15" />
-
-        <!-- Name dropdown: presence and account actions. -->
-        <Rectangle x:Name="NameMenuHit" Canvas.Left="248" Canvas.Top="16" Width="18" Height="20"
-                   Fill="Transparent" Cursor="Hand" MouseLeftButtonDown="OnStatusMenuClick" />
-
-        <!-- Add-contact and new-group buttons in the baked toolbar. -->
-        <Rectangle Canvas.Left="201" Canvas.Top="88" Width="26" Height="26"
-                   Fill="Transparent" Cursor="Hand" MouseLeftButtonDown="OnAddContactClick" />
-        <Rectangle Canvas.Left="228" Canvas.Top="88" Width="24" Height="26"
-                   Fill="Transparent" Cursor="Hand" MouseLeftButtonDown="OnNewGroupClick" />
-      </Canvas>
-
-      <Rectangle Grid.Column="1" Height="127">
-        <Rectangle.Fill>
-          <ImageBrush ImageSource="Assets/contact-header-mid.png" TileMode="Tile"
-                      Viewport="0,0,1,127" ViewportUnits="Absolute"
-                      AlignmentX="Left" AlignmentY="Top" Stretch="None" />
-        </Rectangle.Fill>
-      </Rectangle>
     </Grid>
 
-    <!-- The reference puts a promo bar under the header; this build has no such
-         content, so the header wash fades into the list instead of a hard edge. -->
-    <Rectangle Grid.Row="1">
-      <Rectangle.Fill>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-          <GradientStop Color="#F2F8FB" Offset="0" />
-          <GradientStop Color="#FFFFFF" Offset="1" />
-        </LinearGradientBrush>
-      </Rectangle.Fill>
-    </Rectangle>
+    <!-- ============================================================ contact list -->
+    <Grid x:Name="SignedInView" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <!-- Sky band: my tile, name (status), personal message, search pill and the add buttons. -->
+      <Border Grid.Row="0" Style="{StaticResource H.SkyStyle}" Padding="10,10,8,9">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="MyTileHost" Grid.Column="0" Margin="0,0,11,0" Cursor="Hand" ToolTip="Options" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <Border x:Name="StatusMenuHit" Style="{StaticResource H.Row}" CornerRadius="5" Padding="3,1" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock x:Name="MyName" FontSize="19" Foreground="{DynamicResource H.Caption}" MaxWidth="150"
+                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <TextBlock x:Name="MyStatus" FontSize="12" Foreground="{DynamicResource H.Text}" VerticalAlignment="Center" Margin="5,3,0,0" />
+                  <Path Data="M 0,0 L 7,0 L 3.5,4 Z" Fill="{DynamicResource H.Text}" VerticalAlignment="Center" Margin="5,3,0,0" />
+                </StackPanel>
+              </Border>
+              <Border x:Name="PersonalMessageHit" Style="{StaticResource H.Row}" CornerRadius="5" Padding="3,1" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock x:Name="MyPersonalMessage" FontSize="12.5" Foreground="{DynamicResource H.Text}" MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                  <Path Data="M 0,0 L 7,0 L 3.5,4 Z" Fill="{DynamicResource H.Text}" VerticalAlignment="Center" Margin="5,0,0,0" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Grid>
+          <Grid Margin="0,9,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="Search" Style="{StaticResource H.Search}" h:HA.Watermark="Search contacts and rooms" />
+            <Button x:Name="AddContactHit" Grid.Column="1" Style="{StaticResource H.Icon}" Margin="4,0,0,0" ToolTip="Add a contact">
+              <Path x:Name="AddPersonGlyph" Fill="{DynamicResource H.Section}" Width="17" Height="17" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="NewGroupHit" Grid.Column="2" Style="{StaticResource H.Icon}" ToolTip="New group">
+              <Path x:Name="GroupGlyph" Fill="{DynamicResource H.Section}" Width="17" Height="17" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="MainMenuButton" Grid.Column="3" Style="{StaticResource H.Icon}" ToolTip="Menu">
+              <Path x:Name="MenuGlyph" Fill="{DynamicResource H.Section}" Width="16" Height="16" Stretch="Uniform" />
+            </Button>
+          </Grid>
+        </StackPanel>
+      </Border>
 
-    <!-- Server news bar, in the band the reference uses for its promo bar. -->
-    <Canvas x:Name="InfoBar" Grid.Row="0" Margin="7,129,0,0" Width="280" Height="36"
-            HorizontalAlignment="Left" VerticalAlignment="Top"
-            Visibility="Collapsed" Panel.ZIndex="10">
-      <Image Canvas.Left="0" Canvas.Top="0" Width="280" Height="36"
-             Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-             Source="Assets/info-bar.png" />
-      <Image Canvas.Left="2" Canvas.Top="2" Width="14" Height="14"
-             Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-             Source="Assets/info-icon.png" />
-      <ui:GdiText x:Name="InfoLine1" Canvas.Left="22" Canvas.Top="5" FontSize="12"
-                  Foreground="#333333" Background="#FFFFC6" />
-      <ui:GdiText x:Name="InfoLine2" Canvas.Left="22" Canvas.Top="21" FontSize="12"
-                  Foreground="#333333" Background="#FFFFBF" />
-      <Path Canvas.Left="263" Canvas.Top="4" Data="M 0.5,0.5 L 6.5,6.5 M 6.5,0.5 L 0.5,6.5"
-            Stroke="#A9BDD4" StrokeThickness="1.5" StrokeStartLineCap="Square" StrokeEndLineCap="Square" />
-      <Rectangle Canvas.Left="256" Canvas.Top="0" Width="22" Height="22"
-                 Fill="Transparent" Cursor="Hand" MouseLeftButtonDown="OnInfoBarClose" />
-    </Canvas>
+      <!-- NoticeStrip: server news, or the reconnecting line. Always closable. -->
+      <Border x:Name="InfoBar" Grid.Row="1" Style="{StaticResource H.NoticeStyle}" Margin="7,6,7,0" Visibility="Collapsed">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <StackPanel>
+            <TextBlock x:Name="InfoLine1" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource H.Text}" />
+            <TextBlock x:Name="InfoLine2" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource H.Text}" />
+          </StackPanel>
+          <Button x:Name="InfoBarClose" Grid.Column="1" Style="{StaticResource H.Icon}" Width="20" Height="20" VerticalAlignment="Top" Margin="4,-2,-4,0">
+            <Path x:Name="CloseGlyph" Fill="{DynamicResource H.TextSoft}" Width="10" Height="10" Stretch="Uniform" />
+          </Button>
+        </Grid>
+      </Border>
 
-    <!-- Contact sections and rows (built by ContactListPresenter). -->
-    <ScrollViewer x:Name="ContactScroll" Grid.Row="2"
-                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                  Background="Transparent" Focusable="False">
-      <StackPanel x:Name="ContactRows" Background="White" />
-    </ScrollViewer>
+      <ScrollViewer x:Name="ContactScroll" Grid.Row="2" Margin="0,2,0,0"
+                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="ContactRows" Margin="0,0,0,8" />
+      </ScrollViewer>
 
-    <!-- Footer: the same sky wash the sign-in plate ends in, with a presence dot
-         and the connection state in the client's quiet blue. -->
-    <UniformGrid x:Name="ModeStrip" Grid.Row="3" Rows="1" Background="#EEF6FB" />
-    <Border Grid.Row="4" BorderBrush="#D8E8F0" BorderThickness="0,1,0,0">
-      <Border.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-          <GradientStop Color="#F4FAFD" Offset="0" />
-          <GradientStop Color="{StaticResource FooterWashColor}" Offset="1" />
-        </LinearGradientBrush>
-      </Border.Background>
-      <StackPanel Orientation="Horizontal" Margin="9,0,8,0" VerticalAlignment="Center">
-        <Image x:Name="SignedInDot" Width="16" Height="16" Margin="0,0,5,0"
-               Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor"
-               Source="Assets/presence-online.png" />
-        <TextBlock x:Name="SignedInState" Cursor="Hand" MouseLeftButtonDown="OnConnectionLineClick" FontFamily="{StaticResource WlmFont}" FontSize="11"
-                   Foreground="#355A88" VerticalAlignment="Center"
-                   TextOptions.TextFormattingMode="Display" TextTrimming="CharacterEllipsis" />
-      </StackPanel>
-    </Border>
-  </Grid>
+      <!-- Connection footer -->
+      <Border Grid.Row="3" Background="{DynamicResource H.Nav}" BorderBrush="{DynamicResource H.Line}" BorderThickness="0,1,0,0" Padding="10,5">
+        <StackPanel Orientation="Horizontal">
+          <Border x:Name="ConnectionSquare" Width="9" Height="9" CornerRadius="2" Background="{DynamicResource H.SqOffline}" VerticalAlignment="Center" />
+          <TextBlock x:Name="SignedInState" FontSize="11.5" Foreground="{DynamicResource H.TextSoft}" VerticalAlignment="Center" Margin="7,0,0,0" Cursor="Hand" />
+        </StackPanel>
+      </Border>
+    </Grid>
   </Grid>
 </Window>

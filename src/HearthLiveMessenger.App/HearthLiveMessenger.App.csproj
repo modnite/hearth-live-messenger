@@ -20,6 +20,9 @@
     <!-- Locally generated art plates (git-ignored; see tools/build-plate.ps1). -->
     <Resource Include="Assets\*.png" />
     <Resource Include="Assets\emoticons\*.png" />
+    <Resource Include="Assets\hearth\*.png" />
+    <!-- Selawik (OFL), the same face as Ember and the Linux client. -->
+    <Resource Include="..\..\linux\HearthLiveMessenger.Linux\Assets\fonts\*.ttf" Link="Assets\fonts\%(Filename)%(Extension)" />
     <!-- Sounds are played from disk; MediaPlayer cannot read pack resources. -->
     <Content Include="Assets\call\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
