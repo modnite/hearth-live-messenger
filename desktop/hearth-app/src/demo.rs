@@ -56,6 +56,20 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     let c = ConversationWindow::new()?;
     c.set_peer_name(if group { "Weekend plans".into() } else { "Mira".into() });
     c.set_is_group(group);
+    // the default wallpaper with doodles, as a fresh install shows it (HEARTH_DEMO_WALL=accent shows the accent wash)
+    {
+        use slint::ComponentHandle;
+        let accent = c.global::<crate::H>().get_accent();
+        let t = std::time::Instant::now();
+        let tile = crate::wallpaper::render_tile((accent.red(), accent.green(), accent.blue()), false, c.window().scale_factor());
+        eprintln!("doodle tile {:?}", t.elapsed());
+        c.set_wall_doodles(slint::Image::from_rgba8(tile));
+        c.set_wall_show_doodles(true);
+        c.set_wall_accent(crate::wallpaper::accent_wash(accent, 0));
+        if std::env::var("HEARTH_DEMO_WALL").as_deref() == Ok("accent") {
+            c.set_wall_kind(1);
+        }
+    }
     c.set_peer_status("online".into());
     c.set_peer_status_text("Available".into());
     c.set_peer_message("Coffee first".into());
@@ -68,7 +82,7 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     replied.reply = "You: I'll book a table".into();
     let mut deleted = msg(false, "", "This message was deleted.");
     deleted.deleted = true;
-    let mut liked = mine("You say:", "Sending the menu now", "13:58", "✓");
+    let mut liked = mine("You say:", "Sending the menu now", "13:58", "✓✓");
     liked.reactions = ModelRc::new(VecModel::from(vec![Reaction { emoji: "👍".into(), count: 1, mine: false }]));
     let msgs = vec![
         Msg { kind: "day".into(), body: "Yesterday".into(), ..Default::default() },

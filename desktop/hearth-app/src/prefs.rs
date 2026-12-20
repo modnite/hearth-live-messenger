@@ -20,6 +20,9 @@ pub struct Prefs {
     pub speaker: Option<String>,
     pub camera: Option<String>,
     pub collapsed: Vec<String>,
+    pub wallpaper: String,    // "default", "accent" or "photo" (Android's chat wallpaper)
+    pub doodles: bool,
+    pub wallpaper_dim: i32,   // 0 to 70
     pub list_w: f32,
     pub list_h: f32,
 }
@@ -29,7 +32,7 @@ impl Default for Prefs {
         Prefs {
             theme: 0, accent: 0, says: true, tiles: true, compact: false, footer: true, sounds: true, notify: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
-            collapsed: vec![], list_w: 310.0, list_h: 700.0,
+            collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
         }
     }
 }

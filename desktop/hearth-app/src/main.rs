@@ -17,6 +17,7 @@ mod shake;
 mod startup;
 mod tray;
 mod voice;
+mod wallpaper;
 
 use slint::ComponentHandle;
 

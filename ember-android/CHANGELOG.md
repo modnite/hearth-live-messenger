@@ -2,7 +2,7 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.20.5 (20 Dec)
 - Automatic Away: after 20 minutes without a touch or key in the app you show as Away, and as Available again the moment you use it (a call counts as using it). Busy, Away and Appear offline chosen by hand stay as they are. Needs server 1.4.0.
 
 ## 1.20.4 (20 Dec)

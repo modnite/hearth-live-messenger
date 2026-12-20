@@ -145,6 +145,11 @@ impl App {
     }
 
     pub fn apply_look(&self) {
+        self.apply_theme();
+        self.apply_wallpaper();
+    }
+
+    fn apply_theme(&self) {
         let p = self.prefs.borrow();
         let (turn, scale) = accent_tint(p.accent);
         let apply = |h: H, t: T| {
@@ -163,6 +168,46 @@ impl App {
         }
         if let Some(c) = self.call.borrow().as_ref() {
             apply(c.win.global::<H>(), c.win.global::<T>());
+        }
+    }
+
+    /// Puts the chosen chat wallpaper in every open chat window. The doodle tile is drawn once (on another thread) and shared.
+    pub fn apply_wallpaper(&self) {
+        let (kind, doodles, dim, theme) = {
+            let p = self.prefs.borrow();
+            let kind = match p.wallpaper.as_str() {
+                crate::wallpaper::ACCENT => 1,
+                crate::wallpaper::PHOTO => 2,
+                _ => 0,
+            };
+            (kind, p.doodles, p.wallpaper_dim, p.theme)
+        };
+        let photo = if kind == 2 { crate::wallpaper::photo() } else { None };
+        let kind = if kind == 2 && photo.is_none() { 0 } else { kind };
+        let convs: Vec<_> = self.convs.borrow().values().cloned().collect();
+        for c in convs {
+            let accent = c.win.global::<H>().get_accent();
+            let scale = c.win.window().scale_factor();
+            let tile = if doodles && kind != 2 {
+                let key = crate::wallpaper::TileKey {
+                    ink: (accent.red(), accent.green(), accent.blue()),
+                    dark: theme != 0,
+                    scale_x100: (scale * 100.0).round() as u32,
+                };
+                crate::wallpaper::tile(key, || ui(|app| app.apply_wallpaper()))
+            } else {
+                None
+            };
+            c.win.set_wall_kind(kind);
+            c.win.set_wall_accent(crate::wallpaper::accent_wash(accent, theme));
+            c.win.set_wall_show_doodles(tile.is_some());
+            if let Some(t) = tile {
+                c.win.set_wall_doodles(t);
+            }
+            if let Some(ph) = &photo {
+                c.win.set_wall_photo(ph.clone());
+            }
+            c.win.set_wall_dim(dim as f32 / 100.0);
         }
     }
 
