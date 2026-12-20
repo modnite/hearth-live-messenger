@@ -1,0 +1,43 @@
+// Hearth look for the desktop app: fonts, sizes and the brushes built from the palette.
+// Same tokens and parts as Ember Android (HearthTokens.kt / HearthKit.kt) and the old Windows client.
+import "fonts/selawk.ttf";
+import "fonts/selawksb.ttf";
+import "fonts/selawkb.ttf";
+import { H } from "palette.slint";
+export { H }
+
+export global T {
+    in-out property <bool> compact: false;
+    in-out property <bool> tiles: true;
+    out property <string> font: "Selawik";
+    // Text sizes (px at 1x), as the desktop boards.
+    out property <length> body: 12.5px;
+    out property <length> small: 12px;
+    out property <length> tiny: 11.5px;
+    out property <length> section: 15px;
+    out property <length> title: 19px;
+    out property <length> name: 19px;
+    // Brushes
+    out property <brush> bar: @linear-gradient(180deg, H.bar-top 0%, H.bar-bottom 100%);
+    out property <brush> sky-band: @linear-gradient(180deg, H.sky2 0%, H.sky3 100%);
+    out property <brush> glossy: @linear-gradient(180deg, H.glossy-top 0%, H.glossy-bottom 100%);
+    out property <brush> plain: @linear-gradient(180deg, H.plain-top 0%, H.plain-bottom 100%);
+    out property <brush> out-bubble: @linear-gradient(180deg, H.out-top 0%, H.out-bottom 100%);
+    out property <brush> sel: @linear-gradient(180deg, H.sel-top 0%, H.sel-bottom 100%);
+    out property <brush> composer: @linear-gradient(180deg, H.composer-top 0%, H.composer-bottom 100%);
+    out property <brush> nav: @linear-gradient(180deg, H.nav-top 0%, H.nav-bottom 100%);
+    out property <brush> wall-wash: @linear-gradient(180deg, H.wall 0%, H.surface 40%, H.surface 100%);
+    out property <color> glow: H.accent.with-alpha(0.14);
+    out property <color> glow-strong: H.accent.with-alpha(0.24);
+    out property <color> scrim: H.mode == 0 ? #0a1e2d73 : #000000b3;
+    out property <color> selection: H.accent.with-alpha(0.35);
+    out property <color> bar-hover: #ffffff2e;
+    out property <color> bar-press: #ffffff47;
+    // The call window is always night sky, whatever the theme.
+    out property <color> call-bg: #0b1620;
+    out property <color> call-tile: #16242f;
+    out property <color> call-text: #e8f1f7;
+    out property <color> call-soft: #93a8b8;
+    out property <color> call-button: #2a3a48;
+    out property <color> leave: #d9443a;
+}

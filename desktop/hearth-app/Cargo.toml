@@ -1,0 +1,29 @@
+[package]
+name = "hearth-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+slint = { version = "1.19", features = ["renderer-software"] }
+hearth-core = { path = "../hearth-core" }
+hearth-call = { path = "../hearth-call" }
+tokio.workspace = true
+anyhow.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+env_logger = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+open = "5"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+notify-rust = "4"
+mime_guess = "2"
+arboard = { version = "3", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[build-dependencies]
+slint-build = "1.19"

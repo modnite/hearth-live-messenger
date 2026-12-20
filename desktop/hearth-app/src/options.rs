@@ -1,0 +1,366 @@
+//! Options window: Ember's pages, one card of rows each.
+use crate::app::{friendly, ui, App};
+use crate::pictures::{letter, name_colour};
+use crate::*;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub struct Options {
+    pub win: OptionsWindow,
+    fields: RefCell<HashMap<String, String>>,
+    search: RefCell<String>,
+}
+
+const PAGES: [&str; 8] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
+const SWATCHES: [&str; 9] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite"];
+
+fn item(kind: &str, key: &str, label: &str) -> SettingItem {
+    SettingItem { kind: kind.into(), key: key.into(), label: label.into(), selected: -1, progress: -1.0, ..Default::default() }
+}
+fn switch(key: &str, label: &str, on: bool) -> SettingItem {
+    SettingItem { on, ..item("switch", key, label) }
+}
+fn value(label: &str, v: &str) -> SettingItem {
+    SettingItem { value: v.into(), ..item("value", "", label) }
+}
+fn action(key: &str, label: &str, word: &str, danger: bool) -> SettingItem {
+    SettingItem { value: word.into(), danger, ..item("action", key, label) }
+}
+fn choice(key: &str, label: &str, options: &[&str], selected: i32) -> SettingItem {
+    let o: Vec<SharedString> = options.iter().map(|s| (*s).into()).collect();
+    SettingItem { options: ModelRc::new(VecModel::from(o)), selected, ..item("choice", key, label) }
+}
+fn field(key: &str, label: &str, v: &str, password: bool) -> SettingItem {
+    SettingItem { value: v.into(), ..item(if password { "password" } else { "field" }, key, label) }
+}
+
+pub fn open(app: &Rc<App>, page: &str) {
+    let idx = match page {
+        "appearance" => 6,
+        "about" => 7,
+        _ => 0,
+    };
+    if let Some(o) = app.options.borrow().clone() {
+        o.win.set_page(idx);
+        o.show_page(app);
+        let _ = o.win.show();
+        return;
+    }
+    let Ok(win) = OptionsWindow::new() else { return };
+    let o = Rc::new(Options { win, fields: RefCell::new(HashMap::new()), search: RefCell::new(String::new()) });
+    o.win.set_page(idx);
+    let w = Rc::downgrade(&o);
+    let a = Rc::downgrade(app);
+    macro_rules! on {
+        ($method:ident, |$o:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
+            let w = w.clone();
+            let a = a.clone();
+            o.win.$method(move |$($arg),*| {
+                if let (Some($o), Some($app)) = (w.upgrade(), a.upgrade()) {
+                    $body
+                }
+            });
+        }};
+    }
+    on!(on_page_changed, |o, app, _i| o.show_page(&app));
+    on!(on_search, |o, app, t| {
+        *o.search.borrow_mut() = t.to_lowercase();
+        if let Some(i) = PAGES.iter().position(|p| p.to_lowercase().contains(&t.to_lowercase())) {
+            o.win.set_page(i as i32);
+        }
+        o.show_page(&app);
+    });
+    on!(on_switched, |o, app, key, v| o.switched(&app, &key, v));
+    on!(on_chose, |o, app, key, i| o.chose(&app, &key, i));
+    on!(on_act, |o, app, key| o.act(&app, &key));
+    on!(on_field_done, |o, app, key, text| {
+        let _ = &app;
+        let k = key.trim_end_matches(":edit").to_string();
+        o.fields.borrow_mut().insert(k, text.to_string());
+    });
+    on!(on_done, |o, app| {
+        let _ = &app;
+        let _ = o.win.hide();
+    });
+    *app.options.borrow_mut() = Some(o.clone());
+    app.apply_look();
+    o.show_page(app);
+    let _ = o.win.show();
+}
+
+impl Options {
+    fn show_page(&self, app: &App) {
+        let page = self.win.get_page() as usize;
+        let p = app.prefs.borrow().clone();
+        let me = app.account.borrow().as_ref().and_then(|a| a.me()).unwrap_or_default();
+        let name = me.name().to_string();
+        self.win.set_letter(letter(&name).into());
+        self.win.set_fill(name_colour(&name, me.avatar_color.as_deref()));
+        self.win.set_status(SharedString::new());
+        let server = app.main.global::<MainState>().get_server().to_string();
+        let items: Vec<SettingItem> = match PAGES.get(page).copied().unwrap_or("Profile") {
+            "Profile" => {
+                let pic = app.avatar(me.avatar.as_deref());
+                vec![
+                    SettingItem { has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default(), ..item("picture", "picture", "Picture") },
+                    field("display-name", "Display name", &name, false),
+                    field("personal-message", "Personal message", &me.status_message.clone().unwrap_or_default(), false),
+                    action("save-profile", "", "Save", false),
+                ]
+            }
+            "Username and password" => vec![
+                value("Username", &me.username.clone().unwrap_or_default()),
+                value("Server", &server),
+                field("current-password", "Current password", "", true),
+                field("new-password", "New password", "", true),
+                field("new-password-2", "New password again", "", true),
+                action("change-password", "", "Change password", false),
+                field("new-username", "New username", "", false),
+                action("change-username", "", "Change username", false),
+                action("two-step", "Two-step sign-in", "Set up", false),
+                action("sign-out", "Sign out", "Sign out", true),
+            ],
+            "Privacy" => vec![
+                action("friend-code", "My friend code", "Show", false),
+                action("invite", "Invite someone", "Make an invite code", false),
+                action("blocked", "Blocked", "Show", false),
+                action("forget-device", "Forget this device", "Forget", true),
+            ],
+            "Chats and calls" => vec![
+                switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
+                switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
+                switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
+            ],
+            "Notifications and sounds" => vec![
+                switch("notify", "Show a notification when a message arrives", p.notify),
+                switch("sounds", "Play sounds, including the ringing for incoming calls", p.sounds),
+            ],
+            "Files and backup" => vec![
+                value("Save downloads to", &hearth_core::store::data_dir().join("downloads").display().to_string()),
+                action("open-downloads", "", "Open folder", false),
+            ],
+            "Appearance" => vec![
+                choice("theme", "Theme", &["Light", "Dark", "Black"], p.theme),
+                SettingItem {
+                    options: ModelRc::new(VecModel::from(SWATCHES.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())),
+                    selected: p.accent,
+                    ..item("swatches", "accent", "Accent colour")
+                },
+                switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
+                switch("tiles", "Framed picture tiles", p.tiles),
+                choice("density", "Density", &["Comfortable", "Compact"], if p.compact { 1 } else { 0 }),
+                switch("footer", "Connection line under the list", p.footer),
+                item("link", "reset-look", "Reset to Hearth defaults"),
+            ],
+            _ => vec![
+                value("Software", &format!("Hearth Live Messenger {}", env!("CARGO_PKG_VERSION"))),
+                value("Address", &server),
+                value("Calls", "Native (LiveKit)"),
+            ],
+        };
+        self.fields.borrow_mut().clear();
+        self.win.set_items(ModelRc::new(VecModel::from(items)));
+        if PAGES.get(page) == Some(&"About") {
+            if let Some(s) = app.session() {
+                tokio::spawn(async move {
+                    if let Ok(info) = s.api().server_info().await {
+                        ui(move |app| {
+                            if let Some(o) = app.options.borrow().clone() {
+                                if o.win.get_page() == 7 {
+                                    o.win.set_status(crate::app::server_line(&info).into());
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        }
+    }
+
+    fn switched(&self, app: &Rc<App>, key: &str, v: bool) {
+        {
+            let mut p = app.prefs.borrow_mut();
+            match key {
+                "says" => p.says = v,
+                "shake" => p.shake_on_nudge = v,
+                "keep-running" => p.keep_running = v,
+                "notify" => p.notify = v,
+                "sounds" => p.sounds = v,
+                "tiles" => p.tiles = v,
+                "footer" => p.footer = v,
+                _ => {}
+            }
+            p.save();
+        }
+        app.apply_look();
+        for c in app.convs.borrow().values() {
+            c.rebuild(app);
+        }
+    }
+
+    fn chose(&self, app: &Rc<App>, key: &str, i: i32) {
+        {
+            let mut p = app.prefs.borrow_mut();
+            match key {
+                "theme" => p.theme = i,
+                "density" => p.compact = i == 1,
+                "accent" => p.accent = i,
+                _ => {}
+            }
+            p.save();
+        }
+        app.apply_look();
+        self.show_page(app);
+    }
+
+    fn field(&self, key: &str) -> String {
+        self.fields.borrow().get(key).cloned().unwrap_or_default()
+    }
+
+    fn busy_then(&self, done: impl FnOnce(&Rc<App>, &Options) + 'static) -> impl FnOnce(Result<String, String>) + Send + 'static {
+        self.win.set_busy(true);
+        let done = std::sync::Mutex::new(Some(SendBox(Box::new(done))));
+        move |r: Result<String, String>| {
+            let done = done.lock().ok().and_then(|mut d| d.take());
+            ui(move |app| {
+                if let Some(o) = app.options.borrow().clone() {
+                    o.win.set_busy(false);
+                    match r {
+                        Ok(msg) => {
+                            if let Some(d) = done {
+                                (d.0)(app, &o);
+                            }
+                            o.win.set_status(msg.into());
+                        }
+                        Err(e) => o.win.set_status(e.into()),
+                    }
+                }
+            });
+        }
+    }
+
+    fn act(&self, app: &Rc<App>, key: &str) {
+        let Some(s) = app.session() else { return };
+        let api = s.api().clone();
+        match key {
+            "save-profile" => {
+                let name = self.field("display-name");
+                let msg = self.field("personal-message");
+                let cb = self.busy_then(|app, _| app.reload_everything());
+                tokio::spawn(async move {
+                    let up = hearth_core::api::ProfileUpdate {
+                        display_name: if name.trim().is_empty() { None } else { Some(name) },
+                        status_message: Some(msg),
+                        ..Default::default()
+                    };
+                    cb(api.update_profile(&up).await.map(|_| "Saved.".to_string()).map_err(|e| friendly(&e)));
+                });
+            }
+            "picture" => {
+                let cb = self.busy_then(|app, o| {
+                    app.pictures.clear();
+                    app.reload_everything();
+                    o.show_page(app);
+                });
+                tokio::spawn(async move {
+                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file().await else {
+                        cb(Ok(String::new()));
+                        return;
+                    };
+                    let path = f.path().to_path_buf();
+                    let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
+                    cb(api.upload_avatar(path, &f.file_name(), &mime).await.map(|_| String::new()).map_err(|e| friendly(&e)));
+                });
+            }
+            "remove-picture" => {
+                let cb = self.busy_then(|app, o| {
+                    app.reload_everything();
+                    o.show_page(app);
+                });
+                tokio::spawn(async move { cb(api.delete_avatar().await.map(|_| String::new()).map_err(|e| friendly(&e))) });
+            }
+            "change-password" => {
+                let (cur, a, b) = (self.field("current-password"), self.field("new-password"), self.field("new-password-2"));
+                if a != b {
+                    self.win.set_status("The new passwords are not the same.".into());
+                    return;
+                }
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move { cb(api.change_password(&cur, &a).await.map(|_| "Password changed.".to_string()).map_err(|e| friendly(&e))) });
+            }
+            "change-username" => {
+                let (cur, name) = (self.field("current-password"), self.field("new-username"));
+                let cb = self.busy_then(|app, o| {
+                    app.reload_everything();
+                    o.show_page(app);
+                });
+                tokio::spawn(async move { cb(api.change_username(&cur, &name).await.map(|_| "Username changed.".to_string()).map_err(|e| friendly(&e))) });
+            }
+            "two-step" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move {
+                    let r = api.two_step().await.map(|st| format!("{:?}", st)).map_err(|e| friendly(&e));
+                    cb(r);
+                });
+            }
+            "sign-out" => {
+                let _ = self.win.hide();
+                app.main.global::<MainState>().invoke_sign_out();
+            }
+            "friend-code" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move { cb(api.friend_code().await.map(|c| format!("{:?}", c)).map_err(|e| friendly(&e))) });
+            }
+            "invite" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move { cb(api.create_invite().await.map(|c| format!("Invite code: {c}")).map_err(|e| friendly(&e))) });
+            }
+            "blocked" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move {
+                    cb(api
+                        .blocks()
+                        .await
+                        .map(|b| if b.is_empty() { "Nobody.".to_string() } else { b.iter().map(|u| u.display_name.clone().or(u.username.clone()).unwrap_or_default()).collect::<Vec<_>>().join(", ") })
+                        .map_err(|e| friendly(&e)))
+                });
+            }
+            "forget-device" => {
+                if let Some(acc) = app.account.borrow().clone() {
+                    let cb = self.busy_then(|_, _| {});
+                    tokio::spawn(async move {
+                        acc.forget_remembered_device().await;
+                        cb(Ok("Done.".into()));
+                    });
+                }
+            }
+            "open-downloads" => {
+                let dir = hearth_core::store::data_dir().join("downloads");
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = open::that_detached(dir);
+            }
+            "reset-look" => {
+                {
+                    let mut p = app.prefs.borrow_mut();
+                    let d = crate::prefs::Prefs::default();
+                    p.theme = d.theme;
+                    p.accent = d.accent;
+                    p.says = d.says;
+                    p.tiles = d.tiles;
+                    p.compact = d.compact;
+                    p.footer = d.footer;
+                    p.save();
+                }
+                app.apply_look();
+                self.show_page(app);
+            }
+            _ => {}
+        }
+    }
+}
+
+struct SendBox(Box<dyn FnOnce(&Rc<App>, &Options)>);
+// Only ever opened again on the UI thread (inside `ui`).
+unsafe impl Send for SendBox {}
