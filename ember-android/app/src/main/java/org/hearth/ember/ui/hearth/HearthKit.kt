@@ -402,7 +402,7 @@ fun HeaderTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modif
             val on = i == selected
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
             Text(
-                t, style = H.body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = H.Section), maxLines = 1,
+                t, style = H.body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) H.NavOnText else H.Section), maxLines = 1,
                 modifier = Modifier.clip(shape).then(if (on) Modifier.background(H.Surface).border(1.dp, H.InputLine, shape) else Modifier)
                     .hearthClick({ onSelect(i) }).padding(horizontal = 16.dp, vertical = 6.dp),
             )

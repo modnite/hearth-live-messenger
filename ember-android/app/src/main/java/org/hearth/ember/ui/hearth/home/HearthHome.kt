@@ -160,6 +160,7 @@ fun HearthHome(nav: NavHostController) {
                 onNewChat = when (tab) { 0 -> ({ nav.navigate("newchat") }); 1 -> ({ finding = true }); else -> null },
                 onEditProfile = if (tab == 2) ({ nav.navigate("profile") }) else null,
             ) else SkyHeader(header, query, { query = it }, hint, onStatus = { statusMenu = true }, onMessage = { editMessage = me?.statusMessage ?: "" }, onPicture = { nav.navigate("profile") },
+                tabs = { org.hearth.ember.ui.hearth.HeaderTabs(Tabs, tab, { tab = it }) },
                 corner = if (tab == 1) ({ Text("Add +", style = H.body.copy(fontSize = 14.sp, color = H.Accent), modifier = Modifier.clickable { finding = true }.padding(8.dp)) }) else null,
             )
             if (tab == 0 && showArchived) Box(Modifier.fillMaxWidth().background(H.bar)) { TitleBar("Archived", onBack = { showArchived = false }, modifier = Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.statusBars).padding(start = org.hearth.ember.ui.hearth.sideEdges().first, end = org.hearth.ember.ui.hearth.sideEdges().second)) }
@@ -182,7 +183,6 @@ fun HearthHome(nav: NavHostController) {
                     blocked = blockedUsers.map { buddyOf(it) }, onUnblock = { b -> scope.launch { runCatching { app.repo.unblock(b.id) } } },
                 )
             }
-            if (fit != Fit.PhoneLandscape) PillTabs(Tabs, tab, { tab = it })
         }
     }
 
