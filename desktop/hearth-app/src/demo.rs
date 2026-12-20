@@ -28,7 +28,7 @@ pub fn demo(w: &MainWindow, signed_in: bool) {
         row("header", "Available", "", "", "(2)"), row("contact", "Jonas", "", "online", ""), row("contact", "Mira", "Coffee first", "online", ""),
         row("header", "Busy", "", "", "(1)"), row("contact", "Priya", "In a meeting", "busy", ""),
         row("header", "Away", "", "", "(1)"), row("contact", "Sam", "Back in 10", "away", ""),
-        row("header", "Offline", "", "", "(2)"), row("contact", "Lee", "Gone fishing", "offline", ""), row("contact", "Noor", "", "offline", ""),
+        ListRow { expanded: false, ..row("header", "Offline", "", "", "(2)") },
         row("header", "Requests", "", "", "(1 in)"), row("request", "Kai", "", "offline", ""),
     ] } else { vec![
         chat("Weekend plans", "Priya: Who's bringing snacks?", "text", "14:02", 3, "online", (0x7D, 0x8F, 0xA3), false, true),
