@@ -114,10 +114,11 @@ component SignInView inherits Rectangle {
                     alignment: center;
                     FramedTile {
                         size: 74px;
-                        letter: MainState.username == "" ? "" : MainState.me.letter;
+                        letter: "";
                         fill: MainState.me.fill;
-                        picture: MainState.me.picture;
-                        has-picture: MainState.me.has-picture;
+                        // your picture once known, otherwise the Hearth mark (as on Android)
+                        picture: MainState.me.has-picture ? MainState.me.picture : @image-url("icons/hearth-256.png");
+                        has-picture: true;
                         status: "offline";
                     }
                 }

@@ -190,7 +190,11 @@ export component CallWindow inherits Window {
         for t[i] in root.tiles: Tile {
             t: t;
             small: root.n > 4;
-            x: root.n == 1 ? (parent.width - parent.tw) / 2 : mod(i, root.cols) * (parent.cw + root.gap);
+            // a last row that isn't full is centred
+            property <int> grid-row: floor(i / root.cols);
+            property <int> last-count: root.n - (root.rows - 1) * root.cols;
+            x: root.n == 1 ? (parent.width - parent.tw) / 2
+                : (grid-row == root.rows - 1 ? (root.cols - last-count) * (parent.cw + root.gap) / 2 : 0) + mod(i, root.cols) * (parent.cw + root.gap);
             y: (parent.height - (root.rows * parent.th + (root.rows - 1) * root.gap)) / 2 + floor(i / root.cols) * (parent.th + root.gap);
             width: parent.tw;
             height: parent.th;
@@ -211,15 +215,24 @@ export component CallWindow inherits Window {
             height: parent.height;
             double-clicked => { root.focus-layout = false; }
         }
-        for t[i] in root.tiles: Tile {
-            visible: i != root.focus-index;
-            t: t;
-            small: true;
+        // everyone else in a strip down the right, which scrolls in a big call
+        Flickable {
             x: parent.width - parent.strip-w;
-            y: (i < root.focus-index ? i : i - 1) * (parent.strip-w * 0.62 + root.gap);
+            y: 0;
             width: parent.strip-w;
-            height: parent.strip-w * 0.62;
-            clicked => { root.show-large(i); }
+            height: parent.height;
+            content-height: max(self.height, (root.n - 1) * (parent.strip-w * 0.62 + root.gap));
+            interactive: true;
+            for t[i] in root.tiles: Tile {
+                visible: i != root.focus-index;
+                t: t;
+                small: true;
+                x: 0;
+                y: (i < root.focus-index ? i : i - 1) * (parent.width * 0.62 + root.gap);
+                width: parent.width;
+                height: parent.width * 0.62;
+                clicked => { root.show-large(i); }
+            }
         }
     }
 
@@ -328,7 +341,7 @@ export component CallWindow inherits Window {
                     padding-right: 8px;
                     spacing: 9px;
                     VerticalLayout { alignment: center; FramedTile { size: 20px; letter: t.letter; fill: t.fill; picture: t.picture; has-picture: t.has-picture; status: ""; } }
-                    Text { text: t.name + (t.is-local ? " (you)" : ""); color: T.call-text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: t.name; color: T.call-text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                     if !t.mic-on || t.muted-for-me: Glyph { y: 11px; data: G.mic-off; size: 14px; colour: #e8a0a0; }
                     if t.speaking: Glyph { y: 11px; data: G.speaking; size: 14px; colour: #4cc04c; }
                 }

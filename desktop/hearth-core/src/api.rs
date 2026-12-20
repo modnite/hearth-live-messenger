@@ -145,7 +145,8 @@ impl ApiClient {
     }
 
     pub fn with_user_agent(base_url: &str, user_agent: &str) -> Result<Self> {
-        let trimmed = base_url.trim();
+        let schemed = crate::account::with_scheme(base_url);
+        let trimmed = schemed.as_str();
         if trimmed.is_empty() {
             return Err(Error::InvalidArgument("the server address is required".into()));
         }
