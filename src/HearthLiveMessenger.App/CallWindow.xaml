@@ -103,6 +103,29 @@
       <Border x:Name="MediaBorder" CornerRadius="10" ClipToBounds="True" Background="{DynamicResource H.CallBack}">
         <ContentControl x:Name="MediaHost" />
       </Border>
+      <!-- No-sound notice: one glass line with a single action; the reason is in its tooltip. -->
+      <Border x:Name="SoundNotice" Panel.ZIndex="1" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top"
+              Margin="0,6,0,0" CornerRadius="22" Padding="14,6,6,6" BorderThickness="1" BorderBrush="#30FFFFFF"
+              Background="{DynamicResource H.CallGlass}">
+        <StackPanel Orientation="Horizontal">
+          <Path x:Name="SoundGlyph" Style="{StaticResource White}" Width="16" Height="16" Margin="0,0,9,0" VerticalAlignment="Center" />
+          <TextBlock x:Name="SoundText" Text="No sound in this window" FontSize="13.5" Foreground="White" VerticalAlignment="Center" Margin="0,0,14,0" />
+          <Button x:Name="BrowserButton" Cursor="Hand" Focusable="False" Click="OnOpenInBrowser">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <Border x:Name="face" CornerRadius="16" Padding="14,6" Background="{DynamicResource H.Accent}">
+                  <TextBlock Text="Open in browser" Foreground="White" FontSize="13" FontWeight="SemiBold" />
+                </Border>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="face" Property="Opacity" Value="0.88" />
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Button.Template>
+          </Button>
+        </StackPanel>
+      </Border>
       <ScrollViewer x:Name="ParticipantsBorder" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
         <WrapPanel x:Name="Participants" HorizontalAlignment="Center" VerticalAlignment="Center" />
       </ScrollViewer>

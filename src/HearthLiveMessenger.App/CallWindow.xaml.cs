@@ -555,7 +555,7 @@ namespace HearthLiveMessenger.App
                 var hello = await _bridge.ConnectAsync(_room.Id).ConfigureAwait(true);
                 if (!hello.Ok)
                 {
-                    CallStatus.Text = "Joined without sound";
+                    CallStatus.Text = "In call";
                     OfferBrowserAudio(hello.Error);
                 }
                 else
@@ -566,7 +566,7 @@ namespace HearthLiveMessenger.App
             }
             catch (Exception ex)
             {
-                CallStatus.Text = "Joined without sound";
+                CallStatus.Text = "In call";
                 OfferBrowserAudio(ex.Message);
             }
         }
@@ -574,29 +574,22 @@ namespace HearthLiveMessenger.App
         private void OfferBrowserAudio(string reason)
         {
             // Only Windows 7/8 truly lack the built-in call engine; on 10 and 11 it failed for another reason
-            // (no WebView2 runtime, or the server's call service is unreachable), so say that instead.
+            // (no WebView2 runtime, or the server's call service is unreachable). The reason sits in the tooltip.
             var oldWindows = Environment.OSVersion.Version.Major < 10;
-            AudioHint.Text = (oldWindows
-                                 ? "Calls with sound are not available on this Windows version ("
-                                 : "Sound and video could not start in this window (")
-                             + reason + ").";
-            var open = new System.Windows.Documents.Hyperlink(
-                new System.Windows.Documents.Run("Open the call in your browser")) { Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xD3, 0xF2)) };
-            open.RequestNavigate += (s, e) =>
+            SoundText.Text = oldWindows ? "No sound on this Windows version" : "No sound in this window";
+            SoundNotice.ToolTip = string.IsNullOrWhiteSpace(reason) ? null : reason;
+            G(SoundGlyph, Hearth.HearthParts.Glyphs.MicOff);
+            SoundNotice.Visibility = Visibility.Visible;
+            AudioHint.Text = string.Empty;
+        }
+
+        private void OnOpenInBrowser(object sender, RoutedEventArgs e)
+        {
+            try
             {
-                try
-                {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(BrowserCallUri())
-                    {
-                        UseShellExecute = true,
-                    });
-                }
-                catch (Exception) { }
-                e.Handled = true;
-            };
-            var text = new TextBlock { FontSize = 12.5, Margin = new Thickness(0, 4, 0, 0) };
-            text.Inlines.Add(open);
-            ((Panel)AudioHint.Parent).Children.Insert(((Panel)AudioHint.Parent).Children.IndexOf(AudioHint) + 1, text);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(BrowserCallUri()) { UseShellExecute = true });
+            }
+            catch (Exception) { }
         }
 
         private async void LoadTile(Hearth.FramedTile tile, string path)
