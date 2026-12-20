@@ -1,0 +1,45 @@
+Windows client captures, 2026-12-20
+Branch claude/project-thread-g24isb at aabeb6e, Release build: OK, 0 errors.
+
+As it stands on the branch, the app does NOT start. The captures come from a local copy with the
+fixes in fixes.patch (next to this file, made with git diff against aabeb6e). Nothing was pushed.
+
+CRASHES AND BUGS FOUND (all fixed in fixes.patch)
+1. Crash at startup, no window, the process stays running:
+   XamlParseException: Set property 'FrameworkElement.Style' threw an exception.
+   ---> ArgumentException: '#FF349CCD' is not a valid value for property 'Style'. (MainWindow.xaml.cs:40)
+   Cause: six names are both a style and a brush ("H.Sky", "H.Card", "H.Danger", "H.Link",
+   "H.Notice", "H.Bar") and the brush wins. Styles renamed to H.SkyStyle, H.CardStyle and so on.
+2. Second crash at startup:
+   XamlParseException: Set property 'System.Windows.Shapes.Path.Data' threw an exception.
+   ---> ArgumentException: 'M15,12C17.21,...' is not a valid value for property 'Data'.
+   Cause: x:Static passes the icon text without converting it. The four icons are now set in code.
+3. Chats did not open, with no message (same cause as 1, "H.Bar"):
+   XamlParseException ... 'LinearGradientBrush' is not a valid value for property 'Style'.
+   (ConversationWindow.xaml.cs:57) The error text only went to the hidden sign-in page.
+   It is now also written to hlm-errors.log.
+4. Own status showed "(Offline)" after signing in, while connected. The server's ready message
+   arrived before the window listened for it. The status is now read again after subscribing.
+5. Leave in a call threw and the window stayed open (seen when the call had no sound/video):
+   InvalidOperationException: Cannot set Visibility to Visible or call Show, ShowDialog, Close...
+   while a Window is closing. (CallWindow.xaml.cs:103)
+   Options had the same code pattern; changed there too as a precaution (not seen failing).
+6. Options > Appearance: the unselected Dark, Black and Compact buttons were plain grey system
+   buttons. SetPrimary cleared the style; it now goes back to the normal button style.
+
+STILL OPEN (seen, not changed)
+- 07-call: "Open the call in your browser" is dark blue on navy, hard to read.
+- 07-call: my tile shows a "B" instead of my picture, which the contact list does show.
+- 04-conversation-group: Sam is "Away" but the tile frame is green. The code only has online and
+  offline frame colours, so this may be intended.
+- Dark theme: the Windows title bar stays white in every window.
+
+ABOUT THE CAPTURES
+- 07-call: "Joined without sound" is expected, the local test server has no LiveKit. Real sound and
+  video were not tested. It was retaken while the Dark theme was on.
+- 11-emoji-drawer: the small ":|" box is a tooltip under the mouse pointer.
+- 06b-options-dark is an extra. Sizes are without the invisible Windows resize border.
+- The server ran with better-sqlite3 12 instead of 11 (no ready-made build for Node 24), bound to
+  127.0.0.1, in the throwaway clone only. The app used http://127.0.0.1:8080.
+- Tests with the fixes: see the end of this file.
+  Passed!  - Failed:     0, Passed:    91, Skipped:     0, Total:    91, Duration: 1 s - HearthLiveMessenger.Tests.dll (net48)
