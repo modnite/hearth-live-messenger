@@ -295,14 +295,47 @@ class CallController(private val app: EmberApp) {
                 audioHandler = audio,
                 // By default the phone's own echo canceller and noise suppressor do the work, as they always did. Settings can switch to WebRTC's
                 // software ones for a phone whose own does badly on speakerphone.
+                // Low-latency playback (AAudio's fast path where the phone has it) keeps the speaker side short, like the desktop's.
                 javaAudioDeviceModuleCustomizer = { b ->
+                    b.setUseLowLatency(true)
                     if (app.prefs.softwareEcho.value) b.setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false)
                 },
             ),
         ))
         room = r
         job = app.scope.launch { r.events.events.collect { onEvent(it) } }
+        holdWifi(true)
         return r
+    }
+
+    /**
+     * How much voice the phone may hold back before playing it. WebRTC's jitter buffer grows when packets arrive in bursts (phone Wi-Fi in
+     * power-save mode hands them over in clumps) and by default shrinks back only slowly, so a phone could end up a second behind a desktop
+     * in the same call. A smaller ceiling plus fast catch-up keeps it close to live; the Wi-Fi lock below stops most of the clumping.
+     */
+    private fun fastAudio() = io.livekit.android.ConnectOptions(
+        rtcConfig = livekit.org.webrtc.PeerConnection.RTCConfiguration(emptyList()).apply {
+            audioJitterBufferMaxPackets = 25 // 25 x 20 ms = at most half a second held back
+            audioJitterBufferFastAccelerate = true
+        },
+    )
+
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    /** Keeps Wi-Fi out of power-save while a call is up, so voice packets arrive as they are sent instead of in clumps. */
+    @Suppress("DEPRECATION")
+    private fun holdWifi(on: Boolean) {
+        runCatching {
+            if (on) {
+                if (wifiLock?.isHeld == true) return
+                val wm = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "hearth:call").apply { setReferenceCounted(false); acquire() }
+            } else {
+                wifiLock?.let { if (it.isHeld) it.release() }
+                wifiLock = null
+            }
+        }
     }
 
     private fun startCamera() {
@@ -502,7 +535,7 @@ class CallController(private val app: EmberApp) {
                     val shared = android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP)
                     provider.setSharedKey(shared)
                 }
-                r.connect(token.url, token.token)
+                r.connect(token.url, token.token, fastAudio())
                 val roomAudio = audio
                 roomAudio.registerAudioDeviceChangeListener { _, _ -> if (room === r && audio === roomAudio) { refreshOutputs(); applyDefaultRoute() } }
                 if (_state.value.micOn && !r.localParticipant.setMicrophoneEnabled(true)) {
@@ -660,6 +693,7 @@ class CallController(private val app: EmberApp) {
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
         room = null
+        holdWifi(false)
         // Tell the chat server only once the media room is left: it ends the call for everyone as soon as that room is empty, but if it still
         // sees me there it waits 20 s before looking again. A second word 1.5 s later covers LiveKit finishing the leave in the background.
         if (leaving && roomId != null) {
@@ -690,6 +724,44 @@ class CallController(private val app: EmberApp) {
      * unmuted themselves: so what the room says about each microphone is logged (to see it in `adb logcat -s Call`), and a microphone that is not
      * subscribed is subscribed again.
      */
+    /**
+     * Someone's camera should show as soon as it arrives. Asking for the top layer straight away means waiting for the sender to wake that
+     * layer and for the network estimate to allow it, which could take seconds. The smallest layer comes first (quick, small key frame), and
+     * the full picture is asked for once the first frame is in. The time to that first frame goes to the log (`adb logcat -s Call`).
+     */
+    private fun quickFirstPicture(event: RoomEvent.TrackSubscribed) {
+        val pub = event.publication as? io.livekit.android.room.track.RemoteTrackPublication ?: return
+        val track = event.track as? io.livekit.android.room.track.RemoteVideoTrack ?: return
+        val who = event.participant.identity?.value
+        if (pub.source != Track.Source.CAMERA) { Log.i("Call", "screen of $who subscribed"); return }
+        val r = room ?: return
+        val since = android.os.SystemClock.elapsedRealtime()
+        Log.i("Call", "camera of $who subscribed")
+        runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.LOW) }
+        var raised = false
+        fun raise(why: String) {
+            if (raised) return
+            raised = true
+            if (room === r) runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.HIGH) }
+            Log.i("Call", "camera of $who: full picture asked ($why) after ${android.os.SystemClock.elapsedRealtime() - since} ms")
+        }
+        val first = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var sink: livekit.org.webrtc.VideoSink
+        sink = livekit.org.webrtc.VideoSink { _ ->
+            if (!first.compareAndSet(false, true)) return@VideoSink
+            app.scope.launch {
+                if (raised) return@launch
+                Log.i("Call", "camera of $who: first frame after ${android.os.SystemClock.elapsedRealtime() - since} ms")
+                runCatching { track.removeRenderer(sink) }
+                delay(300)
+                raise("first frame")
+            }
+        }
+        runCatching { track.addRenderer(sink) }
+        // Never stay small: if no frame comes soon, ask for the full picture anyway.
+        app.scope.launch { delay(2_500); runCatching { track.removeRenderer(sink) }; raise("timeout") }
+    }
+
     private fun checkRemoteAudio(reason: String) {
         val r = room ?: return
         for (p in r.remoteParticipants.values) {
@@ -726,7 +798,11 @@ class CallController(private val app: EmberApp) {
                 hangup()
                 return
             }
-            is RoomEvent.TrackPublished, is RoomEvent.TrackSubscribed, is RoomEvent.TrackSubscriptionFailed, is RoomEvent.TrackUnsubscribed -> checkRemoteAudio(event.javaClass.simpleName)
+            is RoomEvent.TrackSubscribed -> {
+                checkRemoteAudio(event.javaClass.simpleName)
+                quickFirstPicture(event)
+            }
+            is RoomEvent.TrackPublished, is RoomEvent.TrackSubscriptionFailed, is RoomEvent.TrackUnsubscribed -> checkRemoteAudio(event.javaClass.simpleName)
             is RoomEvent.ParticipantConnected -> {
                 checkRemoteAudio(event.javaClass.simpleName)
                 // Someone who joins late still hears that my battery is low.
@@ -831,7 +907,7 @@ class CallController(private val app: EmberApp) {
                     val key = app.e2ee.mediaKey(roomId) ?: error("The call's key is not available.")
                     provider.setSharedKey(android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP))
                 }
-                r.connect(token.url, token.token)
+                r.connect(token.url, token.token, fastAudio())
                 if (_state.value.micOn) r.localParticipant.setMicrophoneEnabled(true)
                 if (wasCam) { startCamera(); publishCamera() }
                 app.realtime.joinCall(roomId)
