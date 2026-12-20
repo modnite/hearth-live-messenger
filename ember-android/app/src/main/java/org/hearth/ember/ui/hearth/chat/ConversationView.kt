@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -244,7 +245,7 @@ fun Composer(
     text: String, onText: (String) -> Unit, onSend: () -> Unit, onEmoji: () -> Unit, onSticker: () -> Unit, onAttach: () -> Unit, onMic: () -> Unit,
     replying: String? = null, onCancelReply: () -> Unit = {}, enabled: Boolean = true, hint: String = "Message",
     field: (@Composable (Modifier) -> Unit)? = null, replyLabel: String = "Replying to", bottomInset: Boolean = true,
-    drawerOpen: Boolean = false,
+    drawerOpen: Boolean = false, onNudge: (() -> Unit)? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().background(H.composer).drawBehind { drawLine(H.Line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
@@ -258,7 +259,7 @@ fun Composer(
             )
             Text("×", style = H.body.copy(fontSize = 16.sp, color = H.TextSoft), modifier = Modifier.clickable(onClick = onCancelReply).padding(horizontal = 6.dp))
         }
-        MessageBar(text, onText, onSend, onEmoji, onAttach, onMic, hint, field, enabled, drawerOpen)
+        MessageBar(text, onText, onSend, onEmoji, onAttach, onMic, hint, field, enabled, drawerOpen, onNudge = onNudge)
     }
 }
 
@@ -271,7 +272,7 @@ fun Composer(
 fun MessageBar(
     text: String, onText: (String) -> Unit, onSend: () -> Unit, onEmoji: () -> Unit, onAttach: () -> Unit, onMic: () -> Unit,
     hint: String = "Message", field: (@Composable (Modifier) -> Unit)? = null, enabled: Boolean = true, drawerOpen: Boolean = false,
-    short: Boolean = false, modifier: Modifier = Modifier,
+    short: Boolean = false, modifier: Modifier = Modifier, onNudge: (() -> Unit)? = null,
 ) {
     val tall = if (short) 46.dp else 54.dp
     val button = if (short) 38.dp else 46.dp
@@ -303,6 +304,9 @@ fun MessageBar(
         Box(iconBox.clickable(onClick = onAttach), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.AttachFile, "Attach", tint = H.Section, modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = 45f })
         }
+        // Nudge (che's pick, Dec 20): beside the mic while the box is empty, gone as soon as something is typed so a tap meant
+        // for Send can't land on it, and greyed for 3 s after each nudge.
+        if (onNudge != null && !typed) NudgeButton(onNudge, enabled, tall - 2.dp, if (short) 32.dp else 36.dp)
         // The round send/mic button inside the box; its tap area is the box's full height.
         Box(Modifier.size(button + 4.dp, tall - 2.dp).clickable(enabled = enabled) { if (typed) onSend() else onMic() }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(button).clip(CircleShape).background(H.glossy).border(1.dp, H.OutLine, CircleShape), contentAlignment = Alignment.Center) {
@@ -312,5 +316,21 @@ fun MessageBar(
                 )
             }
         }
+    }
+}
+
+/** The round nudge button beside the mic: one tap nudges, then it rests greyed for 3 s. */
+@Composable
+private fun NudgeButton(onNudge: () -> Unit, enabled: Boolean, tall: androidx.compose.ui.unit.Dp, size: androidx.compose.ui.unit.Dp) {
+    var resting by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(resting) { if (resting) { kotlinx.coroutines.delay(3000); resting = false } }
+    Box(
+        Modifier.size(size + 6.dp, tall).clickable(enabled = enabled && !resting) { resting = true; onNudge() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(size).graphicsLayer { alpha = if (resting) 0.4f else 1f }.clip(CircleShape).background(H.Surface).border(1.dp, H.InputLine, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Vibration, "Nudge", tint = H.Section, modifier = Modifier.size(20.dp)) }
     }
 }

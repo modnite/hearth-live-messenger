@@ -489,7 +489,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
         picture = pictureOf(room.copy(members = room.members.map { users[it.id] ?: it }), meId, server),
         encrypted = room.encrypted,
         line = if (room.isDm) other?.statusMessage?.ifBlank { null } else "${room.members.size} members",
-        canCall = !callsOff, showNudge = nudgeInBar,
+        canCall = !callsOff, showNudge = false,
     )
     val typingLine = when {
         typers.isEmpty() -> null
@@ -697,6 +697,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                             ShortComposer(
                                 draft, { draft = it }, onSend = { send() }, onEmoji = { toggleEmoji() }, onSticker = { openPanelOn(2) },
                                 onAttach = { focusManager.clearFocus(); keyboard?.hide(); panel = false; reactFor = null; attachOpen = true }, onMic = { record() }, field = field, drawerOpen = panel,
+                                onNudge = if (nudgeInBar) sendNudge else null,
                             )
                         }
                     } else Composer(
@@ -704,6 +705,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         onAttach = { focusManager.clearFocus(); keyboard?.hide(); panel = false; reactFor = null; attachOpen = true }, onMic = { record() },
                         replying = replying, onCancelReply = cancelContext, enabled = !sending, field = field,
                         replyLabel = if (editing != null) "Editing" else "Replying to", bottomInset = !panel && !attachOpen, drawerOpen = panel,
+                        onNudge = if (nudgeInBar) sendNudge else null,
                     )
                     }
                 }

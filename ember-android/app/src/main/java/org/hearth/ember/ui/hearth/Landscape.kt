@@ -131,11 +131,11 @@ fun ShortChatHeader(head: ChatHead, onBack: (() -> Unit)?, onDetails: () -> Unit
 @Composable
 fun ShortComposer(
     text: String, onText: (String) -> Unit, onSend: () -> Unit, onEmoji: () -> Unit, onSticker: () -> Unit, onAttach: () -> Unit, onMic: () -> Unit,
-    hint: String = "Message", field: (@Composable (Modifier) -> Unit)? = null, drawerOpen: Boolean = false,
+    hint: String = "Message", field: (@Composable (Modifier) -> Unit)? = null, drawerOpen: Boolean = false, onNudge: (() -> Unit)? = null,
 ) {
     val (s0, s1) = sideEdges()
     org.hearth.ember.ui.hearth.chat.MessageBar(
-        text, onText, onSend, onEmoji, onAttach, onMic, hint, field, drawerOpen = drawerOpen, short = true,
+        text, onText, onSend, onEmoji, onAttach, onMic, hint, field, drawerOpen = drawerOpen, short = true, onNudge = onNudge,
         modifier = Modifier.background(H.composer).drawBehind { drawLine(H.Line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(start = 10.dp + s0, end = 10.dp + s1, top = 6.dp, bottom = 6.dp),
     )
