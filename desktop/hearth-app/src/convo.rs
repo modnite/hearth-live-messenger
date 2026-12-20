@@ -154,6 +154,16 @@ impl Conv {
             }
         });
         std::mem::forget(t);
+        // animated stickers and GIFs follow this clock
+        let w = Rc::downgrade(&c);
+        let start = std::time::Instant::now();
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(40), move || {
+            if let Some(c) = w.upgrade() {
+                c.win.global::<crate::Anim>().set_clock(start.elapsed().as_millis() as i32);
+            }
+        });
+        std::mem::forget(t);
         Ok(c)
     }
 
@@ -556,7 +566,10 @@ impl Conv {
                     };
                     let key = a.id.clone().unwrap_or_default();
                     let mime = a.real_mime().unwrap_or_default();
+                    let (frames, frame_ms) = app.pictures.frames(&format!("att:{}", a.id.clone().unwrap_or_default()));
                     let mut att = Attachment {
+                        frames,
+                        frame_ms,
                         kind: kind.into(),
                         name: a.filename.clone().unwrap_or_else(|| "file".into()).into(),
                         detail: size_text(a.size).into(),

@@ -116,8 +116,8 @@ pub fn stickers(app: &App, win: &ConversationWindow) {
     };
     // the shelf strip, as on Android: recent, favourites, then each installed pack by its cover
     let mut shelves = vec![
-        PickItem { key: "recent".into(), label: "🕘".into(), has_picture: false, picture: Default::default() },
-        PickItem { key: "fav".into(), label: "⭐".into(), has_picture: false, picture: Default::default() },
+        PickItem { key: "recent".into(), label: "🕘".into(), ..Default::default() },
+        PickItem { key: "fav".into(), label: "⭐".into(), ..Default::default() },
     ];
     for p in &installed {
         let cover = p.cover.clone().or_else(|| p.stickers.as_ref().and_then(|l| l.first().cloned()));
@@ -128,6 +128,7 @@ pub fn stickers(app: &App, win: &ConversationWindow) {
             label: title.chars().next().map(|c| c.to_string()).unwrap_or_default().into(),
             has_picture: pic.is_some(),
             picture: pic.map(|p| p.0).unwrap_or_default(),
+            ..Default::default()
         });
     }
     let mut shelf = win.get_sticker_shelf().to_string();
@@ -163,7 +164,8 @@ pub fn stickers(app: &App, win: &ConversationWindow) {
             let id = st.id.clone().unwrap_or_default();
             STICKERS.with(|m| m.borrow_mut().insert(id.clone(), st.clone()));
             let pic = picture(st);
-            PickItem { key: id.into(), label: st.emoji.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default() }
+            let (frames, frame_ms) = app.pictures.frames(&picture_key(&st.thumb.clone().or(st.url.clone()).unwrap_or_default()));
+            PickItem { key: id.into(), label: st.emoji.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default(), frames, frame_ms }
         })
         .collect();
     win.global::<ConvState>().set_sticker_shelves(ModelRc::new(VecModel::from(shelves)));
@@ -201,7 +203,8 @@ pub fn show_gifs(app: &App, win: &ConversationWindow) {
             GIFS.with(|m| m.borrow_mut().insert(id.clone(), g.clone()));
             let url = g.preview.as_ref().and_then(|p| p.url.clone()).unwrap_or_default();
             let pic = still(app, &url);
-            PickItem { key: id.into(), label: g.title.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default() }
+            let (frames, frame_ms) = app.pictures.frames(&format!("gif:{url}"));
+            PickItem { key: id.into(), label: g.title.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default(), frames, frame_ms }
         })
         .collect();
     win.global::<ConvState>().set_gifs(ModelRc::new(VecModel::from(items)));
