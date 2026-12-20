@@ -151,6 +151,14 @@ impl Options {
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("tiles", "Framed picture tiles", p.tiles),
                 choice("density", "Density", &["Comfortable", "Compact"], if p.compact { 1 } else { 0 }),
+                choice("wallpaper", "Chat wallpaper", &["Default", "Accent colour", "Your photo"], match p.wallpaper.as_str() {
+                    crate::wallpaper::ACCENT => 1,
+                    crate::wallpaper::PHOTO => 2,
+                    _ => 0,
+                }),
+                action("wallpaper-photo", "", if crate::wallpaper::photo_path().exists() { "Choose another photo" } else { "Choose a photo" }, false),
+                switch("doodles", "Doodles", p.doodles),
+                choice("wallpaper-dim", "Dimming", &["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%"], p.wallpaper_dim / 10),
                 switch("footer", "Connection line under the list", p.footer),
                 item("link", "reset-look", "Reset to Hearth defaults"),
             ],
@@ -190,6 +198,7 @@ impl Options {
                 "sounds" => p.sounds = v,
                 "tiles" => p.tiles = v,
                 "footer" => p.footer = v,
+                "doodles" => p.doodles = v,
                 _ => {}
             }
             p.save();
@@ -207,6 +216,15 @@ impl Options {
                 "theme" => p.theme = i,
                 "density" => p.compact = i == 1,
                 "accent" => p.accent = i,
+                "wallpaper-dim" => p.wallpaper_dim = (i * 10).clamp(0, 70),
+                "wallpaper" => {
+                    if i == 2 && !crate::wallpaper::photo_path().exists() {
+                        drop(p);
+                        self.act(app, "wallpaper-photo");
+                        return;
+                    }
+                    p.wallpaper = [crate::wallpaper::DEFAULT, crate::wallpaper::ACCENT, crate::wallpaper::PHOTO][i.clamp(0, 2) as usize].into();
+                }
                 _ => {}
             }
             p.save();
@@ -272,6 +290,31 @@ impl Options {
                     let path = f.path().to_path_buf();
                     let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
                     cb(api.upload_avatar(path, &f.file_name(), &mime).await.map(|_| String::new()).map_err(|e| friendly(&e)));
+                });
+            }
+            "wallpaper-photo" => {
+                let cb = self.busy_then(|app, o| {
+                    {
+                        let mut p = app.prefs.borrow_mut();
+                        if crate::wallpaper::photo_path().exists() {
+                            p.wallpaper = crate::wallpaper::PHOTO.into();
+                        }
+                        p.save();
+                    }
+                    app.apply_look();
+                    o.show_page(app);
+                });
+                tokio::spawn(async move {
+                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_file().await else {
+                        cb(Ok(String::new()));
+                        return;
+                    };
+                    let path = f.path().to_path_buf();
+                    let r = tokio::task::spawn_blocking(move || crate::wallpaper::save_photo(&path)).await;
+                    cb(match r {
+                        Ok(Ok(())) => Ok(String::new()),
+                        _ => Err("That picture could not be used.".to_string()),
+                    });
                 });
             }
             "remove-picture" => {
@@ -351,6 +394,9 @@ impl Options {
                     p.tiles = d.tiles;
                     p.compact = d.compact;
                     p.footer = d.footer;
+                    p.wallpaper = d.wallpaper;
+                    p.doodles = d.doodles;
+                    p.wallpaper_dim = d.wallpaper_dim;
                     p.save();
                 }
                 app.apply_look();
