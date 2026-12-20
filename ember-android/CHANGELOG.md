@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## 1.20.7 (20 Dec)
+- Show on a pinned message works again when the message is older than what is loaded: the chat fetches back to it, scrolls there and lights it up. The same goes for "Show original" on a reply and for search hits.
+
 ## 1.20.6 (20 Dec)
 - Beside the search bar: Add a contact, New group and a menu (Appearance, About, Sign out), the same as the desktop app. The Contacts tab's "Add +" moved into those buttons.
 - No more "Ember" anywhere: notifications, the connection notification's channel, calls, backups, updates and About all say Hearth.
