@@ -2,8 +2,12 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.20.3 (20 Dec)
 - The app icon's flame is orange (flat, #F2781E), matching the desktop app.
+- Chats, Contacts and Settings tabs moved up into the sky header under the search bar, the same as the desktop app.
+- Samsung DeX and desktop windows: each chat opens in a window of its own beside the contact list, like the desktop app. No more side-by-side panes on big screens.
+- With a mouse: rows and buttons light up under the pointer, and a right-click opens the menu at the pointer.
+- Keyboard: Ctrl+F searches the open chat, Esc leaves the search; Ctrl+1/2/3 switch tabs, Ctrl+N starts a chat.
 
 ## 1.20.2 (20 Dec)
 - Ember's own message chime and ringtone play again. Since 1.20.0 notifications pointed at the wrong file and made no sound (and in 1.19 the two were swapped with the typing sound). Changes made to the Messages or Calls notification settings in Android need setting again.

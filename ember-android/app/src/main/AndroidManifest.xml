@@ -79,6 +79,21 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- One chat in its own window (DeX, desktop windowing), like the desktop app's chat windows. One window per chat. -->
+        <activity
+            android:name=".ChatWindowActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+            android:documentLaunchMode="intoExisting"
+            android:autoRemoveFromRecents="true"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize">
+            <layout
+                android:defaultWidth="640dp"
+                android:defaultHeight="720dp"
+                android:minWidth="320dp"
+                android:minHeight="360dp" />
+        </activity>
 
         <service android:name=".data.BackupKeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
         <!-- A backup that waited for the network runs in WorkManager's own service, which needs the type spelled out (Android 14 and later). -->
