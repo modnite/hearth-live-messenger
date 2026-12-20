@@ -71,6 +71,7 @@ pub struct App {
 
 pub fn run() -> anyhow::Result<()> {
     let main = MainWindow::new()?;
+    crate::startup::mark("window built");
     let prefs = Prefs::load();
     let rows_model = Rc::new(VecModel::<ListRow>::default());
     main.global::<MainState>().set_rows(ModelRc::from(rows_model.clone()));
@@ -97,6 +98,8 @@ pub fn run() -> anyhow::Result<()> {
     app.wire();
     app.load_saved();
     app.main.show()?;
+    crate::startup::mark("window shown");
+    crate::startup::watch_first_frame(app.main.window());
     crate::tray::start();
     {
         // closing the contact list keeps Hearth in the tray (when a tray is showing and "Keep running" is on)

@@ -99,7 +99,18 @@ fn host_present() -> bool {
 /// The app entry and icon the desktop uses for the taskbar/dock and app menu (kept up to date with where this copy runs).
 #[cfg(target_os = "linux")]
 fn install_desktop_entry() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    // an AppImage runs from a new mount each time: point the entry at the AppImage file itself
+    let exe = match std::env::var_os("APPIMAGE") {
+        Some(p) => std::path::PathBuf::from(p),
+        None => match std::env::current_exe() {
+            Ok(p) => p,
+            Err(_) => return,
+        },
+    };
+    // installed from the Arch package: the package ships the entry and icon
+    if exe.starts_with("/usr") {
+        return;
+    }
     let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
     let share = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
     let icon_dir = share.join("icons/hicolor/256x256/apps");

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Hearth Live Messenger
+Exec=hearth-live-messenger %U
+Icon=hearth-live-messenger
+StartupWMClass=hearth-live-messenger
+Categories=Network;InstantMessaging;Chat;
+Terminal=false

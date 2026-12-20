@@ -1,0 +1,23 @@
+[package]
+name = "hearth-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hearth Live Messenger installer for Windows"
+
+[dependencies]
+slint = { version = "1.19", features = ["renderer-software", "unstable-winit-030"] }
+miniz_oxide = "0.8"
+anyhow.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+mslnk = "0.1"
+dirs = "6"
+
+[build-dependencies]
+slint-build = "1.19"
+miniz_oxide = "0.8"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

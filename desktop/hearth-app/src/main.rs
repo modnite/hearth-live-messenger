@@ -13,12 +13,14 @@ mod options;
 mod pictures;
 mod prefs;
 mod shake;
+mod startup;
 mod tray;
 mod voice;
 
 use slint::ComponentHandle;
 
 fn main() -> anyhow::Result<()> {
+    startup::mark("main");
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();

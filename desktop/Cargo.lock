@@ -1839,6 +1839,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirs"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3e8aa94d75141228480295a7d0e7feb620b1a5ad9f12bc40be62411e38cce4e"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
 name = "dirs-sys"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2815,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-app"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2840,13 +2849,14 @@ dependencies = [
  "slint",
  "slint-build",
  "tokio",
+ "windows-sys 0.61.2",
  "winresource",
  "zbus 5.19.0",
 ]
 
 [[package]]
 name = "hearth-call"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "futures",
  "livekit",
@@ -2859,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2900,6 +2910,20 @@ dependencies = [
  "webpki-roots 1.0.12",
  "x25519-dalek",
  "zip 2.6.1",
+]
+
+[[package]]
+name = "hearth-setup"
+version = "2.1.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "miniz_oxide 0.8.9",
+ "mslnk",
+ "slint",
+ "slint-build",
+ "winreg",
+ "winresource",
 ]
 
 [[package]]
@@ -4515,6 +4539,17 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "mslnk"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86c97310150b7f496a93f31690da7822b99d95ff68ca9d30fb09d3ad54375c76"
+dependencies = [
+ "bitflags 1.3.2",
+ "byteorder",
+ "log",
 ]
 
 [[package]]
@@ -9506,6 +9541,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winreg"
+version = "0.55.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
+dependencies = [
+ "cfg-if 1.0.5",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
