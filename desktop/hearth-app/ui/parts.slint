@@ -758,6 +758,8 @@ export component MenuLine inherits Rectangle {
 }
 
 export component MenuCard inherits Rectangle {
+    // as tall as its items, never stretched to the window
+    height: self.preferred-height;
     background: H.menu;
     border-radius: 8px;
     border-width: 1px;

@@ -715,10 +715,6 @@ export component MainWindow inherits Window {
         x: root.width - self.width - 8px;
         y: 112px;
         width: 190px;
-        MenuItem { text: "Add a contact"; clicked => { root.main-menu-open = false; MainState.add-contact(); } }
-        MenuItem { text: "New group"; clicked => { root.main-menu-open = false; MainState.new-group(); } }
-        MenuLine { }
-        MenuItem { text: "Options"; clicked => { root.main-menu-open = false; MainState.open-options("profile"); } }
         MenuItem { text: "Appearance"; clicked => { root.main-menu-open = false; MainState.open-options("appearance"); } }
         MenuItem { text: "About"; clicked => { root.main-menu-open = false; MainState.open-options("about"); } }
         MenuLine { }
