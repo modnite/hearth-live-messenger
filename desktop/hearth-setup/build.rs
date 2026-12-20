@@ -4,15 +4,24 @@ use std::path::PathBuf;
 
 fn main() {
     slint_build::compile_with_config("ui/setup.slint", slint_build::CompilerConfiguration::new().with_style("fluent".into())).unwrap();
-    println!("cargo:rerun-if-env-changed=HEARTH_PAYLOAD");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("payload.bin");
-    let data = match std::env::var("HEARTH_PAYLOAD") {
-        Ok(p) if !p.is_empty() => {
+    // HEARTH_PAYLOAD: the app (installed as hearth-app.exe); HEARTH_LAUNCHER: the splash launcher, which is what
+    // the shortcuts open (installed as "Hearth Live Messenger.exe")
+    let mut data = vec![];
+    for (var, name) in [("HEARTH_PAYLOAD", "hearth-app.exe"), ("HEARTH_LAUNCHER", "Hearth Live Messenger.exe")] {
+        println!("cargo:rerun-if-env-changed={var}");
+        if let Ok(p) = std::env::var(var) {
+            if p.is_empty() {
+                continue;
+            }
             println!("cargo:rerun-if-changed={p}");
-            std::fs::read(&p).expect("HEARTH_PAYLOAD")
+            let bytes = std::fs::read(&p).expect(var);
+            data.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            data.extend_from_slice(name.as_bytes());
+            data.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            data.extend_from_slice(&bytes);
         }
-        _ => vec![],
-    };
+    }
     let packed = if data.is_empty() { vec![] } else { miniz_oxide::deflate::compress_to_vec(&data, 9) };
     std::fs::write(&out, packed).unwrap();
     #[cfg(windows)]
