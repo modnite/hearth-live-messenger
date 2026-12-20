@@ -209,7 +209,12 @@ impl CallEngine {
         options.auto_subscribe = true;
         options.adaptive_stream = false;
         options.dynacast = true;
-        let (room, rx) = Room::connect(url, token, options).await.map_err(|e| format!("Could not connect the call ({e})."))?;
+        let started = std::time::Instant::now();
+        let (room, rx) = Room::connect(url, token, options).await.map_err(|e| {
+            log::warn!("call: connect failed after {} ms: {e}", started.elapsed().as_millis());
+            format!("Could not connect the call ({e}).")
+        })?;
+        log::info!("call: connected to the media room in {} ms", started.elapsed().as_millis());
         let room = Arc::new(room);
         {
             let mut s = self.inner.state.lock();
@@ -356,7 +361,13 @@ impl CallEngine {
         let id = identity.clone();
         let handle = self.inner.rt.spawn(async move {
             let mut stream = NativeVideoStream::new(track.rtc_track());
+            let subscribed = std::time::Instant::now();
+            let mut first = true;
             while let Some(frame) = stream.next().await {
+                if first {
+                    first = false;
+                    log::info!("call: first picture from {id} {} ms after subscribing", subscribed.elapsed().as_millis());
+                }
                 if me.inner.state.lock().generation != generation {
                     break;
                 }

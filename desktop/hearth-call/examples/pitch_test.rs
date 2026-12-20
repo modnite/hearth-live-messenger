@@ -37,6 +37,31 @@ async fn main() {
         .publish_track(LocalTrack::Audio(track), TrackPublishOptions { source: TrackSource::Microphone, ..Default::default() })
         .await
         .expect("A publishes");
+    if std::env::var("VIDEO").is_ok() {
+        use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoResolution, VideoRotation};
+        use livekit::webrtc::video_source::native::NativeVideoSource;
+        let vs = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false);
+        let vt = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(vs.clone()));
+        room_a
+            .local_participant()
+            .publish_track(LocalTrack::Video(vt), TrackPublishOptions { source: TrackSource::Camera, simulcast: true, ..Default::default() })
+            .await
+            .expect("A publishes video");
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(33));
+            let mut n = 0u32;
+            loop {
+                tick.tick().await;
+                n += 1;
+                let mut buf = I420Buffer::new(1280, 720);
+                let (y, _, _) = buf.data_mut();
+                for (i, p) in y.iter_mut().enumerate() {
+                    *p = ((i as u32 / 1280 + n * 4) % 255) as u8;
+                }
+                vs.capture_frame(&VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer: buf });
+            }
+        });
+    }
     tokio::spawn(async move {
         let amp: f64 = std::env::var("TONE_AMP").ok().and_then(|v| v.parse().ok()).unwrap_or(12_000.0);
         let mut n: u64 = 0;
@@ -72,7 +97,21 @@ async fn main() {
             println!("B event: {e:?}");
         }
     });
+    let t0 = std::time::Instant::now();
     engine.join(&url, &tb, true, false).await.expect("B joins");
+    println!("B join() returned after {} ms", t0.elapsed().as_millis());
+    {
+        let e = engine.clone();
+        tokio::spawn(async move {
+            loop {
+                if e.picture("alice").is_some() {
+                    println!("B has A's picture {} ms after starting to join", t0.elapsed().as_millis());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+    }
     println!("B joined; mics {:?} speakers {:?}", engine.microphones(), engine.speakers());
     if std::env::var("SWITCH").is_ok() {
         // mid-call: switch both devices, mute and unmute, then leave and join a second call

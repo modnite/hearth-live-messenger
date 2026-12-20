@@ -285,7 +285,9 @@ impl CallCtl {
                 }
                 continue;
             }
-            let Some(pic) = self.engine.picture(&t.id) else { continue };
+            // My own camera is kept under hearth_call::LOCAL, not under my call identity.
+            let key = if t.is_local { hearth_call::LOCAL } else { t.id.as_str() };
+            let Some(pic) = self.engine.picture(key) else { continue };
             let seen = self.serials.borrow().get(t.id.as_str()).copied();
             if seen == Some(pic.serial) {
                 continue;

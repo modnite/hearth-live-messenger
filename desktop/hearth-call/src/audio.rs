@@ -179,6 +179,8 @@ struct Voice {
     identity: String,
     queue: VecDeque<f32>,
     playing: bool,
+    added: std::time::Instant,
+    heard: bool,
 }
 
 #[derive(Default)]
@@ -196,6 +198,10 @@ impl Mixer {
             if !v.playing {
                 if v.queue.len() >= PRIME {
                     v.playing = true;
+                    if !v.heard {
+                        v.heard = true;
+                        log::info!("call: first sound from {} {} ms after subscribing", v.identity, v.added.elapsed().as_millis());
+                    }
                 } else {
                     continue;
                 }
@@ -306,7 +312,7 @@ impl CallAudio {
     pub fn add_voice(&self, sid: String, identity: String, track: RemoteAudioTrack) {
         let mixer = self.mixer.clone();
         let key = sid.clone();
-        mixer.lock().voices.insert(key.clone(), Voice { identity, queue: VecDeque::new(), playing: false });
+        mixer.lock().voices.insert(key.clone(), Voice { identity, queue: VecDeque::new(), playing: false, added: std::time::Instant::now(), heard: false });
         let handle = self.rt.spawn(async move {
             let mut stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
             while let Some(frame) = stream.next().await {
