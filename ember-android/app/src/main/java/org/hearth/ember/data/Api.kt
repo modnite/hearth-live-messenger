@@ -201,6 +201,8 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
         ).room
 
     suspend fun leaveRoom(id: String) = send("POST", "/api/rooms/$id/leave", buildJsonObject {})
+    /** Delete a chat for me only (server 1.3.3): it leaves my list and its history up to now is gone for me. */
+    suspend fun deleteChat(id: String) = send("POST", "/api/rooms/$id/delete", buildJsonObject {})
 
     suspend fun addMembers(roomId: String, userIds: List<String>): AddMembersResponse =
         post("/api/rooms/$roomId/members", buildJsonObject { put("userIds", kotlinx.serialization.json.JsonArray(userIds.map { JsonPrimitive(it) })) })

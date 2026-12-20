@@ -102,6 +102,7 @@ fun HearthHome(nav: NavHostController) {
     var editMessage by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf<User?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<org.hearth.ember.data.Room?>(null) }
 
     LaunchedEffect(tab) { if (tab == 1) runCatching { app.repo.refreshBlocked() } }
     LaunchedEffect(tab) { if (tab == 1 && friendCode == null) runCatching { app.api.friendCode() }.onSuccess { friendCode = it.display } }
@@ -212,7 +213,14 @@ fun HearthHome(nav: NavHostController) {
             MenuItem(if (muted) "Unmute" else "Mute") { scope.launch { runCatching { app.repo.setMuted(r.id, if (muted) null else -1L) } } },
             MenuItem(if (r.archived) "Move out of the archive" else "Archive") { scope.launch { runCatching { app.repo.archive(r.id, !r.archived) } } },
             MenuItem("Details") { nav.navigate("room/${r.id}") },
+            if (r.isDm) MenuItem("Delete chat", danger = true) { confirmDelete = r } else MenuItem("Leave group", danger = true) { confirmDelete = r },
         ), onDismiss = { menuRoom = null })
+    }
+    confirmDelete?.let { r ->
+        HearthDialog(
+            if (r.isDm) "Delete chat?" else "Leave group?", if (r.isDm) "Delete" else "Leave", danger = true,
+            onConfirm = { scope.launch { runCatching { if (r.isDm) app.repo.deleteChat(r.id) else app.repo.leaveGroup(r.id) } } }, onDismiss = { confirmDelete = null },
+        )
     }
     menuUser?.let { u ->
         HearthMenu(u.displayName.ifBlank { u.username }, listOf(

@@ -2,6 +2,10 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Chat list menu: "Delete chat" on one-to-one chats (gone from your list and its history hidden for you only; needs server 1.3.3), "Leave group" on groups. Both ask first.
+- Contacts: Available, Busy, Away, Offline and Requests fold and unfold with a tap on their heading, remembered between launches.
+
 ## 1.20.3 (20 Dec)
 - The app icon's flame is orange (flat, #F2781E), matching the desktop app.
 - Chats, Contacts and Settings tabs moved up into the sky header under the search bar, the same as the desktop app.

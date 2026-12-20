@@ -127,8 +127,21 @@ fun BarWord(text: String, onClick: () -> Unit) {
 
 /** .sec: a presence or list section title, 16 sp blue with a grey count. */
 @Composable
-fun SectionTitle(text: String, count: String? = null, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+fun SectionTitle(text: String, count: String? = null, modifier: Modifier = Modifier, folded: Boolean? = null, onToggle: () -> Unit = {}) {
+    // A foldable section (contact groups): the whole line folds it, a small triangle shows which way (same as the desktop app).
+    Row(modifier.fillMaxWidth().then(if (folded != null) Modifier.clickable(onClick = onToggle) else Modifier).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+        if (folded != null) {
+            val tint = H.Section
+            androidx.compose.foundation.Canvas(Modifier.padding(bottom = 6.dp).size(9.dp)) {
+                val w = size.width; val h = size.height
+                val p = androidx.compose.ui.graphics.Path().apply {
+                    if (folded) { moveTo(w * 0.2f, 0f); lineTo(w * 0.95f, h / 2f); lineTo(w * 0.2f, h) }
+                    else { moveTo(0f, h * 0.2f); lineTo(w, h * 0.2f); lineTo(w / 2f, h * 0.95f) }
+                    close()
+                }
+                drawPath(p, tint)
+            }
+        }
         Text(text, style = H.section)
         if (count != null) Text(count, style = H.small.copy(fontSize = 12.sp, color = H.TextFaint), modifier = Modifier.padding(bottom = 2.dp))
     }

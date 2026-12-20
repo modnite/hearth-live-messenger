@@ -378,6 +378,18 @@ class Repository(
     }
 
     /** Archive or unarchive a chat (for me only). Archived chats leave the main list and stop notifying; the unread count is kept. */
+    /** Delete a chat for me only; a new message brings it back. */
+    suspend fun deleteChat(roomId: String) {
+        api.deleteChat(roomId)
+        _rooms.update { l -> l.filterNot { it.id == roomId } }
+    }
+
+    /** Leave a group: it leaves my list on every device of mine. */
+    suspend fun leaveGroup(roomId: String) {
+        api.leaveRoom(roomId)
+        _rooms.update { l -> l.filterNot { it.id == roomId } }
+    }
+
     suspend fun archive(roomId: String, archived: Boolean) {
         upsertRoom(api.archiveRoom(roomId, archived))
     }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,11 +49,13 @@ fun ContactsList(
     val groups = listOf(
         "Available" to Presence.Online, "Busy" to Presence.Busy, "Away" to Presence.Away, "Offline" to Presence.Offline,
     )
+    val folds = rememberFolds()
     LazyColumn(modifier.fillMaxSize().background(H.Surface), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)) {
         for ((title, p) in groups) {
             val people = buddies.filter { it.presence == p }
-            item(key = "sec-$title") { SectionTitle(title, "(${people.size})") }
-            items(people, key = { "b-" + it.id }) { b ->
+            val folded = title in folds.value
+            item(key = "sec-$title") { SectionTitle(title, "(${people.size})", folded = folded, onToggle = { folds.toggle(title) }) }
+            if (!folded) items(people, key = { "b-" + it.id }) { b ->
                 BuddyRow(selected = b.id == selected, onClick = { onOpen(b) }, onLongClick = { onMenu(b) }) {
                     PresenceSquare(b.presence)
                     Text(b.name, style = H.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (b.typing) Modifier.weight(1f) else Modifier.weight(1f, fill = false))
@@ -66,8 +70,9 @@ fun ContactsList(
         if (requests.isNotEmpty()) {
             val inn = requests.count { it.incoming }; val out = requests.size - inn
             val count = listOfNotNull(if (inn > 0) "$inn in" else null, if (out > 0) "$out sent" else null).joinToString(" · ")
-            item(key = "sec-req") { SectionTitle("Requests", "($count)") }
-            items(requests, key = { "r-" + it.id }) { r ->
+            val folded = "Requests" in folds.value
+            item(key = "sec-req") { SectionTitle("Requests", "($count)", folded = folded, onToggle = { folds.toggle("Requests") }) }
+            if (!folded) items(requests, key = { "r-" + it.id }) { r ->
                 Row(
                     Modifier.fillMaxWidth().height(if (org.hearth.ember.ui.hearth.HearthLook.compact) 34.dp else 44.dp).padding(start = 26.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -106,4 +111,21 @@ fun ContactsList(
             }
         }
     }
+}
+
+/** Which contact sections are folded, kept between launches by section name (Available, Busy, Away, Offline, Requests). */
+private class Folds(private val prefs: android.content.SharedPreferences?, val value: Set<String>, private val set: (Set<String>) -> Unit) {
+    fun toggle(name: String) {
+        val next = if (name in value) value - name else value + name
+        set(next)
+        prefs?.edit()?.putStringSet("folded_contact_sections", next)?.apply()
+    }
+}
+
+@Composable
+private fun rememberFolds(): Folds {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = androidx.compose.runtime.remember { runCatching { context.getSharedPreferences("hearth_ui", android.content.Context.MODE_PRIVATE) }.getOrNull() }
+    var value by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(prefs?.getStringSet("folded_contact_sections", emptySet())?.toSet() ?: emptySet()) }
+    return Folds(prefs, value) { value = it }
 }
