@@ -56,9 +56,15 @@ impl RememberChoice {
     }
 }
 
-/// `scheme://host[:port][/path]` without a trailing slash.
+/// `scheme://host[:port][/path]` without a trailing slash. An address typed without a scheme (`call.example.org`,
+/// which is also how the sign-in box shows a saved one) means `https://`.
 pub fn normalize_server_url(server_url: &str) -> Result<String> {
-    let parsed = url::Url::parse(server_url.trim()).map_err(|e| Error::InvalidArgument(format!("not a server address: {e}")))?;
+    let typed = server_url.trim();
+    let full = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+    let parsed = url::Url::parse(&full).map_err(|e| Error::InvalidArgument(format!("not a server address: {e}")))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(Error::InvalidArgument("the server address must start with http:// or https://".into()));
+    }
     if parsed.host_str().is_none() {
         return Err(Error::InvalidArgument("the server address has no host".into()));
     }
@@ -359,6 +365,18 @@ mod tests {
         assert_eq!(account("http://192.168.1.20:3000/", &d).server_url(), "http://192.168.1.20:3000");
         assert_eq!(normalize_server_url("https://hearth.example:443/").unwrap(), "https://hearth.example");
         assert!(normalize_server_url("not a url").is_err());
+    }
+
+    #[test]
+    fn an_address_without_a_scheme_means_https() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(account("call.example.org", &d).server_url(), "https://call.example.org");
+        assert_eq!(normalize_server_url(" call.example.org/ ").unwrap(), "https://call.example.org");
+        assert_eq!(normalize_server_url("call.example.org:8443/base/").unwrap(), "https://call.example.org:8443/base");
+        assert_eq!(normalize_server_url("localhost:3000").unwrap(), "https://localhost:3000");
+        assert_eq!(normalize_server_url("http://localhost:3000").unwrap(), "http://localhost:3000");
+        assert!(normalize_server_url("").is_err());
+        assert!(normalize_server_url("ftp://call.example.org").is_err());
     }
 
     #[tokio::test]
