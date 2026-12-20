@@ -15,8 +15,8 @@ android {
         applicationId = "org.hearth.ember"
         minSdk = 26
         targetSdk = 35
-        versionCode = 110
-        versionName = "1.20.4"
+        versionCode = 111
+        versionName = "1.20.5"
         // Where Ember looks for newer versions of itself.
         buildConfigField("String", "UPDATE_REPO", "\"modnite/hearth-live-messenger\"")
     }
