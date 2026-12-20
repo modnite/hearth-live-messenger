@@ -22,6 +22,26 @@ namespace HearthLiveMessenger.App.Hearth
 
         public static event Action Changed;
 
+        private static bool _titleHook;
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        /// <summary>Windows 10/11 title bars follow the theme (the call window is always dark).</summary>
+        public static void DarkTitle(Window window)
+        {
+            if (window == null) return;
+            try
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                var on = Dark || window is CallWindow ? 1 : 0;
+                if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int));
+            }
+            catch (Exception) { }
+        }
+
         public static void ApplyFrom(LocalSettings settings)
         {
             var theme = settings == null ? "light" : settings.Theme;
@@ -58,6 +78,12 @@ namespace HearthLiveMessenger.App.Hearth
             Palette = p;
             var app = Application.Current;
             if (app == null) return;
+            if (!_titleHook)
+            {
+                _titleHook = true;
+                EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((s, e) => DarkTitle(s as Window)));
+            }
+            foreach (Window w in app.Windows) DarkTitle(w);
             var r = app.Resources;
             foreach (var kv in p.All())
             {

@@ -579,9 +579,9 @@ namespace HearthLiveMessenger.App
             AudioHint.Text = (oldWindows
                                  ? "Calls with sound are not available on this Windows version ("
                                  : "Sound and video could not start in this window (")
-                             + reason + "). Open the call in your browser for sound; the call keeps running here.";
+                             + reason + ").";
             var open = new System.Windows.Documents.Hyperlink(
-                new System.Windows.Documents.Run("Open the call in your browser"));
+                new System.Windows.Documents.Run("Open the call in your browser")) { Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xD3, 0xF2)) };
             open.RequestNavigate += (s, e) =>
             {
                 try
@@ -594,9 +594,15 @@ namespace HearthLiveMessenger.App
                 catch (Exception) { }
                 e.Handled = true;
             };
-            var text = new TextBlock { FontSize = 11, Margin = new Thickness(0, 0, 0, 4) };
+            var text = new TextBlock { FontSize = 12.5, Margin = new Thickness(0, 4, 0, 0) };
             text.Inlines.Add(open);
-            ((Panel)AudioHint.Parent).Children.Insert(((Panel)AudioHint.Parent).Children.IndexOf(AudioHint), text);
+            ((Panel)AudioHint.Parent).Children.Insert(((Panel)AudioHint.Parent).Children.IndexOf(AudioHint) + 1, text);
+        }
+
+        private async void LoadTile(Hearth.FramedTile tile, string path)
+        {
+            try { tile.SetPicture(await AvatarCache.GetAsync(_account.Session.Api, path)); }
+            catch (Exception) { }
         }
 
         private string BrowserCallUri()
@@ -623,6 +629,8 @@ namespace HearthLiveMessenger.App
                     // Same tile as Linux: a dark card with the framed picture and a name pill.
                     var tile = new Hearth.FramedTile(72);
                     tile.SetName(name);
+                    var avatar = member != null ? member.Avatar : (_account.Me != null && _account.Me.Id == id ? _account.Me.Avatar : null);
+                    if (!string.IsNullOrEmpty(avatar)) LoadTile(tile, avatar);
                     var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center,
                         Child = new TextBlock { Text = name, Foreground = Brushes.White, FontSize = 12.5 } };
                     pill.SetResourceReference(Border.BackgroundProperty, "H.CallGlass");
