@@ -139,5 +139,47 @@ class DexMockShotTest {
         }
     }
 
+
+    @Composable
+    private fun Win(title: String, x: Int, y: Int, w: Int, h: Int, content: @Composable () -> Unit) {
+        Column(Modifier.offset(x.dp, y.dp).size(w.dp, h.dp).shadow(18.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(H.Surface)) {
+            Row(Modifier.fillMaxWidth().height(30.dp).background(Color(0xFF2B2F33)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = H.body.copy(fontSize = 12.sp, color = Color(0xFFDDE3E8)), modifier = Modifier.weight(1f))
+                Text("—    ▢    ✕", style = H.body.copy(fontSize = 13.sp, color = Color(0xFFDDE3E8)))
+            }
+            Box(Modifier.weight(1f)) { content() }
+        }
+    }
+
+    @Composable
+    private fun ChatWin(name: String, pic: Picture, lines: Boolean) = Column(Modifier.fillMaxSize()) {
+        ConversationHeader(ChatHead(name, "Available", true, pic, true, null, true, true), null, {}, {}, {}, {})
+        Transcript(if (lines) SampleLines else SampleLines.take(2), if (lines) "$name is writing a message…" else null, modifier = Modifier.weight(1f), attachmentFor = { m ->
+            if (m.key == "m4") ({ Box(Modifier.width(240.dp).height(120.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(Color(0xFFBFE0C8), Color(0xFF8FB89E))))) }) else null
+        })
+        Composer("", {}, {}, {}, {}, {}, {}, bottomInset = false)
+    }
+
+    @Test fun dexWindows() {
+        Snapshot.withMutableSnapshot { HearthLook.compact = true }
+        shot("x3-dex-windows", 1440, 900) {
+            HearthTheme {
+                Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B5568), Color(0xFF7A97AB))))) {
+                    Win("Hearth Live Messenger", 40, 40, 340, 780) {
+                        Column(Modifier.fillMaxSize()) {
+                            SkyHeader(me, "", {}, "Search chats and messages", {}, {}, {}, tabs = { HeaderTabs(listOf("Chats", "Contacts", "Settings"), 0, {}) })
+                            ChatsList(SampleChats, 2, {}, {}, {}, {}, Modifier.weight(1f))
+                        }
+                        Wash(0, ROW0 + ROWH * 3, 340, ROWH)
+                        Menu(listOf("Pin to top", "Mute", "Mark as unread", "Archive", "Delete chat"), 1, Modifier.offset(128.dp, (ROW0 + ROWH * 3 + 30).dp))
+                        Cursor(122, ROW0 + ROWH * 3 + 24)
+                    }
+                    Win("mira", 430, 60, 640, 560) { ChatWin("mira", mira, true) }
+                    Win("Weekend plans", 760, 300, 600, 520) { ChatWin("Weekend plans", Picture(fallback = Color(0xFFE0A86E)), false) }
+                }
+            }
+        }
+    }
+
     companion object { const val ROW0 = 131; const val ROWH = 50; const val MSGX = 600; const val MSGY = 282 }
 }
