@@ -364,6 +364,13 @@ export global ConvState {
 
 export component ConversationWindow inherits Window {
     in-out property <string> room-id;
+    // the chat wallpaper (Android's): 0 the sky wash, 1 a wash of the accent, 2 your photo; doodles over 0 and 1; dimming over all
+    in property <int> wall-kind: 0;
+    in property <color> wall-accent;
+    in property <bool> wall-show-doodles: false;
+    in property <image> wall-doodles;
+    in property <image> wall-photo;
+    in property <float> wall-dim: 0;
     in-out property <bool> is-group: false;
     in-out property <string> peer-name;
     in-out property <string> peer-status: "offline";
@@ -607,8 +614,27 @@ export component ConversationWindow inherits Window {
                 }
             }
             Rectangle {
-                background: T.wall-wash;
+                background: root.wall-kind == 1 ? root.wall-accent : T.wall-wash;
                 horizontal-stretch: 1;
+                clip: true;
+                if root.wall-show-doodles && root.wall-kind != 2: Image {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.wall-doodles;
+                    horizontal-tiling: repeat;
+                    vertical-tiling: repeat;
+                    horizontal-alignment: left;
+                    vertical-alignment: top;
+                }
+                if root.wall-kind == 2: Image {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.wall-photo;
+                    image-fit: cover;
+                }
+                if root.wall-dim > 0: Rectangle { x: 0; y: 0; width: parent.width; height: parent.height; background: #000000.with-alpha(root.wall-dim); }
                 VerticalLayout {
                     // the newest pin: Show jumps to it, × puts it away (Android's pinned strip)
                     if root.pinned-text != "": HorizontalLayout {
