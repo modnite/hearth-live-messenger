@@ -2,7 +2,7 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.21.0 (21 Dec)
 - Photos can be edited before they go: crop, turn, flip and straighten, draw (pen, highlighter, arrow, box, circle), write words, and hide parts with pixels, blur or black. What is hidden or cropped off is not in the picture that is sent. The same on Windows and Linux.
 - Videos can be trimmed and sent without their sound. On Windows and Linux a cut starts on a key frame and nothing is encoded again.
 - Several photos, videos and files wait together in one full-screen view with a caption. A copied picture can be pasted into the message box.

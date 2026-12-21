@@ -18,8 +18,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 116
-        versionName = "1.20.10"
+        versionCode = 117
+        versionName = "1.21.0"
         // Where Ember looks for newer versions of itself.
         buildConfigField("String", "UPDATE_REPO", "\"modnite/hearth-live-messenger\"")
     }
