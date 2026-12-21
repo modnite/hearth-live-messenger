@@ -314,6 +314,7 @@ impl Conv {
         on!(on_mention_picked, |c, app, i| c.mention_picked(&app, i));
         on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
+        wire_paste(&self.win);
         on!(on_emoji_picked, |c, app, e, at| {
             let _ = &app;
             let mut text = c.win.get_draft().to_string();
@@ -1734,8 +1735,8 @@ fn same_msg(a: &Msg, b: &Msg) -> bool {
         use slint::Model;
         x.row_count() == y.row_count() && x.iter().zip(y.iter()).all(|(p, q)| p == q)
     }
-    let strip = |m: &Msg| Msg { reactions: Default::default(), attachments: Default::default(), ..m.clone() };
-    strip(a) == strip(b) && same_list(&a.reactions, &b.reactions) && same_list(&a.attachments, &b.attachments)
+    let strip = |m: &Msg| Msg { reactions: Default::default(), attachments: Default::default(), blocks: Default::default(), ..m.clone() };
+    strip(a) == strip(b) && same_list(&a.reactions, &b.reactions) && same_list(&a.attachments, &b.attachments) && same_list(&a.blocks, &b.blocks)
 }
 
 /// The web links in a message body, or `None` when it has none.
@@ -1766,6 +1767,21 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// Pasting text copied from a page or a document keeps its formatting; false leaves the paste to the text field.
+pub fn wire_paste(win: &ConversationWindow) {
+    let w = win.as_weak();
+    win.on_paste_formatted(move |from, to| {
+        let (Some(win), Some(t)) = (w.upgrade(), crate::clipboard::formatted()) else { return false };
+        let mut text = win.get_draft().to_string();
+        let (from, to) = (from.max(0) as usize, to.max(0) as usize);
+        if text.get(from..to).is_none() { return false; }
+        text.replace_range(from..to, &t);
+        win.set_draft(text.into());
+        win.invoke_set_caret((from + t.len()) as i32);
+        true
+    });
+}
+
 /// The body in the pieces the bubble draws: words in their styles with links clickable and @names standing out (a name opens
 /// that person), lists, headings, quotes and code. Empty when it is just plain words.
 pub fn blocks_of(body: &str, people: &[crate::mentions::Person]) -> Vec<MsgBlock> {
@@ -1793,6 +1809,7 @@ pub fn blocks_of(body: &str, people: &[crate::mentions::Person]) -> Vec<MsgBlock
             level: b.level as i32,
             gap: b.gap,
             code: if b.kind == Kind::Code { b.plain().into() } else { SharedString::new() },
+            mono: if b.kind == Kind::Code { crate::emoji_font::mono() } else { Default::default() },
             rich: if b.kind == Kind::Code { Default::default() } else { rich(&b.spans, matches!(b.kind, Kind::Heading(_)), people) },
         })
         .collect()

@@ -93,10 +93,10 @@ fun previewOf(
             else -> a.filename.ifBlank { "File" }
         }
         val text = if (last.body.isNotBlank()) "$kind  ${textOf(last.body) ?: ""}".trim() else kind
-        return (who + text.replace('\n', ' ')) to PreviewKind.Text
+        return (who + org.hearth.ember.data.Formatting.oneLine(text)) to PreviewKind.Text
     }
     val text = textOf(last.body) ?: return "Encrypted message" to PreviewKind.Locked
-    return (who + text.replace('\n', ' ')) to PreviewKind.Text
+    return (who + org.hearth.ember.data.Formatting.oneLine(text)) to PreviewKind.Text
 }
 
 fun chatItem(

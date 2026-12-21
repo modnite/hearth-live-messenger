@@ -35,6 +35,7 @@ export struct MsgBlock {
     gap: bool,          // an empty line stood before it
     rich: styled-text,
     code: string,
+    mono: string,       // the font for code
 }
 
 export struct Msg {
@@ -113,7 +114,7 @@ component BlockView inherits VerticalLayout {
             padding: 7px;
             padding-left: 9px;
             padding-right: 9px;
-            Text { text: b.code; font-family: "monospace"; font-size: 11.5px; color: root.ink; wrap: word-wrap; }
+            Text { text: b.code; font-family: b.mono; font-size: 11.5px; color: root.ink; wrap: word-wrap; }
         }
     }
     if b.kind == 7: VerticalLayout {
@@ -518,6 +519,7 @@ export component ConversationWindow inherits Window {
     in-out property <[Member]> mention-options;
     in-out property <int> mention-index: 0;
     callback composer-edited(string, int);
+    callback paste-formatted(int, int) -> bool;
     callback mention-picked(int);
     public function set-caret(at: int) { composer.set-selection-offsets(at, at); composer.focus(); }
     callback call();
@@ -990,7 +992,7 @@ export component ConversationWindow inherits Window {
                         visible: !root.recording;
                         cut => { composer.cut(); }
                         copy => { composer.copy(); }
-                        paste => { composer.paste(); composer.focus(); }
+                        paste => { box.paste(); composer.focus(); }
                         select-all => { composer.select-all(); composer.focus(); }
                     }
                     // long text scrolls: wheel, the thumb, and always along with the caret
@@ -1003,6 +1005,10 @@ export component ConversationWindow inherits Window {
                         drag: false;
                         content-height: composer.preferred-height;
                         property <length> caret-y;
+                        // copied web text keeps its bullets, bold and links
+                        function paste() {
+                            if (!root.paste-formatted(min(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset), max(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset))) { composer.paste(); }
+                        }
                         function show-caret(y: length) {
                             self.caret-y = y;
                             if (y + self.viewport-y < 0) { self.viewport-y = -y; }
@@ -1028,6 +1034,7 @@ export component ConversationWindow inherits Window {
                                     if (e.text == Key.Tab || (e.text == Key.Return && !e.modifiers.shift)) { root.mention-picked(root.mention-index); return accept; }
                                     if (e.text == Key.Escape) { root.mention-options = []; return accept; }
                                 }
+                                if (e.text == "v" && e.modifiers.control && !e.modifiers.alt) { box.paste(); return accept; }
                                 if (e.text == Key.Return && !e.modifiers.shift) {
                                     if (self.text != "") { root.send(self.text); }
                                     return accept;

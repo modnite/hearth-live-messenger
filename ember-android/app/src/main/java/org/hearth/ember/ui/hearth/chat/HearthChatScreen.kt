@@ -640,7 +640,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                             "Copy" -> { copy(listOf(m)); picked = emptyList() }
                             "Edit" -> { picked = emptyList(); editing = m; replyTo = null; draft = app.repo.textOf(roomId, m.body) ?: m.body }
                             "Pin", "Unpin" -> { picked = emptyList(); scope.launch { runCatching { app.repo.pin(m) }.onFailure { notice = it.message } } }
-                            "Read aloud" -> { reader.say(app.repo.textOf(roomId, m.body).orEmpty()); picked = emptyList() }
+                            "Read aloud" -> { reader.say(org.hearth.ember.data.Formatting.strip(app.repo.textOf(roomId, m.body).orEmpty())); picked = emptyList() }
                             "Show original" -> { picked = emptyList(); m.replyTo?.id?.let { jumpTo(it) } }
                             "Message info" -> { infoFor = m; picked = emptyList() }
                             "Delete" -> confirmDelete = listOf(m)
@@ -671,7 +671,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip(text, if (mineElsewhere) "Switch" else "Join", onAction = { call() }) }
                     }
                     room?.pinBanner?.let { p ->
-                        val text = if (p.body.isBlank()) "Attachment" else app.repo.textOf(roomId, p.body)?.replace('\n', ' ') ?: "Encrypted message"
+                        val text = if (p.body.isBlank()) "Attachment" else app.repo.textOf(roomId, p.body)?.let(org.hearth.ember.data.Formatting::oneLine) ?: "Encrypted message"
                         Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip("📌 $text", "Show", onAction = { jumpTo(p.id) }, onClose = { scope.launch { runCatching { app.repo.closePin(roomId, p.id) } } }) }
                     }
                     TranscriptArea(Modifier.weight(1f))
@@ -923,7 +923,7 @@ private fun lineOf(
     val name = room.members.firstOrNull { it.id == m.userId }?.displayName?.ifBlank { null } ?: m.user?.displayName?.ifBlank { null } ?: app.repo.userName(m.userId)
     val quote = m.replyTo?.let { q ->
         val who = if (q.userId == meId) "You" else room.members.firstOrNull { it.id == q.userId }?.displayName ?: app.repo.userName(q.userId)
-        val body = if (q.deleted) "Message deleted" else (if (q.body.isBlank()) "" else app.repo.textOf(room.id, q.body) ?: "Encrypted message").ifBlank { "Attachment" }
+        val body = if (q.deleted) "Message deleted" else (if (q.body.isBlank()) "" else app.repo.textOf(room.id, q.body)?.let(org.hearth.ember.data.Formatting::oneLine) ?: "Encrypted message").ifBlank { "Attachment" }
         "$who: $body"
     }
     val others = room.members.filter { it.id != meId }
@@ -938,29 +938,9 @@ private fun lineOf(
         key = m.id, mine = mine, who = if (!first) null else if (org.hearth.ember.ui.hearth.HearthLook.says) (if (mine) "You say:" else "$name says:") else if (!mine && !room.isDm) name else null,
         text = text, time = clockTime(m.createdAt), ticks = ticks, edited = m.editedAt != null && m.deletedAt == null,
         forwarded = m.forwarded, pinned = pinned, quote = quote, chips = chips, selected = selected, deleted = m.deletedAt != null,
-        rich = if (!encrypted && text.isNotEmpty()) richText(text, if (room.isDm) emptyList() else room.members.map { users[it.id] ?: it }, meId, mine) else null,
+        rich = if (!encrypted && text.isNotEmpty()) richBody(text, if (room.isDm) emptyList() else room.members.map { users[it.id] ?: it }, meId, mine) else null,
         bare = m.deletedAt == null && text.isBlank() && quote == null && !m.forwarded && m.attachments.isNotEmpty() && m.attachments.all { it.isSticker },
     )
-}
-
-/** The words with links that open and @names that stand out (yours more). */
-private fun richText(text: String, members: List<User>, meId: String, mine: Boolean = false): AnnotatedString = buildAnnotatedString {
-    // In my own bubble the accent-tinted link colour would sit on the same tint, so links and names there take the bubble's ink.
-    val linkInk = if (mine) H.OutText else H.Link
-    fun plain(part: String) {
-        for (piece in Mentions.split(part, members)) {
-            val person = piece.person
-            if (person == null) append(piece.text)
-            else withStyle(SpanStyle(color = linkInk, fontWeight = FontWeight.SemiBold, background = if (person.id == meId) H.SelBottom else Color.Unspecified)) { append(piece.text) }
-        }
-    }
-    var last = 0
-    for (match in UrlPattern.findAll(text)) {
-        plain(text.substring(last, match.range.first))
-        withLink(LinkAnnotation.Url(match.value, TextLinkStyles(SpanStyle(color = linkInk, textDecoration = TextDecoration.Underline)))) { append(match.value) }
-        last = match.range.last + 1
-    }
-    plain(text.substring(last))
 }
 
 private fun linkOf(app: org.hearth.ember.EmberApp, m: Message, room: Room): String? {
@@ -1278,8 +1258,12 @@ private fun MessageField(
     val spell = LocalSpell.current
     val ignored = spell?.ignored.orEmpty()
     val errors = spell?.errors.orEmpty().filter { it.end <= tfv.text.length && tfv.text.substring(it.start, it.end).lowercase() !in ignored }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalClipboardManager provides remember(clipboard) { FormattedClipboard(clipboard) }) {
+    // The box around the field scrolls (finger, wheel, and along with the cursor), so the squiggles and the thumb move with the words.
+    ScrollingField(if (short) 3 else 6, { layout?.caretOf(tfv) }) {
     BasicTextField(
-        value = tfv, onValueChange = onValue, maxLines = if (short) 3 else 6,
+        value = tfv, onValueChange = onValue,
         textStyle = H.body, cursorBrush = SolidColor(H.Accent), onTextLayout = { layout = it },
         keyboardOptions = KeyboardOptions(imeAction = if (enterSends) ImeAction.Send else ImeAction.Default, capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
         keyboardActions = KeyboardActions(onSend = { onSend() }),
@@ -1293,6 +1277,8 @@ private fun MessageField(
             }
         },
     )
+    }
+    }
 }
 
 /** Emoji, GIFs and stickers above the message box. Reacting shows the emoji only. */

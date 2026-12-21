@@ -3,6 +3,8 @@
 One entry per release. All dates are 2026.
 
 ## Next
+- Message formatting, the same on Android, Windows and Linux: *bold*, _italic_, ~struck out~, `code`, headings, lists, quotes and named links. Text copied from a page or a document keeps its formatting when pasted.
+- The message box scrolls when a long text is pasted or typed, and follows the cursor.
 - Your colour: an accent of your own from Appearance, with a Colour and a Strength slider or a colour code, previewed live (the same colours as the desktop app). A sheet on the phone, a card in DeX.
 - About names the server's version as such.
 - Drawers (emoji, GIFs, stickers, attach) grow up from the message box. The message box stays lit and in reach, and the chat stays still behind the drawer.
