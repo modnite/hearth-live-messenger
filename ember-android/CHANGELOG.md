@@ -7,6 +7,7 @@ One entry per release. All dates are 2026.
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
 - GIFs and stickers that won't load are tried once more, then left out of the drawer instead of showing as empty tiles.
 - Wallpaper dimming is a slider (0 to 70%) instead of − and + buttons.
+- Pinned messages keep a history: a pin banner you close stays closed, and old pins can be cleared one by one or all at once.
 
 ## 1.20.9 (21 Dec)
 - Fixed a crash during calls on a poor connection: each video picture's graphics memory is now handed back when the picture goes, so the phone no longer runs out of it.
