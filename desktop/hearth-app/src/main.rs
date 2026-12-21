@@ -8,6 +8,7 @@ mod clipboard;
 mod convo;
 mod demo;
 mod emoji;
+mod emoji_font;
 mod front;
 mod idle;
 mod mentions;
@@ -45,6 +46,7 @@ fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
     select_backend();
+    emoji_font::load();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     if has("--demo-call") || has("--demo-group-call") {

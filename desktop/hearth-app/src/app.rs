@@ -151,6 +151,21 @@ impl App {
         self.apply_wallpaper();
     }
 
+    /// A font arrived (the emoji font, first start): lay text out again in every window.
+    pub fn fonts_changed(&self) {
+        let bump = |t: T| {
+            let f = t.get_emoji_font();
+            t.set_emoji_font("".into());
+            t.set_emoji_font(f);
+        };
+        bump(self.main.global::<T>());
+        self.main.window().request_redraw();
+        for c in self.convs.borrow().values() {
+            bump(c.win.global::<T>());
+            c.win.window().request_redraw();
+        }
+    }
+
     fn apply_theme(&self) {
         let p = self.prefs.borrow();
         let (turn, scale) = accent_tint(p.accent);

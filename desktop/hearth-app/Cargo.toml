@@ -8,7 +8,7 @@ license.workspace = true
 cpal = "0.15"
 hound = "3.5"
 rodio = { version = "0.20", default-features = false, features = ["symphonia-aac", "symphonia-isomp4", "symphonia-wav", "symphonia-mp3"] }
-slint = { version = "1.19", features = ["renderer-software", "unstable-winit-030"] }
+slint = { version = "1.19", features = ["renderer-software", "unstable-winit-030", "unstable-fontique-012"] }
 hearth-core = { path = "../hearth-core" }
 hearth-call = { path = "../hearth-call" }
 tokio.workspace = true
