@@ -429,6 +429,12 @@ export component ConversationWindow inherits Window {
 
     callback send(string);
     callback typing();
+    // @mentions (Ember's): the people offered for the @ being typed, and the one picked
+    in-out property <[Member]> mention-options;
+    in-out property <int> mention-index: 0;
+    callback composer-edited(string, int);
+    callback mention-picked(int);
+    public function set-caret(at: int) { composer.set-selection-offsets(at, at); composer.focus(); }
     callback call();
     callback join-call();
     callback shared();
@@ -811,6 +817,39 @@ export component ConversationWindow inherits Window {
                     Text { text: (root.editing ? "Editing " : "Replying to ") + root.reply-line; font-size: T.small; color: H.reply-text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                     IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.cancel-reply(); } }
                 }
+                // the @ list: the group's people that fit what was typed after @ (Ember's ComposerExtras)
+                if root.mention-options.length > 0 && !root.blocked: Rectangle {
+                    height: min(220px, root.mention-options.length * 44px + 8px);
+                    border-radius: 12px;
+                    background: H.surface;
+                    border-width: 1px;
+                    border-color: H.line;
+                    clip: true;
+                    Flickable {
+                        viewport-height: root.mention-options.length * 44px + 8px;
+                        VerticalLayout {
+                            padding: 4px;
+                            for p[i] in root.mention-options: Rectangle {
+                                height: 44px;
+                                border-radius: 9px;
+                                background: i == root.mention-index ? H.nav-on : (pta.has-hover ? T.glow : transparent);
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    alignment: start;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        FramedTile { size: 30px; status: p.status; letter: p.letter; fill: p.fill; picture: p.picture; has-picture: p.has-picture; }
+                                    }
+                                    Text { text: p.name; font-size: T.body; font-weight: 600; color: H.text; vertical-alignment: center; overflow: elide; }
+                                    Text { text: p.role; font-size: T.small; color: H.text-soft; vertical-alignment: center; overflow: elide; }
+                                }
+                                pta := TouchArea { mouse-cursor: pointer; clicked => { root.mention-picked(i); } }
+                            }
+                        }
+                    }
+                }
                 if root.blocked: Text { text: "You blocked this contact."; color: H.text-soft; horizontal-alignment: center; }
                 Rectangle {
                     property <bool> typed: composer.text != "";
@@ -873,8 +912,14 @@ export component ConversationWindow inherits Window {
                         single-line: false;
                         vertical-alignment: center;
                         selection-background-color: T.selection;
-                        edited => { root.typing(); }
+                        edited => { root.typing(); root.composer-edited(self.text, self.cursor-position-byte-offset); }
                         key-pressed(e) => {
+                            if (root.mention-options.length > 0) {
+                                if (e.text == Key.UpArrow) { root.mention-index = Math.max(0, root.mention-index - 1); return accept; }
+                                if (e.text == Key.DownArrow) { root.mention-index = Math.min(root.mention-options.length - 1, root.mention-index + 1); return accept; }
+                                if (e.text == Key.Tab || (e.text == Key.Return && !e.modifiers.shift)) { root.mention-picked(root.mention-index); return accept; }
+                                if (e.text == Key.Escape) { root.mention-options = []; return accept; }
+                            }
                             if (e.text == Key.Return && !e.modifiers.shift) {
                                 if (self.text != "") { root.send(self.text); }
                                 return accept;
@@ -1183,7 +1228,9 @@ export component ConversationWindow inherits Window {
                             border-radius: 6px;
                             background: ta.has-hover ? T.glow : transparent;
                             if it.has-picture: Picture { width: parent.width - 8px; height: parent.height - 8px; still: it.picture; frames: it.frames; frame-ms: it.frame-ms; image-fit: contain; }
-                            if !it.has-picture: Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
+                            if !it.has-picture && it.label != "": Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
+                            // a GIF still on its way: a plain tile, as on Android
+                            if !it.has-picture && it.label == "": Rectangle { width: parent.width - 8px; height: parent.height - 8px; border-radius: 6px; background: H.sky3; }
                             ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {

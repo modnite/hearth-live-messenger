@@ -9,6 +9,7 @@ mod convo;
 mod demo;
 mod emoji;
 mod idle;
+mod mentions;
 mod notify;
 mod options;
 mod pictures;
