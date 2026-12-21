@@ -478,7 +478,7 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
                     val live = calls[roomId]
                     // The nudge sits where the video call button used to be, in the bar and clear of the messages.
                     val nudgeInBar by app.prefs.nudgeButton.collectAsState()
-                    if (nudgeInBar) IconButton(onClick = sendNudge) { Icon(Icons.Filled.WavingHand, "Nudge", tint = if (org.hearth.ember.ui.theme.LocalEmberSkin.current.skin == org.hearth.ember.ui.theme.Skin.Hybrid) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.primary) }
+                    if (nudgeInBar) IconButton(onClick = sendNudge) { Icon(org.hearth.ember.ui.hearth.NudgeIcon, "Nudge", tint = if (org.hearth.ember.ui.theme.LocalEmberSkin.current.skin == org.hearth.ember.ui.theme.Skin.Hybrid) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.primary) }
                     // One call button, as in WhatsApp: a call already going is joined by a tap, otherwise it asks voice or video.
                     var callMenu by remember { mutableStateOf(false) }
                     Box {
@@ -896,7 +896,7 @@ private fun Composer(
                         DropdownMenuItem(text = { Text("Photos and videos") }, leadingIcon = { Icon(Icons.Filled.PhotoLibrary, null) }, onClick = onPhoto)
                         DropdownMenuItem(text = { Text("File") }, leadingIcon = { Icon(Icons.Filled.AttachFile, null) }, onClick = onFile)
                         // The floating nudge button does this; the menu only keeps it for when that button is switched off.
-                        if (!nudgeButton) DropdownMenuItem(text = { Text("Nudge") }, leadingIcon = { Icon(Icons.Filled.WavingHand, null) }, onClick = { onAttachMenu(false); onNudge() })
+                        if (!nudgeButton) DropdownMenuItem(text = { Text("Nudge") }, leadingIcon = { Icon(org.hearth.ember.ui.hearth.NudgeIcon, null) }, onClick = { onAttachMenu(false); onNudge() })
                     }
                 }
                 // Nothing typed yet: the camera sits in the field, a thumb away.
