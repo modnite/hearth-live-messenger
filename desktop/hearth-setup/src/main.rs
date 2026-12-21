@@ -182,6 +182,8 @@ fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
     let files = unpack()?;
     pace(0.3);
     sys::write_app(&c.folder, &files, &|f| pace(0.3 + 0.55 * f))?;
+    pace(0.87);
+    sys::warm_up(&c.folder);
     pace(0.9);
     sys::register(c, files.iter().map(|f| f.1.len() as u64).sum())?;
     pace(1.0);
@@ -235,6 +237,7 @@ mod sys {
     pub fn launch(_folder: &str) {}
     pub fn wait_for(_pid: u32) {}
     pub fn close_running() {}
+    pub fn warm_up(_folder: &str) {}
     pub fn uninstall() -> anyhow::Result<()> {
         Ok(())
     }
@@ -474,6 +477,26 @@ mod sys {
         if running() {
             let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/IM", "hearth-app.exe"]).creation_flags(0x0800_0000).status();
             std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Run the new exes once (they quit at once with --warmup) so Windows' antivirus scans them now, while the
+    /// hearth fills, instead of holding up the first start for 15 s or more. At most a minute.
+    pub fn warm_up(folder: &str) {
+        for name in [EXE, "hearth-app.exe"] {
+            let exe = Path::new(folder).join(name);
+            if !exe.exists() {
+                continue;
+            }
+            if let Ok(mut c) = std::process::Command::new(&exe).arg("--warmup").creation_flags(0x0800_0000).spawn() {
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(60) {
+                    if !matches!(c.try_wait(), Ok(None)) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
         }
     }
 

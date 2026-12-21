@@ -28,6 +28,11 @@ mod wallpaper;
 use slint::ComponentHandle;
 
 fn main() -> anyhow::Result<()> {
+    // `--warmup`: the installer runs the new exe once and waits, so the antivirus scans it during the install's
+    // progress instead of at the first real start
+    if std::env::args().any(|a| a == "--warmup") {
+        return Ok(());
+    }
     startup::mark("main");
     notify::register();
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
