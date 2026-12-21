@@ -17,6 +17,9 @@
 mod audio;
 mod camera;
 mod model;
+mod screen;
+
+pub use screen::ShareQuality;
 
 pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
 
@@ -67,6 +70,10 @@ struct State {
     mic_device: Option<String>,
     speaker_device: Option<String>,
     camera_device: Option<String>,
+    screen: Option<screen::ScreenShare>,
+    screen_track: Option<LocalVideoTrack>,
+    screen_starting: bool,
+    share_quality: Option<ShareQuality>,
 }
 
 struct Inner {
@@ -606,7 +613,7 @@ impl CallEngine {
 
     fn report_local(&self) {
         let s = self.inner.state.lock();
-        let m = LocalMedia { mic: s.mic_on, cam: s.cam_on };
+        let m = LocalMedia { mic: s.mic_on, cam: s.cam_on, screen: s.screen.is_some() || s.screen_starting };
         drop(s);
         self.emit(CallEvent::Local(m));
     }
@@ -714,6 +721,8 @@ impl CallEngine {
             s.cam_publishing = false;
             s.cam_size = (0, 0);
             s.mic_track = None;
+            s.screen = None;
+            s.screen_track = None;
             (s.room.take(), std::mem::take(&mut s.video_readers), s.events_task.take())
         };
         for (_, h) in readers {
@@ -731,7 +740,86 @@ impl CallEngine {
         }
     }
 
+    // ------------------------------------------------------------------ screen sharing
+
+    pub fn share_quality(&self) -> ShareQuality {
+        self.inner.state.lock().share_quality.unwrap_or(ShareQuality::Everyday)
+    }
+
+    /// Takes effect the next time sharing starts (as on Android).
+    pub fn set_share_quality(&self, q: ShareQuality) {
+        self.inner.state.lock().share_quality = Some(q);
+    }
+
+    /// Starts or stops sharing the screen (the whole screen on Windows; on Linux the desktop's
+    /// own picker asks for a screen or a window).
+    pub async fn set_screen(&self, on: bool) {
+        if !on {
+            self.stop_screen().await;
+            return;
+        }
+        let (room, q) = {
+            let mut s = self.inner.state.lock();
+            if s.screen.is_some() || s.screen_starting {
+                return;
+            }
+            let Some(room) = s.room.clone() else { return };
+            s.screen_starting = true;
+            (room, s.share_quality.unwrap_or(ShareQuality::Everyday))
+        };
+        self.report_local();
+        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
+        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let options = TrackPublishOptions {
+            source: TrackSource::Screenshare,
+            video_codec: VideoCodec::VP8,
+            simulcast: false,
+            video_encoding: Some(livekit::options::VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 }),
+            ..Default::default()
+        };
+        let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
+        if let Err(e) = result {
+            self.inner.state.lock().screen_starting = false;
+            self.report_local();
+            self.emit(CallEvent::Failed(format!("Your screen could not be shared ({e}).")));
+            return;
+        }
+        let me = self.clone();
+        let rt = self.inner.rt.clone();
+        let share = screen::ScreenShare::start(source, q, move |why| {
+            rt.spawn(async move {
+                me.stop_screen().await;
+                if let Some(msg) = why {
+                    me.emit(CallEvent::Failed(msg));
+                }
+            });
+        });
+        {
+            let mut s = self.inner.state.lock();
+            s.screen_starting = false;
+            s.screen = Some(share);
+            s.screen_track = Some(track);
+        }
+        log::info!("screen share: started ({})", q.label());
+        self.report_local();
+    }
+
+    async fn stop_screen(&self) {
+        let (share, track, room) = {
+            let mut s = self.inner.state.lock();
+            (s.screen.take(), s.screen_track.take(), s.room.clone())
+        };
+        if let Some(sh) = share {
+            sh.stop();
+        }
+        if let (Some(t), Some(room)) = (track, room) {
+            let _ = room.local_participant().unpublish_track(&t.sid()).await;
+        }
+        self.report_local();
+    }
+
     fn stop_devices(&self) {
+        self.inner.state.lock().screen = None;
         self.stop_camera();
         let audio = self.inner.state.lock().audio.take();
         if let Some(a) = audio {

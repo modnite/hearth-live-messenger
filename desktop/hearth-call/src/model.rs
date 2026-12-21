@@ -24,6 +24,8 @@ pub struct CallParticipant {
 pub struct LocalMedia {
     pub mic: bool,
     pub cam: bool,
+    /// Sharing the screen (or starting to).
+    pub screen: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

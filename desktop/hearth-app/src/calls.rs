@@ -45,6 +45,12 @@ impl CallCtl {
         {
             let p = app.prefs.borrow();
             engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
+            let q = hearth_call::ShareQuality::from_key(&p.share_quality);
+            engine.set_share_quality(q);
+            let rows: Vec<SharedString> = hearth_call::ShareQuality::ALL.iter().map(|x| format!("{} \u{00B7} {}", x.label(), x.note()).into()).collect();
+            win.set_qualities(ModelRc::from(Rc::new(VecModel::from(rows))));
+            win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
+            win.set_quality_label(q.label().into());
         }
         let ctl = Rc::new(CallCtl {
             win,
@@ -115,6 +121,22 @@ impl CallCtl {
             let e = c.engine.clone();
             tokio::spawn(async move { e.set_camera(on).await });
             c.report(&app);
+        });
+        on!(on_toggle_screen, |c, app| {
+            let _ = &app;
+            let on = !c.win.get_sharing();
+            c.win.set_sharing(on);
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_screen(on).await });
+        });
+        on!(on_pick_quality, |c, app, i| {
+            let q = hearth_call::ShareQuality::ALL[(i.max(0) as usize).min(2)];
+            c.engine.set_share_quality(q);
+            c.win.set_quality_index(i);
+            c.win.set_quality_label(q.label().into());
+            let mut p = app.prefs.borrow_mut();
+            p.share_quality = q.key().into();
+            p.save();
         });
         on!(on_toggle_full, |c, app| {
             let _ = &app;
@@ -217,6 +239,7 @@ impl CallCtl {
                 self.win.set_mic_on(m.mic);
                 self.win.set_camera_on(m.cam);
                 self.win.set_camera_busy(false);
+                self.win.set_sharing(m.screen);
                 self.report(app);
             }
             CallEvent::Connection(c) => {

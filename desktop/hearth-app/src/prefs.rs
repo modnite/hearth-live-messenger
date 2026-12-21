@@ -26,6 +26,7 @@ pub struct Prefs {
     pub wallpaper_dim: i32,   // 0 to 70
     pub list_w: f32,
     pub list_h: f32,
+    pub share_quality: String, // "Gaming", "Everyday" or "Sharp" (Android's screen sharing qualities)
 }
 
 impl Default for Prefs {
@@ -34,6 +35,7 @@ impl Default for Prefs {
             theme: 0, accent: 0, says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
+            share_quality: "Everyday".into(),
         }
     }
 }
