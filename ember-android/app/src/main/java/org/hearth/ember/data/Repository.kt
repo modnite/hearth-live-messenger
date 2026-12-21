@@ -332,8 +332,13 @@ class Repository(
         applyMessage(message, mine = true)
     }
 
-    /** Send a file or picture or video. With a [quality] a photo or video is brought down to it first (see [MediaCompressor]); anything else goes as it is. */
-    suspend fun sendUri(roomId: String, uri: Uri, caption: String = "", quality: Quality? = null, onProgress: ((Long, Long) -> Unit)? = null) {
+    /**
+     * Send a file or picture or video. With a [quality] a photo or video is brought down to it first (see [MediaCompressor]); anything else goes as it is.
+     * When that cannot be done the original goes and [onFullSize] hears of it. A video cut to a [clip] is never sent whole: then this fails instead.
+     */
+    suspend fun sendUri(
+        roomId: String, uri: Uri, caption: String = "", quality: Quality? = null, clip: Clip? = null, onFullSize: () -> Unit = {}, onProgress: ((Long, Long) -> Unit)? = null,
+    ) {
         val resolver = context.contentResolver
         var name = "file"
         resolver.query(uri, null, null, null, null)?.use { c ->
@@ -341,7 +346,17 @@ class Repository(
             if (c.moveToFirst() && i >= 0) name = c.getString(i) ?: name
         }
         val mime = resolver.getType(uri) ?: "application/octet-stream"
-        val prepared = if (quality != null) runCatching { MediaCompressor(context).prepare(uri, name, mime, quality) }.getOrNull() else null
+        val prepared = if (quality != null) try {
+            MediaCompressor(context).prepare(uri, name, mime, quality, clip)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            android.util.Log.w("Ember", "could not bring $mime down to $quality", e)
+            if (clip != null) throw ApiException(0, "The video could not be trimmed on this phone, so it was not sent.")
+            onFullSize()
+            null
+        } else null
+        if (prepared == null && clip != null) throw ApiException(0, "The video could not be trimmed on this phone, so it was not sent.")
         if (prepared != null) { sendBytes(roomId, prepared.bytes, prepared.name, prepared.mime, caption, onProgress); return }
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw ApiException(0, "Could not read that file.")
         sendBytes(roomId, bytes, name, mime, caption, onProgress)

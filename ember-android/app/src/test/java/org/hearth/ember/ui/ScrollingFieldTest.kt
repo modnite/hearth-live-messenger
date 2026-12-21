@@ -56,10 +56,25 @@ class ScrollingFieldTest {
     @Test fun webTextKeepsItsFormatting() = runComposeUiTest {
         val system = RuntimeEnvironment.getApplication().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         var text: () -> String? = { null }
-        setContent { val c = FormattedClipboard(LocalClipboardManager.current); text = { c.getText()?.text } }
+        setContent { val c = FormattedClipboard(LocalClipboardManager.current) {}; text = { c.getText()?.text } }
         system.setPrimaryClip(ClipData.newHtmlText("x", "a b", "<p>a</p><ul><li><b>b</b></li></ul>"))
         assertEquals("a\n\n- **b**", text())
         system.setPrimaryClip(ClipData.newPlainText("x", "just text"))
         assertEquals("just text", text())
+    }
+
+    /** A copied picture can be pasted and goes to the send screen; with text beside it, the text is meant. */
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun pastesPictures() = runComposeUiTest {
+        val manager = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(android.content.ClipboardManager::class.java)
+        val uri = android.net.Uri.parse("content://test/a.png")
+        val got = ArrayList<android.net.Uri>()
+        var clip: FormattedClipboard? = null
+        setContent { clip = FormattedClipboard(LocalClipboardManager.current) { got += it } }
+        waitForIdle()
+        manager.setPrimaryClip(android.content.ClipData(android.content.ClipDescription("p", arrayOf("image/png")), android.content.ClipData.Item(uri)))
+        assertEquals(true, clip!!.hasText()); assertEquals(null, clip!!.getText()); assertEquals(listOf(uri), got)
+        manager.setPrimaryClip(android.content.ClipData(android.content.ClipDescription("p", arrayOf("text/html", "image/png")), android.content.ClipData.Item("hello", "hello", null, uri)))
+        assertEquals("hello", clip!!.getText()?.text); assertEquals(1, got.size)
     }
 }

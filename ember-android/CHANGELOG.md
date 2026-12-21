@@ -3,6 +3,10 @@
 One entry per release. All dates are 2026.
 
 ## Next
+- Photos can be edited before they go: crop, turn, flip and straighten, draw (pen, highlighter, arrow, box, circle), write words, and hide parts with pixels, blur or black. What is hidden or cropped off is not in the picture that is sent. The same on Windows and Linux.
+- Videos can be trimmed and sent without their sound. On Windows and Linux a cut starts on a key frame and nothing is encoded again.
+- Several photos, videos and files wait together in one full-screen view with a caption. A copied picture can be pasted into the message box.
+- HD and Standard: shared photos and videos follow the setting too, and a video that can't be made smaller says so instead of quietly going at full size. Windows and Linux have HD and Standard for photos now; they always sent the original before.
 - Message formatting, the same on Android, Windows and Linux: *bold*, _italic_, ~struck out~, `code`, headings, lists, quotes and named links. Text copied from a page or a document keeps its formatting when pasted.
 - The message box scrolls when a long text is pasted or typed, and follows the cursor.
 - Shared media is a browser: Photos and videos, Files and Voice, by month. Photos and videos open in one viewer (swipe, or tap in the strip along the bottom), PDFs and text files open in it too, and each can be saved or shown in the chat. Voice messages play in the list.

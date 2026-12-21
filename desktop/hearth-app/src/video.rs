@@ -208,6 +208,9 @@ pub enum Cmd {
     Toggle,
     Seek(f32),
     Size(u32, u32),
+    /// Plays only the part between these seconds.
+    Range(f64, f64),
+    Mute(bool),
     Stop,
 }
 
@@ -225,12 +228,13 @@ pub struct Player {
 
 impl Player {
     /// Starts playing [bytes]. [show] gets every new picture (or None when only the state changed), on the player's thread.
-    pub fn start(bytes: Vec<u8>, size: (u32, u32), show: impl Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State) + Send + 'static) -> Player {
+    /// Not [playing], it waits on its first picture.
+    pub fn start(bytes: Vec<u8>, size: (u32, u32), playing: bool, show: impl Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State) + Send + 'static) -> Player {
         let (tx, rx) = channel();
         std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
-                if let Err(e) = run(bytes, size, rx, &show) {
+                if let Err(e) = run(bytes, size, playing, rx, &show) {
                     log::warn!("video: {e}");
                     show(None, State { error: Some("This video can't be played here.".into()), ..Default::default() });
                 }
@@ -335,6 +339,48 @@ pub fn still<R: Read + Seek>(from: R, len: u64, side: u32) -> anyhow::Result<(Sh
     Ok((to_rgba(&y, (side, side), t.turn), t.length))
 }
 
+/// Small pictures spread evenly over a video, for its film strip, one after another to [each].
+pub fn film(bytes: &[u8], count: usize, side: u32, each: impl Fn(SharedPixelBuffer<Rgba8Pixel>)) -> anyhow::Result<()> {
+    let mut r = mp4::Mp4Reader::read_header(Cursor::new(bytes), bytes.len() as u64)?;
+    let t = track(&r)?;
+    let mut dec = H264::new().ok_or_else(|| anyhow::anyhow!("no H.264 decoder"))?;
+    let entries = &r.tracks()[&t.id].trak.mdia.minf.stbl;
+    let keys: Vec<u32> = entries.stss.as_ref().map(|k| k.entries.clone()).unwrap_or_else(|| (1..=t.count).collect());
+    let mut fed = 0u32; // the last sample fed
+    let mut warm = false; // the decoder can go on from there
+    let mut last: Option<Yuv> = None;
+    for i in 0..count {
+        // pictures come evenly enough in time for a strip this small
+        let want = ((i as f64 + 0.5) / count as f64 * t.count as f64) as u32 + 1;
+        let key = keys.iter().copied().filter(|k| *k <= want).max().unwrap_or(1);
+        // near enough to a key frame, that one will do; else everything up to the place has to be decoded
+        let to = if want - key <= (t.count / count as u32 / 2).max(8) { key } else { want };
+        if fed < key || (to != key && !warm) {
+            dec.flush();
+            fed = key - 1;
+            warm = true;
+        }
+        while fed < to {
+            fed += 1;
+            if let Some(s) = read_sample(&mut r, &t, fed)? {
+                last = dec.decode(&s.data, fed as i64).pop().or(last);
+            }
+        }
+        // the decoder holds pictures back until it has seen a few more
+        if to == key {
+            if let Some(y) = dec.drain().pop() {
+                last = Some(y);
+            }
+            dec.flush();
+            warm = false;
+        }
+        if let Some(y) = &last {
+            each(to_rgba(y, (side * 4, side), t.turn));
+        }
+    }
+    Ok(())
+}
+
 /// The sound as interleaved 16-bit samples, if there is an AAC track.
 fn read_audio(bytes: Vec<u8>) -> Option<(Vec<i16>, u16, u32)> {
     use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
@@ -403,7 +449,7 @@ impl Clock {
     }
 }
 
-fn run(bytes: Vec<u8>, size: (u32, u32), rx: Receiver<Cmd>, show: &dyn Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State)) -> anyhow::Result<()> {
+fn run(bytes: Vec<u8>, size: (u32, u32), start: bool, rx: Receiver<Cmd>, show: &dyn Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State)) -> anyhow::Result<()> {
     let (samples, length, turn) = read_video(&bytes)?;
     if samples.is_empty() {
         anyhow::bail!("no pictures");
@@ -422,14 +468,17 @@ fn run(bytes: Vec<u8>, size: (u32, u32), rx: Receiver<Cmd>, show: &dyn Fn(Option
     };
     let mut clock = Clock { sink, started: None, base: 0.0 };
     let mut size = size;
-    let mut playing = true;
+    let mut playing = start;
+    let mut range = (0.0, f64::MAX); // the part that plays
     let mut next = 0usize; // the next sample to feed
     let mut queue: Vec<(f64, Yuv)> = vec![]; // decoded, waiting for their time
     let mut pending: Vec<f64> = vec![]; // display times fed but not yet out, smallest first
     let mut last: Option<Yuv> = None;
     let mut ended = false;
-    let mut skip_before = 0.0f64; // after a seek, pictures before this are decoded but not shown
-    clock.play();
+    let mut skip_before = if start { 0.0 } else { 0.0001f64 }; // after a seek, pictures before this are decoded but not shown
+    if playing {
+        clock.play();
+    }
     let state = |playing: bool, pos: f64| State { playing, position: pos as f32, length: length as f32, error: None };
 
     loop {
@@ -456,9 +505,9 @@ fn run(bytes: Vec<u8>, size: (u32, u32), rx: Receiver<Cmd>, show: &dyn Fn(Option
                     playing = false;
                     clock.pause();
                 } else {
-                    if ended {
-                        clock.seek(0.0);
-                        restart(&samples, &mut dec, &mut next, &mut queue, &mut pending, 0.0, &mut skip_before);
+                    if ended || clock.now() < range.0 - 0.05 || clock.now() >= range.1 {
+                        clock.seek(range.0);
+                        restart(&samples, &mut dec, &mut next, &mut queue, &mut pending, range.0, &mut skip_before);
                         ended = false;
                     }
                     playing = true;
@@ -478,6 +527,16 @@ fn run(bytes: Vec<u8>, size: (u32, u32), rx: Receiver<Cmd>, show: &dyn Fn(Option
                 size = (w.max(1), h.max(1));
                 if let Some(y) = &last {
                     show(Some(to_rgba(y, size, turn)), state(playing, clock.now()));
+                }
+                continue;
+            }
+            Ok(Cmd::Range(a, b)) => {
+                range = (a, b);
+                continue;
+            }
+            Ok(Cmd::Mute(off)) => {
+                if let Some(s) = &clock.sink {
+                    s.set_volume(if off { 0.0 } else { 1.0 });
                 }
                 continue;
             }
@@ -515,6 +574,13 @@ fn run(bytes: Vec<u8>, size: (u32, u32), rx: Receiver<Cmd>, show: &dyn Fn(Option
             continue;
         }
         let now = clock.now();
+        if now >= range.1 {
+            ended = true;
+            playing = false;
+            clock.pause();
+            show(None, state(false, range.1));
+            continue;
+        }
         if let Some((t, _)) = queue.first() {
             if *t <= now {
                 // late pictures are dropped rather than shown in a rush

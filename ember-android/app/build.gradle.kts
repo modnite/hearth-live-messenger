@@ -16,6 +16,7 @@ android {
         resourceConfigurations += listOf("en")
         applicationId = "org.hearth.ember"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
         versionCode = 116
         versionName = "1.20.10"
@@ -121,4 +122,7 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.32.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    // On a device or emulator, for what needs its real codecs (see app/src/androidTest)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

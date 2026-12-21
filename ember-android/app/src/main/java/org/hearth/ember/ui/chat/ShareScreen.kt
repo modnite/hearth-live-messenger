@@ -98,7 +98,7 @@ fun ShareScreen(nav: NavHostController) {
                     scope.launch {
                         runCatching {
                             if (!share.text.isNullOrBlank()) app.repo.send(room.id, share.text)
-                            for (uri in share.uris) app.repo.sendUri(room.id, uri)
+                            for (uri in share.uris) app.repo.sendUri(room.id, uri, quality = if (app.prefs.sendHd.value) org.hearth.ember.data.Quality.HD else org.hearth.ember.data.Quality.Standard)
                         }.onSuccess {
                             app.share.value = null
                             nav.popBackStack("home", false)

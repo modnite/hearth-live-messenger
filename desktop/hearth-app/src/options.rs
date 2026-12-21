@@ -165,6 +165,7 @@ impl Options {
             "Chats and calls" => vec![
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
+                switch("send-hd", "Send photos in HD", p.send_hd),
                 switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
                 // Bulk purge of my pinned history; the first click asks, the second clears.
                 if self.fields.borrow().contains_key("clear-pins:armed") {
@@ -245,6 +246,7 @@ impl Options {
             match key {
                 "says" => p.says = v,
                 "shake" => p.shake_on_nudge = v,
+                "send-hd" => p.send_hd = v,
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
                 "sounds" => p.sounds = v,

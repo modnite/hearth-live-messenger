@@ -24,7 +24,7 @@ open = "5"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 notify-rust = "=4.18"  # 4.19 moved to zbus 6; the rest of the app is on zbus 5
 mime_guess = "2"
-arboard = { version = "3", default-features = false }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 mp4 = "0.14"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
@@ -32,6 +32,8 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 qrcodegen = "1.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 hayro = { version = "0.10", default-features = false, features = ["embed-fonts"] }
+parley = "0.12"
+skrifa = "0.50"
 
 [target.'cfg(windows)'.dependencies]
 openh264 = "0.9"

@@ -520,6 +520,7 @@ export component ConversationWindow inherits Window {
     in-out property <int> mention-index: 0;
     callback composer-edited(string, int);
     callback paste-formatted(int, int) -> bool;
+    callback paste-picture() -> bool;         // a copied picture opens the send window
     callback mention-picked(int);
     public function set-caret(at: int) { composer.set-selection-offsets(at, at); composer.focus(); }
     callback call();
@@ -1007,7 +1008,7 @@ export component ConversationWindow inherits Window {
                         property <length> caret-y;
                         // copied web text keeps its bullets, bold and links
                         function paste() {
-                            if (!root.paste-formatted(min(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset), max(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset))) { composer.paste(); }
+                            if (!root.paste-formatted(min(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset), max(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset)) && !root.paste-picture()) { composer.paste(); }
                         }
                         function show-caret(y: length) {
                             self.caret-y = y;
