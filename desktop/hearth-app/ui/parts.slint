@@ -826,6 +826,7 @@ export component HScroll inherits Rectangle {
     in-out property <length> viewport-y <=> fl.viewport-y;
     out property <length> visible-height: fl.height;
     in-out property <bool> follow: false;   // keep the end in view as content grows (transcripts)
+    in property <bool> drag: true;          // false where dragging selects text
     callback reached-top();
     clip: true;
     changed content-height => {
@@ -835,6 +836,7 @@ export component HScroll inherits Rectangle {
         if (root.follow) { fl.viewport-y = min(0, fl.height - root.content-height); }
     }
     fl := Flickable {
+        interactive: root.drag;
         width: parent.width;
         height: parent.height;
         viewport-height: max(root.content-height, self.height);

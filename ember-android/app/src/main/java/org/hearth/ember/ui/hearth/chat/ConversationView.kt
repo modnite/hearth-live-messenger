@@ -80,7 +80,7 @@ sealed interface Line {
         val ticks: String = "", val edited: Boolean = false, val forwarded: Boolean = false, val pinned: Boolean = false,
         val quote: String? = null, val chips: List<Chip> = emptyList(), val selected: Boolean = false, val deleted: Boolean = false,
         /** The words with links and @names marked, when the screen has them; [text] otherwise. */
-        val rich: androidx.compose.ui.text.AnnotatedString? = null,
+        val rich: RichBody? = null,
         /** Only a sticker: drawn on the wall with no bubble, as stickers are everywhere. */
         val bare: Boolean = false,
     ) : Line
@@ -174,7 +174,7 @@ fun Bubble(
             val ink = if (m.bare) H.TextSoft else if (m.mine) H.OutText else H.Text
             if (m.deleted) Text("This message was deleted.", style = H.body.copy(color = ink.copy(alpha = 0.6f), fontWeight = FontWeight.Normal))
             else Row(verticalAlignment = Alignment.Bottom) {
-                if (m.rich != null && m.rich.isNotEmpty()) Text(m.rich, style = H.body.copy(color = ink), modifier = Modifier.weight(1f, fill = false))
+                if (m.rich != null) FormattedText(m.rich, ink, Modifier.weight(1f, fill = false))
                 else if (m.text.isNotEmpty()) Text(m.text, style = H.body.copy(color = ink), modifier = Modifier.weight(1f, fill = false))
                 m.chips.forEach { c ->
                     Text(

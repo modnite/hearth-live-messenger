@@ -74,7 +74,7 @@ fun PinsPanel(roomId: String, onShow: (String) -> Unit, onDismiss: () -> Unit) {
     fun line(m: Message, meta: String, pinned: Boolean, onForget: (() -> Unit)?) {
         val u = users[m.userId]
         val who = if (m.userId == me?.id) "You" else u?.displayName?.ifBlank { u.username } ?: "Someone"
-        val text = if (m.body.isBlank()) "Attachment" else app.repo.textOf(roomId, m.body)?.replace('\n', ' ') ?: "Encrypted message"
+        val text = if (m.body.isBlank()) "Attachment" else app.repo.textOf(roomId, m.body)?.let(org.hearth.ember.data.Formatting::oneLine) ?: "Encrypted message"
         Row(
             Modifier.fillMaxWidth().clickable { onShow(m.id) }
                 .drawBehind { drawLine(H.LineSoft, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1.dp.toPx()) }

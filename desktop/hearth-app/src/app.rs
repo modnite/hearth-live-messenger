@@ -456,11 +456,16 @@ impl App {
             let code = if code.trim().is_empty() { None } else { Some(code.trim().to_string()) };
             match account.sign_in(&user, &pass, code.as_deref(), remember).await {
                 Ok(_) => ui(move |app| app.signed_in(account, Some(pass))),
-                Err(e) if e.needs_two_factor() => ui(|app| {
-                    let s = app.main.global::<MainState>();
-                    s.set_signing_in(false);
-                    s.set_ask_two_step(true);
-                }),
+                Err(e) if e.needs_two_factor() => {
+                    // The first time only the code box appears; after a wrong or used code, say so.
+                    let msg = if code.is_some() { friendly(&e) } else { String::new() };
+                    ui(move |app| {
+                        app.sign_in_failed(msg);
+                        let s = app.main.global::<MainState>();
+                        s.set_two_step_code(SharedString::new());
+                        s.set_ask_two_step(true);
+                    })
+                }
                 Err(e) => {
                     let msg = friendly(&e);
                     ui(move |app| app.sign_in_failed(msg))
@@ -867,7 +872,7 @@ impl App {
             return;
         }
         let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
-        crate::notify::message(room_id, &who, &body);
+        crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
         crate::sounds::play(crate::sounds::Kind::Notify);
     }
 
@@ -1242,7 +1247,7 @@ impl App {
         if last.deleted_at.is_some() {
             return (format!("{who}Message deleted"), "text");
         }
-        let text = session.readable(r.id_str(), last.body.as_deref()).unwrap_or_default().replace('\n', " ");
+        let text = hearth_core::format::one_line(&session.readable(r.id_str(), last.body.as_deref()).unwrap_or_default());
         if let Some(a) = last.attachments.as_ref().and_then(|a| a.first()) {
             let mime = a.real_mime().unwrap_or_default();
             let kind = if a.filename.as_deref().map(|f| f.starts_with("sticker")).unwrap_or(false) {

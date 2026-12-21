@@ -38,6 +38,7 @@ fun TwoStepSettingsView(
     onCopyCodes: () -> Unit, onSaveCodes: () -> Unit, onTurnOff: () -> Unit,
     showQr: Boolean = true, showCodes: Boolean = true, showOff: Boolean = true,
     onCopyKey: (() -> Unit)? = null, onOpenInApp: (() -> Unit)? = null, onCancel: (() -> Unit)? = null,
+    error: String? = null,
 ) {
     SettingsPage("Two-step sign-in", onBack) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -53,6 +54,7 @@ fun TwoStepSettingsView(
             HearthCard {
                 Text("2 \u00B7 Enter the 6-digit code", style = H.bold.copy(color = H.Section))
                 HearthField(state.code, onCode, "123 456")
+                if (error != null) Text(error, style = H.body.copy(color = H.Danger))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("Turn on", ButtonKind.Primary, onClick = onTurnOn)
                     if (onCancel != null) PillButton("Cancel", ButtonKind.Plain, onClick = onCancel)
