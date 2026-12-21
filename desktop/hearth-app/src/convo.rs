@@ -79,6 +79,9 @@ fn day_line(ms: i64) -> String {
     }
 }
 
+/// The fold state of the Offline heading in group member lists, kept with the contact list's folded sections.
+const GROUP_OFFLINE: &str = "group:Offline";
+
 fn kind_of(a: &CoreAttachment) -> &'static str {
     let mime = a.real_mime().unwrap_or_default();
     if mime == "image/gif" {
@@ -290,8 +293,17 @@ impl Conv {
         self.win.on_emoji_group_y(|gi, cols| crate::emoji::group_y(gi.max(0) as usize, cols.max(1) as usize));
         on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
         on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
+        on!(on_offline_folded_changed, |_c, app, folded| {
+            let mut p = app.prefs.borrow_mut();
+            p.collapsed.retain(|c| c != GROUP_OFFLINE);
+            if folded {
+                p.collapsed.push(GROUP_OFFLINE.to_string());
+            }
+            p.save();
+        });
         on!(on_member_clicked, |c, app, i| {
-            let id = c.room(&app).and_then(|r| r.members).and_then(|m| m.get(i as usize).and_then(|u| u.id.clone()));
+            // the list is sorted (online first), so take the id from the row itself
+            let id = c.win.get_members().row_data(i as usize).map(|m| m.id.to_string()).filter(|s| !s.is_empty());
             if let Some(id) = id {
                 if id != app.me_id() {
                     app.open_direct(&id, false);
@@ -359,6 +371,18 @@ impl Conv {
                     }
                 })
                 .collect();
+            // everyone online first (Available, Busy, Away), then the offline ones under their own foldable heading
+            let mut members = members;
+            let rank = |m: &Member| match m.status.as_str() {
+                "online" => 0,
+                "busy" => 1,
+                "away" => 2,
+                _ => 3,
+            };
+            members.sort_by_key(|m| rank(m));
+            let first_offline = members.iter().position(|m| rank(m) == 3).map(|p| p as i32).unwrap_or(-1);
+            self.win.set_first_offline(first_offline);
+            self.win.set_offline_folded(app.prefs.borrow().collapsed.iter().any(|c| c == GROUP_OFFLINE));
             self.win.set_members(ModelRc::new(VecModel::from(members)));
         } else if let Some(other) = room.other_member(&me) {
             let id = other.id.clone().unwrap_or_default();
