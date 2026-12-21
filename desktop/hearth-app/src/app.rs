@@ -300,6 +300,7 @@ impl App {
         s.set_remember_me(remember);
         s.set_remember_password(remember);
         s.set_sign_in_automatically(saved.sign_in_automatically);
+        self.fill_remembered_password();
         // --server <address> or HEARTH_URL wins over the saved one
         let args: Vec<String> = std::env::args().collect();
         let forced = args.iter().position(|a| a == "--server").and_then(|i| args.get(i + 1).cloned()).or_else(|| std::env::var("HEARTH_URL").ok());
@@ -315,6 +316,53 @@ impl App {
     }
 
     // ------------------------------------------------------------------ sign-in
+    /// "Remember my password" keeps a device token, not the password. The password box then shows dots, and signing
+    /// in with them untouched uses the token.
+    fn fill_remembered_password(&self) {
+        let saved = hearth_core::store::SignInStore::load(&hearth_core::store::sign_in_file());
+        let s = self.main.global::<MainState>();
+        if saved.remember_password && saved.has_remembered_device() && saved.username.is_some() {
+            s.set_password(REMEMBERED.into());
+        } else if s.get_password() == REMEMBERED {
+            s.set_password(SharedString::new());
+        }
+    }
+
+    fn sign_in_remembered(self: &Rc<Self>, server: String, auto: bool, keep: bool) {
+        let s = self.main.global::<MainState>();
+        s.set_sign_in_error(SharedString::new());
+        s.set_signing_in(true);
+        tokio::spawn(async move {
+            let account = match Account::new(&server) {
+                Ok(a) => Arc::new(a),
+                Err(e) => {
+                    let msg = friendly(&e);
+                    ui(move |app| app.sign_in_failed(msg));
+                    return;
+                }
+            };
+            let r = account.resume().await;
+            match r.status {
+                AutoSignInStatus::SignedIn => {
+                    if keep {
+                        account.set_sign_in_automatically(auto);
+                    } else {
+                        account.forget_remembered_device().await;
+                    }
+                    ui(move |app| app.signed_in(account))
+                }
+                AutoSignInStatus::Failed => {
+                    let msg = r.error.map(|e| friendly(&e)).unwrap_or_else(|| "The server did not answer.".into());
+                    ui(move |app| app.sign_in_failed(msg))
+                }
+                _ => ui(|app| {
+                    app.main.global::<MainState>().set_password(SharedString::new());
+                    app.sign_in_failed("Type your password, please.".into())
+                }),
+            }
+        });
+    }
+
     fn check_server(&self) {
         let server = self.main.global::<MainState>().get_server().to_string();
         tokio::spawn(async move {
@@ -366,6 +414,19 @@ impl App {
             password: s.get_remember_password(),
             sign_in_automatically: s.get_sign_in_automatically(),
         };
+        if pass == REMEMBERED {
+            let saved = hearth_core::store::SignInStore::load(&hearth_core::store::sign_in_file());
+            let same_user = saved.username.as_deref().map(|u| u.eq_ignore_ascii_case(user.trim())).unwrap_or(false);
+            let same_server = saved.server_url.as_deref().map(|u| u.contains(display_server(&server).as_str())).unwrap_or(false);
+            if same_user && same_server && saved.has_remembered_device() {
+                self.sign_in_remembered(saved.server_url.clone().unwrap_or(server), remember.sign_in_automatically, remember.password);
+                return;
+            }
+            s.set_password(SharedString::new());
+            s.set_sign_in_error("Type your password.".into());
+            return;
+        }
+        let pass: String = pass.chars().filter(|c| *c != '\u{2060}').collect();
         if user.trim().is_empty() || pass.is_empty() {
             s.set_sign_in_error("Type your username and password.".into());
             return;
@@ -499,6 +560,7 @@ impl App {
         let s = self.main.global::<MainState>();
         s.set_signed_in(false);
         s.set_sign_in_automatically(false);
+        self.fill_remembered_password();
     }
 
     /// Every 10 s: tell the server when nobody has touched the keyboard or mouse for over 20 minutes, and when
@@ -710,7 +772,10 @@ impl App {
                     self.reload_everything();
                 }
             }
-            Demoted(_) | Faulted(_) => {
+            // a dropped connection or a failed catch-up (the server restarting, the network going away) is not a
+            // sign-out: the connection line says so and the client reconnects by itself
+            Faulted(e) => log::warn!("session: {e}"),
+            Demoted(_) => {
                 // the server ended this session: back to the sign-in screen, with the reason shown there only
                 self.sign_out();
                 let s = self.main.global::<MainState>();
@@ -1667,6 +1732,10 @@ pub fn friendly(e: &hearth_core::error::Error) -> String {
         s
     }
 }
+
+/// What the password box holds while a remembered password stands in for the real one: eight invisible characters,
+/// so the box shows eight dots.
+const REMEMBERED: &str = "\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}";
 
 /// "Hearth 1.2.4 · calls, backups, two-step on", as Ember shows under the server field.
 pub fn server_line(info: &hearth_core::models::ServerInfo) -> String {
