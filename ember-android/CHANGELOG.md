@@ -2,6 +2,10 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Your colour: an accent of your own from Appearance, with a Colour and a Strength slider or a colour code, previewed live (the same colours as the desktop app). A sheet on the phone, a card in DeX.
+- About names the server's version as such.
+
 ## 1.20.10 (21 Dec)
 - The app is about a third of its old size (43.6 MB down to 12.7 MB): unused code and pictures are left out, it is built for 64-bit phones only, and the call engine is stored compressed.
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
