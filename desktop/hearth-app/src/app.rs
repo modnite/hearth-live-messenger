@@ -115,6 +115,7 @@ pub fn run() -> anyhow::Result<()> {
     crate::startup::mark("window shown");
     crate::startup::watch_first_frame(app.main.window());
     crate::tray::start();
+    crate::updater::start(&app);
     {
         // closing the contact list keeps Hearth in the tray (when a tray is showing and "Keep running" is on)
         let a = Rc::downgrade(&app);
@@ -1362,6 +1363,8 @@ impl App {
         s.set_dialog_busy(false);
         s.set_dialog_error(SharedString::new());
         s.set_dialog_checks(ModelRc::default());
+        s.set_dialog_cancel("Cancel".into());
+        s.set_dialog_progress(-2.0);
         s.set_dialog_open(true);
         let _ = self.main.show();
     }
@@ -1405,6 +1408,10 @@ impl App {
     fn dialog_done(self: &Rc<Self>, key: &str) {
         let s = self.main.global::<MainState>();
         let text = s.get_dialog_text().trim().to_string();
+        if key == crate::updater::KEY {
+            crate::updater::install(self);
+            return;
+        }
         let Some(session) = self.session() else {
             s.set_dialog_open(false);
             return;

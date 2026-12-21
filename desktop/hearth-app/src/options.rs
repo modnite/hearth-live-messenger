@@ -74,6 +74,14 @@ pub fn open(app: &Rc<App>, page: &str) {
     });
     on!(on_switched, |o, app, key, v| o.switched(&app, &key, v));
     on!(on_chose, |o, app, key, i| o.chose(&app, &key, i));
+    on!(on_previewed, |o, app, key, v| {
+        let _ = &o;
+        if key == "wallpaper-dim" {
+            for c in app.convs.borrow().values() {
+                c.win.set_wall_dim(v.clamp(0, 70) as f32 / 100.0);
+            }
+        }
+    });
     on!(on_act, |o, app, key| o.act(&app, &key));
     on!(on_field_done, |o, app, key, text| {
         let _ = &app;
@@ -91,6 +99,11 @@ pub fn open(app: &Rc<App>, page: &str) {
 }
 
 impl Options {
+    /// Show the page again (the About page's update row changed).
+    pub fn refresh(&self, app: &App) {
+        self.show_page(app);
+    }
+
     fn show_page(&self, app: &App) {
         let page = self.win.get_page() as usize;
         let p = app.prefs.borrow().clone();
@@ -159,7 +172,7 @@ impl Options {
                 }),
                 action("wallpaper-photo", "", if crate::wallpaper::photo_path().exists() { "Choose another photo" } else { "Choose a photo" }, false),
                 switch("doodles", "Doodles", p.doodles),
-                choice("wallpaper-dim", "Dimming", &["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%"], p.wallpaper_dim / 10),
+                SettingItem { selected: p.wallpaper_dim, progress: 70.0, ..item("slider", "wallpaper-dim", "Dimming") },
                 switch("footer", "Connection line under the list", p.footer),
                 item("link", "reset-look", "Reset to Hearth defaults"),
             ],
@@ -167,6 +180,12 @@ impl Options {
                 value("Software", &format!("Hearth Live Messenger {}", env!("CARGO_PKG_VERSION"))),
                 value("Address", &server),
                 value("Calls", "Native (LiveKit)"),
+                item("title", "", "Updates"),
+                match crate::updater::available() {
+                    Some(v) => action("update", "Update available", &format!("Install {v}"), false),
+                    None => action("update-check", &crate::updater::status(), "Check", false),
+                },
+                switch("update-notify", "Tell me about updates", p.update_notify),
             ],
         };
         self.fields.borrow_mut().clear();
@@ -198,6 +217,7 @@ impl Options {
                 "notify" => p.notify = v,
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
+                "update-notify" => p.update_notify = v,
                 "tiles" => p.tiles = v,
                 "footer" => p.footer = v,
                 "doodles" => p.doodles = v,
@@ -219,7 +239,7 @@ impl Options {
                 "theme" => p.theme = i,
                 "density" => p.compact = i == 1,
                 "accent" => p.accent = i,
-                "wallpaper-dim" => p.wallpaper_dim = (i * 10).clamp(0, 70),
+                "wallpaper-dim" => p.wallpaper_dim = i.clamp(0, 70),
                 "wallpaper" => {
                     if i == 2 && !crate::wallpaper::photo_path().exists() {
                         drop(p);
@@ -263,6 +283,11 @@ impl Options {
     }
 
     fn act(&self, app: &Rc<App>, key: &str) {
+        match key {
+            "update" => return crate::updater::offer(app, true),
+            "update-check" => return crate::updater::check_now(),
+            _ => {}
+        }
         let Some(s) = app.session() else { return };
         let api = s.api().clone();
         match key {

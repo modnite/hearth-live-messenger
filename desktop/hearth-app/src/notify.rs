@@ -36,10 +36,22 @@ fn icon_file() -> Option<std::path::PathBuf> {
     Some(p)
 }
 
+/// A toast's click: its chat, or (UPDATE) the update popup.
 fn open_chat(room_id: String) {
     crate::app::ui(move |app| {
-        app.open_room(&room_id);
+        if room_id == UPDATE {
+            crate::updater::offer(app, true);
+        } else {
+            app.open_room(&room_id);
+        }
     });
+}
+
+const UPDATE: &str = "\u{0}update";
+
+/// "Hearth 2.1.3 is available": clicking it shows the update popup.
+pub fn update(version: &str) {
+    message(UPDATE, &format!("Hearth {version} is available"), "Click to update");
 }
 
 pub fn message(room_id: &str, who: &str, body: &str) {

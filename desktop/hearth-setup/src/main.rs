@@ -22,6 +22,18 @@ struct Choice {
 }
 
 fn main() -> anyhow::Result<()> {
+    // `--update [--wait=PID]`: what the app's built-in updater runs. No window: wait for the app to close, install
+    // over the earlier install with its earlier choices, start Hearth again.
+    if std::env::args().any(|a| a == "--update") {
+        if let Some(pid) = std::env::args().find_map(|a| a.strip_prefix("--wait=").and_then(|v| v.parse::<u32>().ok())) {
+            sys::wait_for(pid);
+        }
+        let e = sys::existing();
+        let choice = Choice { folder: e.folder, desktop: e.desktop, autostart: e.autostart };
+        let result = install(&choice, &|_| {});
+        sys::launch(&choice.folder);
+        return result;
+    }
     let mut sel = slint::BackendSelector::new().backend_name("winit".into());
     if std::env::var_os("SLINT_BACKEND").is_none() {
         sel = sel.renderer_name("software".into());
@@ -220,6 +232,7 @@ mod sys {
         Ok(())
     }
     pub fn launch(_folder: &str) {}
+    pub fn wait_for(_pid: u32) {}
     pub fn uninstall() -> anyhow::Result<()> {
         Ok(())
     }
@@ -373,6 +386,19 @@ mod sys {
         key.set_value("NoRepair", &1u32)?;
         key.set_value("EstimatedSize", &((size / 1024) as u32))?;
         Ok(())
+    }
+
+    /// Wait (at most 20 s) for the app that started the update to close.
+    pub fn wait_for(pid: u32) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        unsafe {
+            let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !h.is_null() {
+                WaitForSingleObject(h, 20_000);
+                CloseHandle(h);
+            }
+        }
     }
 
     pub fn launch(folder: &str) {
