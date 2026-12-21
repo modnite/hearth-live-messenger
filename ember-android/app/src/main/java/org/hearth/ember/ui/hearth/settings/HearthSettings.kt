@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
+import org.hearth.ember.ui.hearth.HearthSlider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -300,10 +302,10 @@ private fun WallpaperDialog(onPickPhoto: () -> Unit, onDismiss: () -> Unit) {
                 Text("Doodles", style = H.body, modifier = Modifier.weight(1f))
                 HearthSwitch(doodles, { app.prefs.setDoodles(it) })
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Dimming $dim%", style = H.body, modifier = Modifier.weight(1f))
-                PillButton("−", enabled = dim > 0) { app.prefs.setWallpaperDim(dim - 5) }
-                PillButton("+", enabled = dim < 70) { app.prefs.setWallpaperDim(dim + 5) }
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Dimming", style = H.body)
+                HearthSlider(dim, { if (it != dim) app.prefs.setWallpaperDim(it) }, min = 0, max = 70, modifier = Modifier.weight(1f))
+                Text("$dim%", style = H.body, modifier = Modifier.widthIn(min = 36.dp))
             }
             PillButton("Reset", ButtonKind.Plain) { app.prefs.setWallpaper(Wallpapers.DEFAULT); app.prefs.setDoodles(true); app.prefs.setWallpaperDim(0) }
         }

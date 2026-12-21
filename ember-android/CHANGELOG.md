@@ -4,6 +4,7 @@ One entry per release. All dates are 2026.
 
 ## Next
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
+- Wallpaper dimming is a slider (0 to 70%) instead of − and + buttons.
 
 ## 1.20.9 (21 Dec)
 - Fixed a crash during calls on a poor connection: each video picture's graphics memory is now handed back when the picture goes, so the phone no longer runs out of it.
