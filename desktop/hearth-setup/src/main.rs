@@ -181,9 +181,10 @@ fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
     pace(0.05);
     let files = unpack()?;
     pace(0.3);
-    sys::write_app(&c.folder, &files, &|f| pace(0.3 + 0.55 * f))?;
-    pace(0.87);
-    sys::warm_up(&c.folder);
+    sys::write_app(&c.folder, &files, &|f| pace(0.3 + 0.3 * f))?;
+    pace(0.6);
+    // the antivirus scan of the new app happens here, under the flame, not at the first start
+    sys::warm_up(&c.folder, &|f| report(0.6 + 0.3 * f));
     pace(0.9);
     sys::register(c, files.iter().map(|f| f.1.len() as u64).sum())?;
     pace(1.0);
@@ -237,7 +238,9 @@ mod sys {
     pub fn launch(_folder: &str) {}
     pub fn wait_for(_pid: u32) {}
     pub fn close_running() {}
-    pub fn warm_up(_folder: &str) {}
+    pub fn warm_up(_folder: &str, report: &dyn Fn(f32)) {
+        report(1.0);
+    }
     pub fn uninstall() -> anyhow::Result<()> {
         Ok(())
     }
@@ -482,7 +485,10 @@ mod sys {
 
     /// Run the new exes once (they quit at once with --warmup) so Windows' antivirus scans them now, while the
     /// hearth fills, instead of holding up the first start for 15 s or more. At most a minute.
-    pub fn warm_up(folder: &str) {
+    pub fn warm_up(folder: &str, report: &dyn Fn(f32)) {
+        let started = Instant::now();
+        // the fill creeps on while the scan runs (no way to know how long it takes), then jumps to the end
+        let creep = || report(1.0 - (-started.elapsed().as_secs_f32() / 8.0).exp());
         for name in [EXE, "hearth-app.exe"] {
             let exe = Path::new(folder).join(name);
             if !exe.exists() {
@@ -494,10 +500,12 @@ mod sys {
                     if !matches!(c.try_wait(), Ok(None)) {
                         break;
                     }
+                    creep();
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
         }
+        report(1.0);
     }
 
     /// Wait (at most 20 s) for the app that started the update to close.
