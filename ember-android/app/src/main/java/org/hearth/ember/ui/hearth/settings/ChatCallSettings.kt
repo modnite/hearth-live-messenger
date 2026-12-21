@@ -27,13 +27,14 @@ fun ChatCallSettingsView(
     state: ChatCallState, onBack: () -> Unit,
     onEnterSends: (Boolean) -> Unit, onReadAloud: (Boolean) -> Unit, onCheckSpelling: (Boolean) -> Unit, onTestSpelling: () -> Unit,
     onHdMedia: (Boolean) -> Unit, onNudgeButton: (Boolean) -> Unit, onMirror: (Boolean) -> Unit, onFlipFront: (Boolean) -> Unit,
-    onExtraEcho: (Boolean) -> Unit, onCheckKey: () -> Unit,
+    onExtraEcho: (Boolean) -> Unit, onCheckKey: () -> Unit, onClearPins: () -> Unit = {},
 ) {
     SettingsPage("Chats and calls", onBack) {
         SwitchRow("Enter sends", state.enterSends, onEnterSends)
         SwitchRow("Read messages aloud", state.readAloud, onReadAloud)
         SwitchRow("Check spelling", state.checkSpelling, onCheckSpelling)
         SettingRow("Test spell checking", onClick = onTestSpelling)
+        SettingRow("Clear pinned history", onClick = onClearPins)
         CapsTitle("Photos and nudges")
         SwitchRow("Send photos and videos in HD", state.hdMedia, onHdMedia)
         SwitchRow("Nudge button", state.nudgeButton, onNudgeButton)

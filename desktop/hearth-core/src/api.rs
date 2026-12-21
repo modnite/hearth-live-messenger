@@ -653,6 +653,31 @@ impl ApiClient {
         Ok(env.pinned.unwrap_or_default())
     }
 
+    /// My pinned history for a chat, most recently closed first, and the ids whose banner stays closed.
+    pub async fn pin_history(&self, room_id: &str) -> Result<(Vec<PinHistoryItem>, Vec<String>)> {
+        let env: PinHistoryEnvelope = self.get(&format!("api/rooms/{}/pin-history", escape(room_id))).await?;
+        Ok((env.items.unwrap_or_default(), env.closed.unwrap_or_default()))
+    }
+
+    /// Close a chat's pinned banner for me (it goes into my pinned history).
+    pub async fn close_pin(&self, room_id: &str, message_id: &str) -> Result<()> {
+        let _: Value = self.post(&format!("api/rooms/{}/pin-history", escape(room_id)), &json!({ "messageId": message_id })).await?;
+        Ok(())
+    }
+
+    /// Empty one entry of a chat's pinned history, or the whole chat's (`message_id` None).
+    pub async fn purge_pins(&self, room_id: &str, message_id: Option<&str>) -> Result<()> {
+        match message_id {
+            Some(m) => self.delete_unit(&format!("api/rooms/{}/pin-history/{}", escape(room_id), escape(m))).await,
+            None => self.delete_unit(&format!("api/rooms/{}/pin-history", escape(room_id))).await,
+        }
+    }
+
+    /// Empty the pinned history of every chat.
+    pub async fn purge_all_pins(&self) -> Result<()> {
+        self.delete_unit("api/pin-history").await
+    }
+
     pub async fn forward_message(&self, message_id: &str, room_id: &str) -> Result<Message> {
         Self::message(self.post(&format!("api/messages/{}/forward", escape(message_id)), &json!({ "roomId": room_id })).await?)
     }

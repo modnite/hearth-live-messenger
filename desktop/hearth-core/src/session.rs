@@ -44,6 +44,8 @@ pub enum SessionEvent {
     TypingChanged { room_id: String, user_id: String, typing: bool },
     Nudged { room_id: String, from_user_id: String },
     PinsChanged { room_id: String, pinned: Vec<Message> },
+    /// My pinned history changed: the chat's banner may have closed (an empty `room_id` = every chat).
+    PinHistoryChanged { room_id: String },
     ReadChanged { room_id: String, user_id: String, at: i64 },
     ConnectionChanged(ConnectionState),
     /// The server node demoted this connection; sign in again (possibly to another address).
@@ -203,6 +205,29 @@ impl Session {
 
     pub fn me(&self) -> Option<HearthUser> {
         self.inner.state.lock().me.clone().or_else(|| self.inner.api.me())
+    }
+
+    /// Pins whose banner I closed in this chat (my pinned history).
+    pub fn pins_closed(&self, room_id: &str) -> Vec<String> {
+        let st = self.inner.state.lock();
+        st.rooms.iter().find(|r| r.id.as_deref() == Some(room_id)).and_then(|r| r.pins_closed.clone()).unwrap_or_default()
+    }
+
+    pub fn set_pins_closed(&self, room_id: &str, closed: Vec<String>) {
+        let mut st = self.inner.state.lock();
+        if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room_id)) {
+            r.pins_closed = Some(closed);
+        }
+    }
+
+    /// Close a chat's pinned banner: closed here at once, then kept by the server for my other devices.
+    pub async fn close_pin(&self, room_id: &str, message_id: &str) -> Result<()> {
+        let mut closed = self.pins_closed(room_id);
+        if !closed.iter().any(|c| c == message_id) {
+            closed.push(message_id.to_string());
+        }
+        self.set_pins_closed(room_id, closed);
+        self.api().close_pin(room_id, message_id).await
     }
 
     /// Everything the server returned, including archived chats.
@@ -653,7 +678,29 @@ impl Session {
                     None => self.emit(SessionEvent::MessageRemoved { room_id, message_id: id }),
                 }
             }
-            RealtimeEvent::Pins { room_id, pinned } => self.emit(SessionEvent::PinsChanged { room_id: opt(&room_id), pinned }),
+            RealtimeEvent::Pins { room_id, pinned } => {
+                let room_id = opt(&room_id);
+                {
+                    // A message pinned anew opens its banner again (the server forgets that I had closed it).
+                    let mut st = self.inner.state.lock();
+                    if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room_id.as_str())) {
+                        let before: Vec<Option<String>> = r.pinned.iter().flatten().map(|m| m.id.clone()).collect();
+                        let fresh: Vec<String> = pinned.iter().filter(|m| !before.contains(&m.id)).filter_map(|m| m.id.clone()).collect();
+                        if let Some(c) = r.pins_closed.as_mut() {
+                            c.retain(|id| !fresh.contains(id));
+                        }
+                        r.pinned = Some(pinned.clone());
+                    }
+                }
+                self.emit(SessionEvent::PinsChanged { room_id, pinned })
+            }
+            RealtimeEvent::PinHistory { room_id, closed } => {
+                let room_id = opt(&room_id);
+                if !room_id.is_empty() {
+                    self.set_pins_closed(&room_id, closed);
+                }
+                self.emit(SessionEvent::PinHistoryChanged { room_id })
+            }
             RealtimeEvent::Read { room_id, user_id, at } => {
                 let (room_id, user_id, at) = (opt(&room_id), opt(&user_id), at.unwrap_or(0));
                 {

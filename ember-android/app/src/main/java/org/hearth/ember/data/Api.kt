@@ -262,6 +262,12 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
         post<MessageResponse>("/api/messages/$id/reactions", buildJsonObject { put("emoji", emoji) }).message
 
     suspend fun pin(id: String) = send("POST", "/api/messages/$id/pin", buildJsonObject {})
+    suspend fun pinHistory(roomId: String): PinHistoryResponse = get("/api/rooms/$roomId/pin-history")
+    suspend fun closePin(roomId: String, messageId: String) =
+        send("POST", "/api/rooms/$roomId/pin-history", buildJsonObject { put("messageId", messageId) })
+    suspend fun purgePin(roomId: String, messageId: String) = send("DELETE", "/api/rooms/$roomId/pin-history/$messageId")
+    suspend fun purgePins(roomId: String) = send("DELETE", "/api/rooms/$roomId/pin-history")
+    suspend fun purgeAllPins() = send("DELETE", "/api/pin-history")
     suspend fun forward(id: String, roomId: String): Message =
         post<MessageResponse>("/api/messages/$id/forward", buildJsonObject { put("roomId", roomId) }).message
 

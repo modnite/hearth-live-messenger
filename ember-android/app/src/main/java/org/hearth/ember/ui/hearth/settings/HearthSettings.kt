@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
+import org.hearth.ember.ui.hearth.HearthSlider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -300,10 +302,10 @@ private fun WallpaperDialog(onPickPhoto: () -> Unit, onDismiss: () -> Unit) {
                 Text("Doodles", style = H.body, modifier = Modifier.weight(1f))
                 HearthSwitch(doodles, { app.prefs.setDoodles(it) })
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Dimming $dim%", style = H.body, modifier = Modifier.weight(1f))
-                PillButton("−", enabled = dim > 0) { app.prefs.setWallpaperDim(dim - 5) }
-                PillButton("+", enabled = dim < 70) { app.prefs.setWallpaperDim(dim + 5) }
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Dimming", style = H.body)
+                HearthSlider(dim, { if (it != dim) app.prefs.setWallpaperDim(it) }, min = 0, max = 70, modifier = Modifier.weight(1f))
+                Text("$dim%", style = H.body, modifier = Modifier.widthIn(min = 36.dp))
             }
             PillButton("Reset", ButtonKind.Plain) { app.prefs.setWallpaper(Wallpapers.DEFAULT); app.prefs.setDoodles(true); app.prefs.setWallpaperDim(0) }
         }
@@ -331,6 +333,7 @@ private fun ChatsBinder(nav: NavHostController) {
     val softwareEcho by app.prefs.softwareEcho.collectAsState()
     val e2ee by app.e2ee.status.collectAsState()
     var spellReport by remember { mutableStateOf<SpellReport?>(null) }
+    var clearPins by remember { mutableStateOf(false) }
 
     ChatCallSettingsView(
         state = ChatCallState(
@@ -361,6 +364,14 @@ private fun ChatsBinder(nav: NavHostController) {
         onFlipFront = { app.prefs.setFlipFrontCamera(it) },
         onExtraEcho = { app.prefs.setSoftwareEcho(it) },
         onCheckKey = { scope.launch { runCatching { app.e2ee.init(createIfMissing = e2ee == E2eeStatus.None) } } },
+        onClearPins = { clearPins = true },
+    )
+
+    // Bulk purge of my pinned history in every chat (closed banners stay closed).
+    if (clearPins) HearthDialog(
+        "Clear pinned history in every chat?", "Clear", danger = true,
+        onConfirm = { scope.launch { runCatching { app.repo.purgeAllPins() }.onFailure { toast(context, it.message ?: "Could not clear pinned history.") } } },
+        onDismiss = { clearPins = false },
     )
 
     spellReport?.let { report ->

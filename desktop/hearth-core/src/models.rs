@@ -207,6 +207,8 @@ pub struct Room {
     pub archived: bool,
     pub reads: Option<Vec<ReadState>>,
     pub pinned: Option<Vec<Message>>,
+    /// Pins whose banner I closed (my pinned history, kept by the server so it stays closed on every device).
+    pub pins_closed: Option<Vec<String>>,
     /// Milliseconds since 1970 until which this chat is muted for the signed-in person (0 = for ever), or None.
     pub muted_until: Option<i64>,
     /// "all", "mentions" or "none".
@@ -482,6 +484,21 @@ pub(crate) struct MediaEnvelope {
 #[serde(default)]
 pub(crate) struct PinsEnvelope {
     pub pinned: Option<Vec<Message>>,
+}
+
+/// One entry of my pinned history: a pin whose banner I closed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PinHistoryItem {
+    pub message: Option<Message>,
+    pub closed_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct PinHistoryEnvelope {
+    pub items: Option<Vec<PinHistoryItem>>,
+    pub closed: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

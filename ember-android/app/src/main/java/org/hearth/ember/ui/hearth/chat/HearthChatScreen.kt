@@ -247,10 +247,10 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     var attachHd by remember(hdByDefault) { mutableStateOf(hdByDefault) }
     var attachCaption by remember(roomId) { mutableStateOf("") }
     var moreMenu by remember { mutableStateOf(false) }
+    var pinsOpen by remember(roomId) { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var highlight by remember { mutableStateOf<String?>(null) }
-    var pinnedHidden by remember(roomId) { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -671,9 +671,9 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip(text, if (mineElsewhere) "Switch" else "Join", onAction = { call() }) }
                     }
                     // In landscape an open drawer needs every line it can get: the pinned strip steps aside.
-                    room?.pinned?.lastOrNull()?.takeIf { it.id != pinnedHidden && !(short && drawerOpen) }?.let { p ->
+                    room?.pinBanner?.takeIf { !(short && drawerOpen) }?.let { p ->
                         val text = if (p.body.isBlank()) "Attachment" else app.repo.textOf(roomId, p.body)?.replace('\n', ' ') ?: "Encrypted message"
-                        Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip("📌 $text", "Show", onAction = { jumpTo(p.id) }, onClose = { pinnedHidden = p.id }) }
+                        Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip("📌 $text", "Show", onAction = { jumpTo(p.id) }, onClose = { scope.launch { runCatching { app.repo.closePin(roomId, p.id) } } }) }
                     }
                     TranscriptArea(Modifier.weight(1f))
                 }
@@ -843,6 +843,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
 
     if (moreMenu) HearthMenu(head?.title, listOfNotNull(
         MenuItem("Search") { searching = true },
+        MenuItem("Pins") { pinsOpen = true },
         MenuItem("Details") { nav.navigate("room/$roomId") },
         MenuItem("Shared media") { nav.navigate("media/$roomId") },
         MenuItem("Mark as read") { app.repo.markReadIfViewing(roomId) },
@@ -850,6 +851,8 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
             scope.launch { runCatching { app.api.leaveRoom(roomId) }.onSuccess { if (embedded) app.selectedRoom.value = null else nav.back() }.onFailure { notice = it.message } }
         } else null,
     ), onDismiss = { moreMenu = false })
+
+    if (pinsOpen) PinsPanel(roomId, onShow = { id -> pinsOpen = false; jumpTo(id) }, onDismiss = { pinsOpen = false })
 
     confirmDelete?.let { list ->
         val mineOnly = list.filter { it.userId == meId && it.deletedAt == null }

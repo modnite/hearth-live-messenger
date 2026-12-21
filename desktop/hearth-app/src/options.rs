@@ -145,6 +145,12 @@ impl Options {
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
                 switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
+                // Bulk purge of my pinned history; the first click asks, the second clears.
+                if self.fields.borrow().contains_key("clear-pins:armed") {
+                    action("clear-pins", "Clear pinned history in every chat?", "Clear", true)
+                } else {
+                    action("clear-pins", "Pinned history", "Clear", true)
+                },
             ],
             "Notifications and sounds" => vec![
                 switch("notify", "Show a notification when a message arrives", p.notify),
@@ -406,6 +412,16 @@ impl Options {
                         cb(Ok("Done.".into()));
                     });
                 }
+            }
+            "clear-pins" => {
+                let armed = self.fields.borrow_mut().remove("clear-pins:armed").is_some();
+                if !armed {
+                    self.fields.borrow_mut().insert("clear-pins:armed".into(), String::new());
+                    self.show_page(app);
+                    return;
+                }
+                let cb = self.busy_then(|app, o| o.show_page(app));
+                tokio::spawn(async move { cb(api.purge_all_pins().await.map(|_| "Pinned history cleared.".to_string()).map_err(|e| friendly(&e))) });
             }
             "open-downloads" => {
                 let dir = hearth_core::store::data_dir().join("downloads");
