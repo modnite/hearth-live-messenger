@@ -362,6 +362,23 @@ class Repository(
     suspend fun delete(message: Message) = api.deleteMessage(message.id)
     suspend fun react(message: Message, emoji: String) = applyUpdate(api.react(message.id, emoji))
     suspend fun pin(message: Message) = api.pin(message.id)
+
+    // ------------------------------------------------------------------ pinned history (mine, kept by the server)
+    private fun setPinsClosed(roomId: String, f: (List<String>) -> List<String>) =
+        _rooms.update { l -> l.map { if (it.id == roomId) it.copy(pinsClosed = f(it.pinsClosed)) else it } }
+
+    /** Close the pinned banner: it stays closed here at once, and on my other devices once the server has it. */
+    suspend fun closePin(roomId: String, messageId: String) {
+        setPinsClosed(roomId) { (it + messageId).distinct() }
+        api.closePin(roomId, messageId)
+    }
+
+    suspend fun pinHistory(roomId: String): List<PinHistoryItem> =
+        api.pinHistory(roomId).also { r -> setPinsClosed(roomId) { r.closed } }.items
+
+    suspend fun purgePin(roomId: String, messageId: String) = api.purgePin(roomId, messageId)
+    suspend fun purgePins(roomId: String) = api.purgePins(roomId)
+    suspend fun purgeAllPins() = api.purgeAllPins()
     suspend fun forward(message: Message, roomId: String) {
         applyMessage(api.forward(message.id, roomId), mine = true)
     }
@@ -535,7 +552,22 @@ class Repository(
             "pins" -> {
                 val room = frame.str("roomId") ?: return
                 val pinned = frame["pinned"]?.let { runCatching { EmberJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(Message.serializer()), it) }.getOrNull() } ?: return
-                _rooms.update { list -> list.map { if (it.id == room) it.copy(pinned = pinned) else it } }
+                // A message pinned anew opens its banner again (the server forgets that I had closed it).
+                _rooms.update { list ->
+                    list.map {
+                        if (it.id != room) it
+                        else {
+                            val fresh = pinned.map { m -> m.id } - it.pinned.map { m -> m.id }.toSet()
+                            it.copy(pinned = pinned, pinsClosed = it.pinsClosed - fresh.toSet())
+                        }
+                    }
+                }
+            }
+            "pinHistory" -> {
+                // My other device closed a banner or emptied history: a room's closed set, or (roomId null) everything emptied.
+                val room = frame.str("roomId") ?: return
+                val closed = frame["closed"]?.let { runCatching { EmberJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), it) }.getOrNull() } ?: return
+                setPinsClosed(room) { closed }
             }
             "nudge" -> {
                 val room = frame.str("roomId") ?: return
