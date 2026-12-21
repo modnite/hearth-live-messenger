@@ -749,12 +749,33 @@ impl App {
             return;
         }
         let who = m.user.as_ref().map(|u| u.name().to_string()).unwrap_or_default();
-        let body = self
-            .session()
-            .and_then(|s| s.readable(room_id, m.body.as_deref()))
-            .unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
+        let readable = self.session().and_then(|s| s.readable(room_id, m.body.as_deref()));
+        if !self.reaches_me(room_id, readable.as_deref()) {
+            return;
+        }
+        let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
         crate::notify::message(room_id, &who, &body);
         crate::sounds::play(crate::sounds::Kind::Notify);
+    }
+
+    /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted or set to
+    /// "none"; set to "mentions", only when the text names me (an encrypted body that can't be read counts as naming me).
+    pub fn reaches_me(&self, room_id: &str, body: Option<&str>) -> bool {
+        let Some(room) = self.session().and_then(|s| s.room(room_id)) else { return true };
+        if room.is_muted(chrono::Utc::now().timestamp_millis()) {
+            return false;
+        }
+        match room.effective_notify_level() {
+            "none" => false,
+            "mentions" => {
+                let me = self.account.borrow().as_ref().and_then(|a| a.me()).unwrap_or_default();
+                match body {
+                    Some(b) => crate::mentions::mentions_me(b, me.username.as_deref().unwrap_or(""), me.display_name.as_deref().unwrap_or("")),
+                    None => room.encrypted,
+                }
+            }
+            _ => true,
+        }
     }
 
     // ------------------------------------------------------------------ me
@@ -1316,7 +1337,7 @@ impl App {
         }
     }
 
-    fn show_profile(&self, id: &str) {
+    pub fn show_profile(&self, id: &str) {
         let Some(u) = self.user(id) else { return };
         let mut body = format!("@{}", u.username.clone().unwrap_or_default());
         if let Some(m) = u.status_message.as_deref().filter(|m| !m.is_empty()) {

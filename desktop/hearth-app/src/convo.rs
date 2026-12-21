@@ -39,6 +39,11 @@ pub struct Conv {
     jump_to: RefCell<Option<String>>,
     /// the pin put away with ×
     pin_hidden: RefCell<Option<String>>,
+    /// a group's people, for @mentions (empty in a one-to-one chat), and their rows for the @ list
+    people: RefCell<Vec<crate::mentions::Person>>,
+    people_rows: RefCell<Vec<Member>>,
+    /// the @ being typed and the people offered for it
+    mention: RefCell<Option<(crate::mentions::Trigger, usize, Vec<crate::mentions::Person>)>>,
     search_hit_ids: RefCell<Vec<String>>,
 }
 
@@ -139,6 +144,9 @@ impl Conv {
             picked: RefCell::new(vec![]),
             jump_to: RefCell::new(None),
             pin_hidden: RefCell::new(None),
+            people: RefCell::new(Vec::new()),
+            people_rows: RefCell::new(Vec::new()),
+            mention: RefCell::new(None),
             search_hit_ids: RefCell::new(vec![]),
         });
         c.wire(app);
@@ -270,12 +278,20 @@ impl Conv {
             crate::shake::shake(&c.win);
             crate::sounds::nudge(Some(app.main.global::<MainState>().get_server().to_string()));
         });
-        self.win.on_open_link(|u| {
+        on!(on_open_link, |c, app, u| {
+            let _ = &c;
             let u = u.to_string();
-            if u.starts_with("https://") || u.starts_with("http://") {
+            if let Some(id) = u.strip_prefix("mention:") {
+                // an @name opens that person (yourself: nothing)
+                if id != app.me_id() {
+                    app.show_profile(id);
+                }
+            } else if u.starts_with("https://") || u.starts_with("http://") {
                 let _ = open::that_detached(u);
             }
         });
+        on!(on_composer_edited, |c, app, text, caret| c.composer_edited(&app, &text, caret.max(0) as usize));
+        on!(on_mention_picked, |c, app, i| c.mention_picked(&app, i));
         on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
         on!(on_gif_search, |c, app, q| crate::emoji::gif_search(&app, &c.win, &q));
@@ -338,6 +354,32 @@ impl Conv {
         }
     }
 
+    /// Typing @ in a group: offer the people whose names fit (Ember's ComposerExtras).
+    fn composer_edited(&self, app: &App, text: &str, caret: usize) {
+        let people = self.people.borrow();
+        let found = if people.is_empty() { None } else { crate::mentions::trigger(text, caret) };
+        let options = found.as_ref().map(|t| crate::mentions::matches(&people, &t.query, &app.me_id(), 6)).unwrap_or_default();
+        let rows = self.people_rows.borrow();
+        let shown: Vec<Member> = options.iter().filter_map(|p| rows.iter().find(|r| r.id.as_str() == p.id).cloned()).collect();
+        self.win.set_mention_index(0);
+        self.win.set_mention_options(ModelRc::new(VecModel::from(shown)));
+        *self.mention.borrow_mut() = match found {
+            Some(t) if !options.is_empty() => Some((t, caret, options)),
+            _ => None,
+        };
+    }
+
+    fn mention_picked(&self, app: &App, i: i32) {
+        let _ = app;
+        let Some((t, caret, options)) = self.mention.borrow_mut().take() else { return };
+        let Some(person) = options.get(i.max(0) as usize) else { return };
+        let text = self.win.get_draft().to_string();
+        let (text, at) = crate::mentions::insert(&text, &t, caret, person);
+        self.win.set_draft(text.into());
+        self.win.invoke_set_caret(at as i32);
+        self.win.set_mention_options(ModelRc::default());
+    }
+
     pub fn refresh_header(&self, app: &App) {
         let Some(room) = self.room(app) else { return };
         let me = app.me_id();
@@ -388,7 +430,31 @@ impl Conv {
             self.win.set_first_offline(first_offline);
             self.win.set_offline_folded(app.prefs.borrow().collapsed.iter().any(|c| c == GROUP_OFFLINE));
             self.win.set_members(ModelRc::new(VecModel::from(members)));
+            let mut people = Vec::new();
+            let mut rows = Vec::new();
+            for m in room.members.clone().unwrap_or_default() {
+                let id = m.id.clone().unwrap_or_default();
+                let live = app.user(&id).unwrap_or(m.clone());
+                let username = live.username.clone().or(m.username.clone()).unwrap_or_default();
+                let label = live.name().to_string();
+                let pic = app.avatar(live.avatar.as_deref().or(m.avatar.as_deref()));
+                rows.push(Member {
+                    id: id.clone().into(),
+                    name: label.clone().into(),
+                    status: status_word(live.status.as_deref()).into(),
+                    letter: letter(&label).into(),
+                    fill: name_colour(&label, live.avatar_color.as_deref()),
+                    has_picture: pic.is_some(),
+                    picture: pic.map(|p| p.0).unwrap_or_default(),
+                    role: if username.is_empty() { SharedString::new() } else { format!("@{username}").into() },
+                });
+                people.push(crate::mentions::Person { id, label, username });
+            }
+            *self.people.borrow_mut() = people;
+            *self.people_rows.borrow_mut() = rows;
         } else if let Some(other) = room.other_member(&me) {
+            self.people.borrow_mut().clear();
+            self.people_rows.borrow_mut().clear();
             let id = other.id.clone().unwrap_or_default();
             let live = app.user(&id).unwrap_or_else(|| other.clone());
             let st = status_word(live.status.as_deref());
@@ -683,7 +749,7 @@ impl Conv {
                 .collect();
             // a body that only names an attached sticker/GIF does not need its own bubble
             let body = if !attachments.is_empty() && body.starts_with('[') && body.ends_with(']') { String::new() } else { body };
-            let rich = if deleted { None } else { linkify(&body, false) };
+            let rich = if deleted { None } else { linkify(&body, false, &self.people.borrow()) };
             rows.push(Msg {
                 has_link: rich.is_some(),
                 rich: rich.unwrap_or_default(),
@@ -1624,10 +1690,13 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// The body as rich text with its links clickable, or `None` when it has no links.
-fn linkify(body: &str, edited: bool) -> Option<slint::StyledText> {
+/// The body as rich text with its links clickable and @names standing out (Ember's richText, drawn as links in the regular
+/// weight so the text measures the same as the plain body; a name opens that person),
+/// or `None` when it has neither.
+fn linkify(body: &str, edited: bool, people: &[crate::mentions::Person]) -> Option<slint::StyledText> {
     let links = find_links(body);
-    if links.is_empty() {
+    let named = !people.is_empty() && crate::mentions::split(body, people).iter().any(|p| p.person.is_some());
+    if links.is_empty() && !named {
         return None;
     }
     fn esc(t: &str) -> String {
@@ -1641,16 +1710,24 @@ fn linkify(body: &str, edited: bool) -> Option<slint::StyledText> {
         }
         o
     }
+    let plain = |md: &mut String, part: &str| {
+        for piece in crate::mentions::split(part, people) {
+            match piece.person {
+                Some(id) => md.push_str(&format!("[{}](<mention:{}>)", esc(&piece.text), id.replace('>', "%3E").replace(' ', "%20"))),
+                None => md.push_str(&esc(&piece.text)),
+            }
+        }
+    };
     let mut md = String::new();
     let mut last = 0;
     for (a, b) in links {
-        md.push_str(&esc(&body[last..a]));
+        plain(&mut md, &body[last..a]);
         let shown = &body[a..b];
         let target = if shown.starts_with("www.") { format!("https://{shown}") } else { shown.to_string() };
         md.push_str(&format!("[{}](<{}>)", esc(shown), target.replace('>', "%3E").replace(' ', "%20")));
         last = b;
     }
-    md.push_str(&esc(&body[last..]));
+    plain(&mut md, &body[last..]);
     if edited {
         md.push_str("  \\(edited\\)");
     }
@@ -1664,7 +1741,7 @@ mod link_tests {
         let t = "see https://example.com/a?b=1, and (www.test.org) not-a-link.com";
         let l: Vec<&str> = super::find_links(t).iter().map(|(a, b)| &t[*a..*b]).collect();
         assert_eq!(l, vec!["https://example.com/a?b=1", "www.test.org"]);
-        assert!(super::linkify(t, true).is_some());
-        assert!(super::linkify("plain text", false).is_none());
+        assert!(super::linkify(t, true, &[]).is_some());
+        assert!(super::linkify("plain text", false, &[]).is_none());
     }
 }

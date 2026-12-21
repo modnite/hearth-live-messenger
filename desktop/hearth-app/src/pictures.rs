@@ -74,6 +74,8 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Option<Decoded> {
 pub struct Pictures {
     map: RefCell<HashMap<String, Option<(Image, f32)>>>,
     anims: RefCell<HashMap<String, (slint::ModelRc<Image>, i32)>>,
+    /// pictures that could not be fetched or read (a GIF host turned us away, sent a page instead, or something too big)
+    failed: RefCell<std::collections::HashSet<String>>,
 }
 
 impl Pictures {
@@ -92,9 +94,18 @@ impl Pictures {
         let fut = load();
         let key = key.to_string();
         tokio::spawn(async move {
-            let Some(bytes) = fut.await else { return };
-            let decoded = tokio::task::spawn_blocking(move || decode(&bytes, max_side)).await.ok().flatten();
-            if let Some(d) = decoded {
+            let decoded = match fut.await {
+                Some(bytes) => tokio::task::spawn_blocking(move || decode(&bytes, max_side)).await.ok().flatten(),
+                None => None,
+            };
+            let Some(d) = decoded else {
+                crate::app::ui(move |app| {
+                    app.pictures.failed.borrow_mut().insert(key);
+                    app.pictures_changed();
+                });
+                return;
+            };
+            {
                 crate::app::ui(move |app| {
                     let aspect = d.buffer.width() as f32 / d.buffer.height().max(1) as f32;
                     if !d.frames.is_empty() {
@@ -114,6 +125,11 @@ impl Pictures {
         self.anims.borrow().get(key).cloned().unwrap_or_default()
     }
 
+    /// Whether the picture for `key` could not be had.
+    pub fn failed(&self, key: &str) -> bool {
+        self.failed.borrow().contains(key)
+    }
+
     pub fn put(&self, key: &str, image: Image, aspect: f32) {
         self.map.borrow_mut().insert(key.to_string(), Some((image, aspect)));
     }
@@ -121,6 +137,7 @@ impl Pictures {
     pub fn clear(&self) {
         self.map.borrow_mut().clear();
         self.anims.borrow_mut().clear();
+        self.failed.borrow_mut().clear();
     }
 }
 
@@ -159,5 +176,36 @@ mod anim_tests {
         let d = super::decode(&std::fs::read(p).unwrap(), 160).unwrap();
         println!("frames {} ms {} size {}x{}", d.frames.len(), d.frame_ms, d.buffer.width(), d.buffer.height());
         assert!(d.frames.len() > 1);
+    }
+}
+
+#[cfg(test)]
+mod gif_dump {
+    /// HEARTH_GIF_DIR=<dir> cargo test -p hearth-app gif_dump -- --ignored: decodes every file there as the drawer does and writes
+    /// a strip of frames (first, quarter, half, three quarters, last) next to it.
+    #[test]
+    #[ignore]
+    fn dump() {
+        let dir = std::env::var("HEARTH_GIF_DIR").unwrap();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().map(|x| x == "png").unwrap_or(false) {
+                continue;
+            }
+            let bytes = std::fs::read(&p).unwrap();
+            let Some(d) = super::decode(&bytes, 200) else { println!("{} FAILED", p.display()); continue };
+            let frames = if d.frames.is_empty() { vec![d.buffer.clone()] } else { d.frames.clone() };
+            let n = frames.len();
+            let pick: Vec<usize> = [0, n / 4, n / 2, 3 * n / 4, n - 1].into_iter().collect();
+            let (w, h) = (frames[0].width(), frames[0].height());
+            let mut sheet = image::RgbaImage::from_pixel(w * 5 + 8, h, image::Rgba([255, 0, 255, 255]));
+            for (k, i) in pick.iter().enumerate() {
+                let f = &frames[*i];
+                let img = image::RgbaImage::from_raw(f.width(), f.height(), f.as_bytes().to_vec()).unwrap();
+                image::imageops::overlay(&mut sheet, &img, (k as u32 * (w + 2)) as i64, 0);
+            }
+            println!("{} frames={} ms={} {}x{}", p.display(), n, d.frame_ms, w, h);
+            sheet.save(format!("{}.png", p.display())).unwrap();
+        }
     }
 }
