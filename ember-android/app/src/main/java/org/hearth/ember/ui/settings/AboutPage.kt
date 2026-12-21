@@ -43,7 +43,7 @@ fun AboutRows() {
     ActionRow(Icons.Filled.Info, "Hearth for Android", "Version ${BuildConfig.VERSION_NAME}") {}
     val server = info
     val serverLine = when {
-        server != null -> listOfNotNull(server.name?.takeIf { it.isNotBlank() }, server.version?.takeIf { it.isNotBlank() }?.let { "version $it" }).joinToString(", ").ifBlank { "Answers, no version given" }
+        server != null -> listOfNotNull(server.name?.takeIf { it.isNotBlank() }, server.version?.takeIf { it.isNotBlank() }?.let { "server version $it" }).joinToString(", ").ifBlank { "Answers, no version given" }
         failed -> "Could not reach the server"
         else -> "Checking…"
     }

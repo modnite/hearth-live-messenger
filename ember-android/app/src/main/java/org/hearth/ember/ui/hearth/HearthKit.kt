@@ -530,7 +530,11 @@ fun ViewerButton(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 
  * it; [onChange] hears whole steps between [min] and [max].
  */
 @Composable
-fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifier: Modifier = Modifier, step: Int = 1) {
+fun HearthSlider(
+    value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifier: Modifier = Modifier, step: Int = 1,
+    /** A track painted end to end (a rainbow, grey to a colour) instead of the sky track with an accent fill. */
+    track: androidx.compose.ui.graphics.Brush? = null,
+) {
     val latest by androidx.compose.runtime.rememberUpdatedState(onChange)
     val knob = 9.dp
     fun at(x: Float, w: Float, padPx: Float): Int {
@@ -539,6 +543,7 @@ fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifi
         return ((Math.round(raw / step) * step)).coerceIn(min, max)
     }
     val accent = H.Accent
+    val paint = track
     val track = H.Sky3
     val line = H.Line
     androidx.compose.foundation.Canvas(
@@ -557,10 +562,16 @@ fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifi
         val f = if (max > min) (value - min).toFloat() / (max - min) else 0f
         val x = pad + f * (size.width - 2 * pad)
         val h = 4.dp.toPx()
-        drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
-        drawRoundRect(accent, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(x - pad, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
+        val corner = androidx.compose.ui.geometry.CornerRadius(h / 2)
+        if (paint != null) {
+            val t = 6.dp.toPx()
+            drawRoundRect(paint, topLeft = androidx.compose.ui.geometry.Offset(pad, y - t / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, t), cornerRadius = androidx.compose.ui.geometry.CornerRadius(t / 2))
+        } else {
+            drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, h), cornerRadius = corner)
+            drawRoundRect(accent, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(x - pad, h), cornerRadius = corner)
+        }
         drawCircle(line, radius = pad, center = androidx.compose.ui.geometry.Offset(x, y + 1f))
         drawCircle(Color.White, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y))
-        drawCircle(accent, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        drawCircle(if (paint != null) line else accent, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(if (paint != null) 1.5.dp.toPx() else 2.dp.toPx()))
     }
 }
