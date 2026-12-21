@@ -398,8 +398,8 @@ fun rememberSheetDrag(onDismiss: () -> Unit): SheetDrag {
 
 /** Moves with [drag]. [handle] (the whole drawer, or only its top when the rest scrolls) takes the drag. */
 /**
- * The drawer gives up height as it is dragged down (and takes it as it opens), rather than sliding over a gap: the message box
- * above it follows the drawer's top edge the whole way (che, beta7). Its content stays pinned to the top edge; the bottom is cut.
+ * The drawer gives up height as it is dragged down: its top follows the finger, its content stays pinned to the top edge and the bottom
+ * is cut off by the message box it stands on.
  */
 fun Modifier.sheetOffset(drag: SheetDrag): Modifier = layout { measurable, constraints ->
     val p = measurable.measure(constraints.copy(minHeight = 0))
@@ -416,16 +416,13 @@ fun Modifier.sheetHandle(drag: SheetDrag): Modifier = draggable(
 )
 
 /**
- * Every bottom drawer (emoji, GIFs, stickers, attach) is the same kind (che, Dec 20): docked under the message box, which rises
- * above it, nothing dimmed. Its sheet is the message box's soft gradient with a rounded top and a hairline; [drawerBed] is what sits
- * behind it, the colour the message box ends on, so the rounded corners blend instead of showing a band.
+ * Every bottom drawer (emoji, GIFs, stickers, attach) is the same kind: it stands on the message box, over the dimmed chat (DrawerPlace).
+ * Its sheet is the message box's soft gradient with a rounded top and a hairline.
  */
 fun Modifier.drawerSheet(): Modifier {
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     return clip(shape).background(Brush.verticalGradient(listOf(H.ComposerTop, H.ComposerBottom))).border(1.dp, H.Line, shape)
 }
-
-fun Modifier.drawerBed(): Modifier = background(H.ComposerBottom)
 
 /** A choice among a few (sources, filters): the same pill as the bottom tabs, NavOn when picked. */
 @Composable
@@ -530,7 +527,11 @@ fun ViewerButton(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 
  * it; [onChange] hears whole steps between [min] and [max].
  */
 @Composable
-fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifier: Modifier = Modifier, step: Int = 1) {
+fun HearthSlider(
+    value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifier: Modifier = Modifier, step: Int = 1,
+    /** A track painted end to end (a rainbow, grey to a colour) instead of the sky track with an accent fill. */
+    track: androidx.compose.ui.graphics.Brush? = null,
+) {
     val latest by androidx.compose.runtime.rememberUpdatedState(onChange)
     val knob = 9.dp
     fun at(x: Float, w: Float, padPx: Float): Int {
@@ -539,6 +540,7 @@ fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifi
         return ((Math.round(raw / step) * step)).coerceIn(min, max)
     }
     val accent = H.Accent
+    val paint = track
     val track = H.Sky3
     val line = H.Line
     androidx.compose.foundation.Canvas(
@@ -557,10 +559,16 @@ fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifi
         val f = if (max > min) (value - min).toFloat() / (max - min) else 0f
         val x = pad + f * (size.width - 2 * pad)
         val h = 4.dp.toPx()
-        drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
-        drawRoundRect(accent, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(x - pad, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
+        val corner = androidx.compose.ui.geometry.CornerRadius(h / 2)
+        if (paint != null) {
+            val t = 6.dp.toPx()
+            drawRoundRect(paint, topLeft = androidx.compose.ui.geometry.Offset(pad, y - t / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, t), cornerRadius = androidx.compose.ui.geometry.CornerRadius(t / 2))
+        } else {
+            drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, h), cornerRadius = corner)
+            drawRoundRect(accent, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(x - pad, h), cornerRadius = corner)
+        }
         drawCircle(line, radius = pad, center = androidx.compose.ui.geometry.Offset(x, y + 1f))
         drawCircle(Color.White, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y))
-        drawCircle(accent, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        drawCircle(if (paint != null) line else accent, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(if (paint != null) 1.5.dp.toPx() else 2.dp.toPx()))
     }
 }

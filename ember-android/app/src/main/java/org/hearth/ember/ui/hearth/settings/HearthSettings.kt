@@ -223,7 +223,7 @@ private fun AppearanceBinder(nav: NavHostController) {
     AppearanceSettingsView(
         state = AppearanceState(
             themeOptions = Themes.first { it.first == theme }.second,
-            accent = if (accent == null) "Hearth default" else Accents.firstOrNull { it.second == accent }?.first ?: "Custom",
+            accent = if (accent == null) "Hearth default" else Accents.firstOrNull { it.second == accent }?.first ?: "Your colour",
             usePhoneColours = dynamic, nameSays = saysCue ?: true, framedTiles = tiles ?: true,
             density = if (compactNow) "Compact" else "Comfortable", wallpaper = Wallpapers.label(wallpaper, doodles),
             showPhoneColours = Build.VERSION.SDK_INT >= 31,
@@ -250,12 +250,14 @@ private fun AppearanceBinder(nav: NavHostController) {
         Pick.Accent -> HearthMenu(
             "Accent colour",
             Accents.map { (label, argb) -> MenuItem(label, checked = argb == accent) { app.prefs.setAccent(argb) } } +
-                MenuItem("Your own\u2026") { pick = Pick.Hex },
+                MenuItem("Your colour", checked = accent != null && Accents.none { it.second == accent }) { pick = Pick.Hex },
             close,
         )
-        Pick.Hex -> HearthDialog(
-            "Accent colour", "Use this colour", onConfirm = { app.prefs.setAccent(parseHex(hex)) }, onDismiss = close, confirmEnabled = parseHex(hex) != null,
-        ) { HearthField(hex, { hex = it }, "Hex, like #2F6FED") }
+        Pick.Hex -> {
+            // Opened from the menu: remember what was in use, so Cancel can put it back after a live preview.
+            val previous = remember { accent }
+            YourColourPicker(previous, onLive = { app.prefs.setAccent(it) }, onDismiss = close)
+        }
         Pick.Density -> HearthMenu(
             "Density",
             listOf(

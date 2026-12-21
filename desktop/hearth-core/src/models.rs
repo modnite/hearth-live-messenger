@@ -429,6 +429,13 @@ pub struct FriendCode {
     pub display: Option<String>,
 }
 
+impl FriendCode {
+    /// The code as people read it out ("CFV-WAN"), or the plain one when the server sends no such form.
+    pub fn readable(&self) -> String {
+        self.display.as_deref().filter(|d| !d.is_empty()).or(self.code.as_deref()).unwrap_or_default().to_string()
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct BlocksEnvelope {
@@ -523,6 +530,16 @@ pub struct TwoStepStatus {
     pub enabled: bool,
     #[serde(deserialize_with = "null_default")]
     pub recovery_left: i32,
+}
+
+impl TwoStepStatus {
+    pub fn summary(&self) -> String {
+        match (self.enabled, self.recovery_left) {
+            (false, _) => "Off".into(),
+            (true, 1) => "On, 1 recovery code left".into(),
+            (true, n) => format!("On, {n} recovery codes left"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -640,6 +657,18 @@ pub struct ServerBackupList {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn options_answers_read_as_plain_text() {
+        let code: FriendCode = serde_json::from_str(r#"{"code":"ABCDEF","display":"ABC-DEF"}"#).unwrap();
+        assert_eq!(code.readable(), "ABC-DEF");
+        let plain: FriendCode = serde_json::from_str(r#"{"code":"ABCDEF"}"#).unwrap();
+        assert_eq!(plain.readable(), "ABCDEF");
+        let step = |enabled, recovery_left| TwoStepStatus { enabled, recovery_left }.summary();
+        assert_eq!(step(false, 0), "Off");
+        assert_eq!(step(true, 1), "On, 1 recovery code left");
+        assert_eq!(step(true, 8), "On, 8 recovery codes left");
+    }
 
     pub(crate) const USER_JSON: &str = r##"{
         "id": "8TavXOjQiUqk8mcZU8aAI",

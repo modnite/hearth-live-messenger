@@ -1,8 +1,12 @@
-// A photo or video inside the app, as Android's viewer shows it: black, the picture fitted, a glass × at the top left.
-// Photos: wheel to zoom, drag to move, double-click to fit again. Videos: click shows the controls (a big play/pause in the
-// middle, time, a scrubber and the length along the bottom); they fade after 2.6 s while playing. Esc closes, Space plays.
+// A photo, GIF, video, PDF or text file inside the app, the same as Android's viewer: black, the picture fitted, who shared it and
+// when along the top with "show in chat" and "save", arrows to the ones before and after, and a strip of them along the bottom.
+// Photos: wheel to zoom, drag to move, double-click to fit again. Videos: click shows the controls; everything over the video
+// fades after 2.6 s while it plays. Esc closes, Space plays, the arrow keys move.
 import { H, T } from "theme.slint";
-import { Glyph, G, HearthSpinner } from "parts.slint";
+import { Anim, Glyph, G, HearthSpinner, HScroll } from "parts.slint";
+import { MediaCell, ShCell } from "shared.slint";
+
+export struct DocPage { y: length, h: length, page: int, picture: image, has: bool, text: string }
 
 // A round glass button over a photo or video (Android's ViewerButton): dark glass, a white glyph, the same in every theme.
 component ViewerButton inherits Rectangle {
@@ -31,6 +35,25 @@ export component ViewerWindow inherits Window {
     in property <float> position: 0;           // 0 to 1
     in property <string> pos-text: "0:00";
     in property <string> len-text: "0:00";
+    in property <string> who;
+    in property <string> when;
+    in property <bool> has-newer;
+    in property <bool> has-older;
+    in property <int> current;                 // place in the list of the one shown
+    in property <[ShCell]> strip;               // the ones around it
+    in property <[image]> frames;               // an animated GIF
+    in property <int> frame-ms: 100;
+    in property <string> doc;                   // "", pdf or text
+    in property <[DocPage]> pages;              // the pages in view, or a text's paragraphs
+    in property <length> doc-height;
+    in property <int> doc-page;
+    in property <int> doc-pages;
+    callback step(int);
+    callback pick(int);
+    callback show-in-chat();
+    callback save();
+    callback doc-moved(length, length, length);
+    public function fit() { root.zoom = 1; root.pan-x = 0; root.pan-y = 0; root.controls = true; root.idle = 0ms; pagelist.viewport-y = 0; }
     callback close-viewer();
     callback toggle-play();
     callback seek(float);
@@ -40,11 +63,17 @@ export component ViewerWindow inherits Window {
     property <float> zoom: 1;
     property <length> pan-x: 0;
     property <length> pan-y: 0;
+    property <length> text-height;
     property <bool> controls: true;
     property <duration> idle: 0ms;
+    property <bool> over: !root.is-video || root.controls || !root.playing || root.loading || root.error != "";
+    property <length> top: 64px;
+    property <length> bottom: root.strip.length > 1 ? 70px : 0px;
+    property <length> room-h: root.height - top - bottom;
 
     title: "Hearth";
     background: black;
+    default-font-family: T.font;
     preferred-width: 960px;
     preferred-height: 680px;
     min-width: 320px;
@@ -56,6 +85,13 @@ export component ViewerWindow inherits Window {
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape) { root.close-viewer(); return accept; }
+            if (root.doc != "" && (e.text == Key.PageDown || e.text == Key.DownArrow || e.text == Key.PageUp || e.text == Key.UpArrow)) {
+                pagelist.viewport-y = clamp(pagelist.viewport-y + (e.text == Key.PageDown ? -0.9 * pagelist.height : e.text == Key.DownArrow ? -60px : e.text == Key.PageUp ? 0.9 * pagelist.height : 60px),
+                    min(0px, pagelist.height - pagelist.content-height), 0px);
+                return accept;
+            }
+            if (e.text == Key.LeftArrow && root.has-newer) { root.step(-1); return accept; }
+            if (e.text == Key.RightArrow && root.has-older) { root.step(1); return accept; }
             if (e.text == " " && root.is-video) { root.toggle-play(); root.controls = true; root.idle = 0ms; return accept; }
             return reject;
         }
@@ -63,12 +99,12 @@ export component ViewerWindow inherits Window {
         Rectangle {
             clip: true;
             Image {
-                source: root.picture;
+                source: root.frames.length > 1 ? root.frames[mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length)] : root.picture;
                 image-fit: contain;
                 width: parent.width * root.zoom;
-                height: parent.height * root.zoom;
+                height: root.room-h * root.zoom;
                 x: (parent.width - self.width) / 2 + root.pan-x;
-                y: (parent.height - self.height) / 2 + root.pan-y;
+                y: root.top + (root.room-h - self.height) / 2 + root.pan-y;
             }
         }
 
@@ -108,6 +144,50 @@ export component ViewerWindow inherits Window {
             }
         }
 
+        // a PDF's pages or a text, under the top bar
+        pagelist := HScroll {
+            visible: root.doc != "";
+            x: 0;
+            y: root.top;
+            width: parent.width;
+            height: parent.height - root.top;
+            background: #2a2e33;
+            content-height: root.doc == "text" ? root.text-height : root.doc-height;
+            changed viewport-y => { root.doc-moved(self.width, self.height, -self.viewport-y); }
+            changed width => { root.doc-moved(self.width, self.height, -self.viewport-y); }
+            changed height => { root.doc-moved(self.width, self.height, -self.viewport-y); }
+            for p in root.doc == "pdf" ? root.pages : []: Rectangle {
+                property <length> w: min(pagelist.width - 28px, 1000px);
+                x: (pagelist.width - self.width) / 2;
+                y: p.y;
+                width: w;
+                height: p.h;
+                background: white;
+                if p.has: Image { width: 100%; height: 100%; source: p.picture; image-fit: fill; }
+            }
+            if root.doc == "text": Rectangle {
+                x: (pagelist.width - self.width) / 2;
+                y: 14px;
+                width: min(pagelist.width - 28px, 1000px);
+                height: words.preferred-height;
+                background: white;
+                words := VerticalLayout {
+                    padding: 18px;
+                    for p in root.pages: Text { text: p.text; wrap: word-wrap; color: #333333; font-size: 13.5px; }
+                }
+                changed height => { root.text-height = self.height + 28px; }
+                init => { root.text-height = self.height + 28px; }
+            }
+        }
+        if root.doc == "pdf" && root.doc-pages > 0: Rectangle {
+            y: parent.height - 44px;
+            width: count.preferred-width + 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: #000000B8;
+            count := Text { text: root.doc-page + " of " + root.doc-pages; color: white; font-size: T.small; }
+        }
+
         // the controls fade 2.6 s after the last touch while the video plays
         Timer {
             interval: 200ms;
@@ -119,16 +199,17 @@ export component ViewerWindow inherits Window {
         }
 
         if root.is-video && !root.loading && root.error == "": Rectangle {
-            opacity: root.controls || !root.playing ? 1 : 0;
+            opacity: root.over ? 1 : 0;
             animate opacity { duration: 180ms; }
             ViewerButton {
+                y: root.top + (root.room-h - self.height) / 2;
                 size: 64px;
                 glyph: root.playing ? G.pause : G.play;
                 glyph-size: 30px;
                 clicked => { root.toggle-play(); root.controls = true; root.idle = 0ms; keys.focus(); }
             }
             Rectangle {
-                y: parent.height - self.height;
+                y: parent.height - self.height - root.bottom;
                 height: 52px;
                 background: @linear-gradient(180deg, #00000000 0%, #0000008C 100%);
                 HorizontalLayout {
@@ -187,11 +268,64 @@ export component ViewerWindow inherits Window {
             }
         }
 
-        ViewerButton {
+        Rectangle {
+            y: 0;
+            height: root.top;
+            background: root.is-video ? transparent : #00000080;
+            opacity: root.over ? 1 : 0;
+            animate opacity { duration: 180ms; }
+            ViewerButton { x: 12px; y: 11px; glyph: G.close; clicked => { root.close-viewer(); } }
+            VerticalLayout {
+                x: 66px;
+                width: parent.width - 66px - 116px;
+                alignment: center;
+                spacing: 1px;
+                Text { text: root.who; color: white; font-size: 14px; font-weight: 600; overflow: elide; }
+                if root.when != "": Text { text: root.when; color: #FFFFFFB0; font-size: T.small; overflow: elide; }
+            }
+            if root.when != "": ViewerButton { x: parent.width - 106px; y: 11px; glyph: G.bubble; clicked => { root.show-in-chat(); } }
+            ViewerButton { x: parent.width - 54px; y: 11px; glyph: G.save; glyph-size: 20px; clicked => { root.save(); } }
+        }
+        if root.has-newer && root.doc == "": ViewerButton {
             x: 12px;
-            y: 12px;
-            glyph: G.close;
-            clicked => { root.close-viewer(); }
+            y: root.top + (root.room-h - self.height) / 2;
+            glyph: G.left;
+            glyph-size: 26px;
+            opacity: root.over ? 1 : 0;
+            clicked => { root.step(-1); keys.focus(); }
+        }
+        if root.has-older && root.doc == "": ViewerButton {
+            x: parent.width - self.width - 12px;
+            y: root.top + (root.room-h - self.height) / 2;
+            glyph: G.right;
+            glyph-size: 26px;
+            opacity: root.over ? 1 : 0;
+            clicked => { root.step(1); keys.focus(); }
+        }
+        if root.strip.length > 1: Rectangle {
+            y: parent.height - root.bottom;
+            height: root.bottom;
+            background: #00000080;
+            clip: true;
+            opacity: root.over ? 1 : 0;
+            for c in root.strip: Rectangle {
+                x: parent.width / 2 - 23px + (c.item - root.current) * 50px;
+                y: 12px;
+                width: 46px;
+                height: 46px;
+                border-radius: 7px;
+                border-width: c.item == root.current ? 2px : 0px;
+                border-color: white;
+                MediaCell {
+                    x: c.item == root.current ? 3px : 0px;
+                    y: self.x;
+                    width: parent.width - 2 * self.x;
+                    height: self.width;
+                    opacity: c.item == root.current ? 1 : 0.6;
+                    c: { item: c.item, picture: c.picture, has: c.has, failed: c.failed, sealed: c.sealed, video: false, length: "" };
+                    clicked => { root.pick(c.item); keys.focus(); }
+                }
+            }
         }
     }
 

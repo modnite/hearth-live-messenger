@@ -3,7 +3,6 @@ package org.hearth.ember.ui.hearth.chat
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
-import org.hearth.ember.ui.hearth.drawerBed
 import org.hearth.ember.ui.hearth.drawerSheet
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -43,24 +42,24 @@ enum class AttachKind(val label: String, val icon: ImageVector) {
     }
 }
 
-/** The attach drawer's full height without the navigation bar; ChatSheetsShotTest checks that it still fits. */
+/** The attach drawer's full height; ChatSheetsShotTest checks that it still fits. */
 val AttachDrawerHeight = 356.dp
 
 @Immutable
 data class SendPreview(val hd: Boolean, val caption: String)
 
-/** The attach drawer, the same kind as the emoji, GIF and sticker drawer: docked under the message box, nothing dimmed. */
+/** The attach drawer, the same kind as the emoji, GIF and sticker drawer: it stands on the message box, over the chat. */
 @Composable
 fun AttachDrawer(
     preview: SendPreview, onPick: (AttachKind) -> Unit, onQuality: (Boolean) -> Unit, onCaption: (String) -> Unit, onDismiss: () -> Unit,
     modifier: Modifier = Modifier, maxHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Infinity,
-) {
     // The drawer follows the finger: drag it down to close it, let go early and it springs back.
-    val drag = rememberSheetDrag(onDismiss)
-    Box(modifier.fillMaxWidth().drawerBed().clipToBounds()) {
+    drag: SheetDrag = rememberSheetDrag(onDismiss),
+) {
+    Box(modifier.fillMaxWidth().clipToBounds()) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = maxHeight).sheetOffset(drag).drawerSheet()
-                .navigationBarsPadding().padding(start = 16.dp + sideEdges().first, end = 16.dp + sideEdges().second, top = 14.dp, bottom = 14.dp),
+                .padding(start = 16.dp + sideEdges().first, end = 16.dp + sideEdges().second, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(Modifier.fillMaxWidth().sheetHandle(drag), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -102,14 +101,14 @@ fun AttachDrawer(
     }
 }
 
-/** For renders: the conversation [behind], then the docked drawer under it. */
+/** For renders: the conversation [behind], and the drawer over its lower part. */
 @Composable
 fun AttachSheet(
     preview: SendPreview, onPick: (AttachKind) -> Unit, onQuality: (Boolean) -> Unit, onCaption: (String) -> Unit, onDismiss: () -> Unit,
     modifier: Modifier = Modifier, behind: @Composable () -> Unit,
 ) {
-    Column(modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) { behind() }
-        AttachDrawer(preview, onPick, onQuality, onCaption, onDismiss)
+    Box(modifier.fillMaxSize()) {
+        behind()
+        DrawerPlace(2, onDismiss) { _, drag -> AttachDrawer(preview, onPick, onQuality, onCaption, onDismiss, drag = drag) }
     }
 }

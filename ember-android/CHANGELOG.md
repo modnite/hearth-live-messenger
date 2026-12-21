@@ -2,6 +2,15 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Shared media is a browser: Photos and videos, Files and Voice, by month. Photos and videos open in one viewer (swipe, or tap in the strip along the bottom), PDFs and text files open in it too, and each can be saved or shown in the chat. Voice messages play in the list.
+- Encrypted photos and files open and save properly from the chat.
+- Your colour: an accent of your own from Appearance, with a Colour and a Strength slider or a colour code, previewed live (the same colours as the desktop app). A sheet on the phone, a card in DeX.
+- About names the server's version as such.
+- Drawers (emoji, GIFs, stickers, attach) grow up from the message box. The message box stays lit and in reach, and the chat stays still behind the drawer.
+- Emoji look the same in the picker, the message box and the chat, and the same as on the desktop: the app brings its own set (Noto) and no longer uses the phone's (Android 10 and later).
+- GIFs, stickers and emoji open and search faster: popular ones load ahead, and results already seen come back at once.
+
 ## 1.20.10 (21 Dec)
 - The app is about a third of its old size (43.6 MB down to 12.7 MB): unused code and pictures are left out, it is built for 64-bit phones only, and the call engine is stored compressed.
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.

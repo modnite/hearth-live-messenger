@@ -512,6 +512,22 @@ export component PillTab inherits Rectangle {
     }
 }
 
+// A tab in the sky header: the chosen one is a white pill with a pale edge, so it stands out on the blue.
+export component HeaderTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 26px;
+    min-width: l.preferred-width + 26px;
+    horizontal-stretch: 0;
+    border-radius: 13px;
+    background: on ? H.surface : ta.has-hover ? T.glow : transparent;
+    border-width: on ? 1px : 0;
+    border-color: H.input-line;
+    l := Text { text: root.text; font-family: T.font; font-size: T.body; font-weight: 600; color: on ? H.nav-on-text : H.section; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component HearthChip inherits Rectangle {
     in property <string> text;
     in property <bool> on;
@@ -893,6 +909,10 @@ export component Picture inherits Image {
     in property <image> still;
     in property <[image]> frames;
     in property <int> frame-ms: 100;
-    source: root.frames.length > 1 ? root.frames[mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length)] : root.still;
+    // the clock ticks for every picture, but one is only drawn again when its frame has changed
+    property <int> due: root.frames.length > 1 ? mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length) : 0;
+    property <int> frame: 0;
+    changed due => { self.frame = self.due; }
+    source: root.frames.length > 1 ? root.frames[min(root.frame, root.frames.length - 1)] : root.still;
 }
 

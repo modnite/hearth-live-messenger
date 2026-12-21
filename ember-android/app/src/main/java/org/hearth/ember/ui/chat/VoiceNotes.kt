@@ -163,9 +163,12 @@ fun RecordingBar(recorder: VoiceRecorder, onCancel: () -> Unit, onSend: () -> Un
     }
 }
 
-/** One voice message in a chat: play/pause, a scrubber, the length, and a speed button. Only one plays at a time. */
+/**
+ * One voice message in a chat: play/pause, a scrubber, the length, and a speed button. Only one plays at a time. In the list of what
+ * was shared it takes the whole width, and [from] (who and when) stands beside the length.
+ */
 @Composable
-fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean) {
+fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = null) {
     val context = LocalContext.current
     val app = context.ember
     val textColor = if (mine) H.OutText else H.Text
@@ -237,7 +240,7 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean) {
     }
 
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    Row(Modifier.padding(vertical = 2.dp).widthIn(min = 220.dp, max = 320.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(if (from != null) Modifier.fillMaxWidth() else Modifier.padding(vertical = 2.dp).widthIn(min = 220.dp, max = 320.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(38.dp).clip(CircleShape).background(ink).hearthClick({ toggle(scope) }),
             contentAlignment = Alignment.Center,
@@ -269,10 +272,13 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean) {
                         .clip(CircleShape).background(ink),
                 )
             }
-            Text(
-                if (error) "Could not play" else if (duration > 0) callTimer(position.toLong()) + " / " + callTimer(duration.toLong()) else if (guessMs > 0) callTimer(guessMs) else "Voice message",
-                style = H.tiny.copy(color = textColor.copy(alpha = 0.7f)),
-            )
+            Row(Modifier.fillMaxWidth()) {
+                if (from != null) Text(from, style = H.small, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(
+                    if (error) "Could not play" else if (duration > 0) callTimer(position.toLong()) + " / " + callTimer(duration.toLong()) else if (guessMs > 0) callTimer(guessMs) else "Voice message",
+                    style = H.tiny.copy(color = textColor.copy(alpha = 0.7f)),
+                )
+            }
         }
         Text(
             (if (speed == 1f) "1" else speed.toString().removeSuffix(".0")) + "×", style = H.bold.copy(fontSize = 12.sp, color = if (mine) textColor else H.Accent),
