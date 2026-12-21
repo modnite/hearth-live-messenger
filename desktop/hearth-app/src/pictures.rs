@@ -12,9 +12,14 @@ pub struct Decoded {
     pub frame_ms: i32,
 }
 
-/// Animations are kept small: at most this many pixels across all frames (about 48 MB of RGBA).
-const ANIM_PIXEL_BUDGET: u64 = 12_000_000;
+/// Animations are kept small. Frames are decoded one at a time and shrunk at once (never all of them at full size),
+/// at most `ANIM_MAX_FRAMES` are kept (every n-th one, each shown longer), and one animation stays within
+/// `ANIM_PIXEL_BUDGET` pixels (about 4 MB of RGBA). `Pictures` also caps all animations together.
+const ANIM_PIXEL_BUDGET: u64 = 1_000_000;
+const ANIM_MAX_FRAMES: usize = 32;
 const ANIM_MAX_SIDE: u32 = 320;
+/// A canvas bigger than this is not played (one full frame of it is 16 MB); its first frame shows still.
+const ANIM_MAX_CANVAS: u64 = 4_000_000;
 
 fn to_buffer(img: &image::RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
     let (w, h) = img.dimensions();
@@ -22,39 +27,58 @@ fn to_buffer(img: &image::RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
 }
 
 fn animation(bytes: &[u8], max_side: u32) -> Option<(Vec<SharedPixelBuffer<Rgba8Pixel>>, i32)> {
-    use image::AnimationDecoder;
+    use image::{AnimationDecoder, ImageDecoder};
     let cur = std::io::Cursor::new(bytes);
-    let frames: Vec<image::Frame> = match image::guess_format(bytes).ok()? {
-        image::ImageFormat::Gif => image::codecs::gif::GifDecoder::new(cur).ok()?.into_frames().take(400).filter_map(|f| f.ok()).collect(),
+    let (frames, (w0, h0)): (Box<dyn Iterator<Item = image::ImageResult<image::Frame>> + '_>, (u32, u32)) = match image::guess_format(bytes).ok()? {
+        image::ImageFormat::Gif => {
+            let d = image::codecs::gif::GifDecoder::new(cur).ok()?;
+            let dims = d.dimensions();
+            (Box::new(d.into_frames()), dims)
+        }
         image::ImageFormat::WebP => {
             let d = image::codecs::webp::WebPDecoder::new(cur).ok()?;
             if !d.has_animation() {
                 return None;
             }
-            d.into_frames().take(400).filter_map(|f| f.ok()).collect()
+            let dims = d.dimensions();
+            (Box::new(d.into_frames()), dims)
         }
         _ => return None,
     };
-    if frames.len() < 2 {
+    if w0 as u64 * h0 as u64 > ANIM_MAX_CANVAS {
         return None;
     }
-    let total_ms: u64 = frames.iter().map(|f| { let (n, d) = f.delay().numer_denom_ms(); (n as u64 / d.max(1) as u64).max(20) }).sum();
-    let frame_ms = (total_ms / frames.len() as u64).clamp(20, 1000) as i32;
-    let side = max_side.min(ANIM_MAX_SIDE);
-    let (w0, h0) = frames[0].buffer().dimensions();
-    let scale = (side as f32 / w0.max(h0).max(1) as f32).min(1.0);
+    // the size every kept frame is shrunk to: the tile's side, and small enough for the budget
+    let per_frame = (ANIM_PIXEL_BUDGET / ANIM_MAX_FRAMES as u64) as f32;
+    let fit = (per_frame / (w0.max(1) as f32 * h0.max(1) as f32)).sqrt();
+    let scale = (max_side.min(ANIM_MAX_SIDE) as f32 / w0.max(h0).max(1) as f32).min(fit).min(1.0);
     let (w, h) = (((w0 as f32 * scale) as u32).max(1), ((h0 as f32 * scale) as u32).max(1));
-    // too many frames for the budget: keep every n-th one and show each one longer
-    let step = (((frames.len() as u64 * w as u64 * h as u64) / ANIM_PIXEL_BUDGET) + 1) as usize;
-    let out: Vec<_> = frames
-        .into_iter()
-        .step_by(step)
-        .map(|f| {
-            let b = f.into_buffer();
-            if scale < 1.0 { to_buffer(&image::imageops::resize(&b, w, h, image::imageops::FilterType::Triangle)) } else { to_buffer(&b) }
-        })
-        .collect();
-    Some((out, frame_ms * step as i32))
+    let mut kept: Vec<(usize, SharedPixelBuffer<Rgba8Pixel>)> = Vec::new();
+    let mut stride = 1usize;
+    let mut total_ms: u64 = 0;
+    let mut count = 0usize;
+    for (i, f) in frames.take(400).enumerate() {
+        let Ok(f) = f else { break };
+        let (n, d) = f.delay().numer_denom_ms();
+        total_ms += (n as u64 / d.max(1) as u64).max(20);
+        count += 1;
+        if i % stride != 0 {
+            continue;
+        }
+        let b = f.into_buffer();
+        let small = if scale < 1.0 { to_buffer(&image::imageops::resize(&b, w, h, image::imageops::FilterType::Triangle)) } else { to_buffer(&b) };
+        drop(b);
+        kept.push((i, small));
+        if kept.len() > ANIM_MAX_FRAMES {
+            stride *= 2;
+            kept.retain(|(j, _)| j % stride == 0);
+        }
+    }
+    if count < 2 || kept.len() < 2 {
+        return None;
+    }
+    let frame_ms = (total_ms / kept.len() as u64).clamp(20, 2000) as i32;
+    Some((kept.into_iter().map(|(_, b)| b).collect(), frame_ms))
 }
 
 pub fn decode(bytes: &[u8], max_side: u32) -> Option<Decoded> {
@@ -70,10 +94,18 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Option<Decoded> {
     Some(Decoded { buffer: to_buffer(&img.to_rgba8()), frames: vec![], frame_ms: 0 })
 }
 
+/// All animations together stay under this many bytes; the oldest stop playing (their first frame stays).
+const ANIMS_MAX_BYTES: usize = 128 << 20;
+
+/// Pictures decode two at a time, so a page of GIFs cannot take every core and all the memory at once.
+static DECODES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 #[derive(Default)]
 pub struct Pictures {
     map: RefCell<HashMap<String, Option<(Image, f32)>>>,
     anims: RefCell<HashMap<String, (slint::ModelRc<Image>, i32)>>,
+    /// animation keys, oldest first, with their size in bytes
+    anim_order: RefCell<std::collections::VecDeque<(String, usize)>>,
     /// pictures that could not be fetched or read (a GIF host turned us away, sent a page instead, or something too big)
     failed: RefCell<std::collections::HashSet<String>>,
 }
@@ -95,7 +127,10 @@ impl Pictures {
         let key = key.to_string();
         tokio::spawn(async move {
             let decoded = match fut.await {
-                Some(bytes) => tokio::task::spawn_blocking(move || decode(&bytes, max_side)).await.ok().flatten(),
+                Some(bytes) => {
+                    let _turn = DECODES.acquire().await.ok();
+                    tokio::task::spawn_blocking(move || decode(&bytes, max_side)).await.ok().flatten()
+                }
                 None => None,
             };
             let Some(d) = decoded else {
@@ -109,8 +144,10 @@ impl Pictures {
                 crate::app::ui(move |app| {
                     let aspect = d.buffer.width() as f32 / d.buffer.height().max(1) as f32;
                     if !d.frames.is_empty() {
+                        let bytes: usize = d.frames.iter().map(|f| f.width() as usize * f.height() as usize * 4).sum();
                         let frames: Vec<Image> = d.frames.into_iter().map(Image::from_rgba8).collect();
                         app.pictures.anims.borrow_mut().insert(key.clone(), (slint::ModelRc::new(slint::VecModel::from(frames)), d.frame_ms));
+                        app.pictures.keep_anims_small(&key, bytes);
                     }
                     app.pictures.map.borrow_mut().insert(key, Some((Image::from_rgba8(d.buffer), aspect)));
                     app.pictures_changed();
@@ -118,6 +155,18 @@ impl Pictures {
             }
         });
         None
+    }
+
+    fn keep_anims_small(&self, key: &str, bytes: usize) {
+        let mut order = self.anim_order.borrow_mut();
+        order.push_back((key.to_string(), bytes));
+        let mut total: usize = order.iter().map(|(_, b)| b).sum();
+        while total > ANIMS_MAX_BYTES && order.len() > 1 {
+            if let Some((old, b)) = order.pop_front() {
+                self.anims.borrow_mut().remove(&old);
+                total -= b;
+            }
+        }
     }
 
     /// The frames of an animated picture and the time per frame; an empty list for a still one.
@@ -137,6 +186,7 @@ impl Pictures {
     pub fn clear(&self) {
         self.map.borrow_mut().clear();
         self.anims.borrow_mut().clear();
+        self.anim_order.borrow_mut().clear();
         self.failed.borrow_mut().clear();
     }
 }
