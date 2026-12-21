@@ -12,6 +12,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        // The app is in English: leave out the libraries' translations.
+        resourceConfigurations += listOf("en")
         applicationId = "org.hearth.ember"
         minSdk = 26
         targetSdk = 35
@@ -35,16 +37,23 @@ android {
     }
     packaging {
         // BouncyCastle, JSch and others each ship the same OSGi manifest; one copy is enough.
-        resources.excludes += setOf("META-INF/versions/*/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
+        resources.excludes += setOf("META-INF/versions/*/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*",
+            // BouncyCastle's post-quantum tables: the app only uses its Argon2.
+            "org/bouncycastle/pqc/**")
+        // The call engine's library is stored compressed: a much smaller download, unpacked once at install.
+        jniLibs.useLegacyPackaging = true
     }
 
     buildTypes {
         // A debug build installs next to the real app (own name, own data) so testing never touches the app that is in daily use.
         debug { applicationIdSuffix = ".debug"; versionNameSuffix = "-debug" }
         release {
-            isMinifyEnabled = false
-            // Phones only: no x86 libraries, which roughly halves the size of the app.
-            ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
+            // Small app: R8 drops unused code (most of the extended icon set, unused library parts) and unused resources.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // 64-bit phones only (every phone sold since about 2017): no x86 or old 32-bit libraries.
+            ndk { abiFilters += setOf("arm64-v8a") }
             // Without a release key the build is signed with the debug key so it installs and updates in place on the owner's phone.
             signingConfig = if (keystoreFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
