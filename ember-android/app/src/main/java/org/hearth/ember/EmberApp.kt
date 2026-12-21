@@ -21,7 +21,7 @@ import org.hearth.ember.ui.Prefs
 import java.util.concurrent.TimeUnit
 
 /** Builds the app's long-lived parts once. There is no dependency-injection framework: there are only a handful of them. */
-class EmberApp : Application(), ImageLoaderFactory {
+open class EmberApp : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     lateinit var store: SessionStore
     lateinit var client: OkHttpClient

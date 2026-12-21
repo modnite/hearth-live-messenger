@@ -188,7 +188,7 @@ fun HearthBackupPage(nav: NavHostController) {
         activity = if (backingUp) activity?.text.orEmpty() else progress ?: activity?.text,
         progress = if (backingUp) activity?.fraction else null,
         canCancel = backingUp,
-        encryption = encryptionLine(app.e2ee.latestKeyId, e2ee),
+        encryption = encryptionLine(app.e2ee.latestKeyId, e2ee), syncOn = settings.syncOn,
     )
 
     BackupSettingsView(
@@ -223,6 +223,7 @@ fun HearthBackupPage(nav: NavHostController) {
         onBackUpNow = {
             if (settings.destinations.isEmpty()) say("Add a place to keep backups first.") else if (!busy) backUpNow()
         },
+        onSync = { on -> settings.syncOn = on; if (on) app.backup.sync.daily() },
         onCancelBackup = { BackupScheduler.cancel(context) },
         status = org.hearth.ember.ui.settings.BackupStatus.of(settings.destinations, settings.lastRuns, activity, settings.nextAt, settings.schedule != Schedule.Off, BackupScheduler.exactAllowed(context)),
         onAllowExact = {

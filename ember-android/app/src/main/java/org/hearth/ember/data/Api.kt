@@ -413,6 +413,10 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
 
     suspend fun e2eeDevices(): List<DeviceDto> = get<DevicesResponse>("/api/e2ee/devices").devices
 
+    /** The group keys the server holds for one of this person's own devices (it refuses anyone else's). */
+    suspend fun e2eeWraps(deviceId: String): List<WrapDto> =
+        get<WrapsResponse>("/api/e2ee/wraps?deviceId=" + java.net.URLEncoder.encode(deviceId, "UTF-8")).wraps
+
     suspend fun e2eeWrap(sender: String, recipient: String, keyId: String, wrapped: WrapDto) {
         send(
             "POST", "/api/e2ee/wrap",

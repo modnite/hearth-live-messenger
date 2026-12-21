@@ -100,6 +100,7 @@ pub mod api;
 pub mod backoff;
 pub mod backup;
 pub mod backup_service;
+pub mod backup_sync;
 pub mod backup_targets;
 pub mod e2ee;
 pub mod error;

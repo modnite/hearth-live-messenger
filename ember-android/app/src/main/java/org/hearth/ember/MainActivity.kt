@@ -244,6 +244,7 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
                 app.repo.onForeground()
                 // A scheduled backup Android did not run (phone off, no network, battery low) starts now.
                 org.hearth.ember.data.BackupScheduler.catchUp(app)
+                app.backup.sync.daily()
             }
         }
         lifecycle.addObserver(observer)

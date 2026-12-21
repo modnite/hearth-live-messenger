@@ -71,11 +71,13 @@ pub struct App {
     idle_watch: RefCell<Option<crate::idle::IdleWatch>>,
     idle_sent: Cell<Option<bool>>,
     idle_timer: slint::Timer,
+    pub backup: crate::backup::Backup,
 }
 
 pub fn run() -> anyhow::Result<()> {
     let main = MainWindow::new()?;
     crate::startup::mark("window built");
+    crate::backup::note_install();
     let prefs = Prefs::load();
     crate::sounds::set_prefs(prefs.chat_sounds, prefs.sounds);
     let rows_model = Rc::new(VecModel::<ListRow>::default());
@@ -99,6 +101,7 @@ pub fn run() -> anyhow::Result<()> {
         list_typing: RefCell::new(HashMap::new()),
         idle_watch: RefCell::new(None),
         idle_sent: Cell::new(None),
+        backup: Default::default(),
         idle_timer: slint::Timer::default(),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
@@ -276,6 +279,10 @@ impl App {
         });
         cb!(on_footer_clicked, |app| app.reconnect());
         cb!(on_dialog_done, |app, key| app.dialog_done(&key));
+        cb!(on_dialog_cancelled, |app, key| if key == crate::backup::KEY {
+            app.main.global::<MainState>().set_dialog_open(true);
+            crate::backup::answered(&app, false);
+        });
         cb!(on_dialog_check, |app, i, v| {
             let s = app.main.global::<MainState>();
             let m = s.get_dialog_checks();
@@ -349,7 +356,7 @@ impl App {
                     } else {
                         account.forget_remembered_device().await;
                     }
-                    ui(move |app| app.signed_in(account))
+                    ui(move |app| app.signed_in(account, None))
                 }
                 AutoSignInStatus::Failed => {
                     let msg = r.error.map(|e| friendly(&e)).unwrap_or_else(|| "The server did not answer.".into());
@@ -389,7 +396,7 @@ impl App {
             };
             let r = account.try_auto_sign_in().await;
             match r.status {
-                AutoSignInStatus::SignedIn => ui(move |app| app.signed_in(account)),
+                AutoSignInStatus::SignedIn => ui(move |app| app.signed_in(account, None)),
                 AutoSignInStatus::Skipped => ui(|app| app.main.global::<MainState>().set_signing_in(false)),
                 AutoSignInStatus::Expired => ui(|app| app.sign_in_failed("Sign in again, please.".into())),
                 AutoSignInStatus::Failed => {
@@ -444,7 +451,7 @@ impl App {
             };
             let code = if code.trim().is_empty() { None } else { Some(code.trim().to_string()) };
             match account.sign_in(&user, &pass, code.as_deref(), remember).await {
-                Ok(_) => ui(move |app| app.signed_in(account)),
+                Ok(_) => ui(move |app| app.signed_in(account, Some(pass))),
                 Err(e) if e.needs_two_factor() => ui(|app| {
                     let s = app.main.global::<MainState>();
                     s.set_signing_in(false);
@@ -464,7 +471,8 @@ impl App {
         s.set_sign_in_error(msg.into());
     }
 
-    fn signed_in(self: &Rc<Self>, account: Arc<Account>) {
+    /// `password`: what was typed to sign in, or `None` when this computer was remembered.
+    fn signed_in(self: &Rc<Self>, account: Arc<Account>, password: Option<String>) {
         let s = self.main.global::<MainState>();
         let status = s.get_sign_in_as().to_string();
         *self.account.borrow_mut() = Some(account.clone());
@@ -500,6 +508,7 @@ impl App {
                 }
             }
         });
+        crate::backup::start(self, &account, account.server_url(), password);
         let acc = account.clone();
         tokio::spawn(async move {
             if let Err(e) = acc.session().start().await {
@@ -551,6 +560,7 @@ impl App {
             let _ = o.win.hide();
         }
         self.events_gen.set(self.events_gen.get() + 1);
+        self.backup.stop();
         if let Some(acc) = self.account.borrow_mut().take() {
             tokio::spawn(async move { acc.sign_out().await });
         }
@@ -1440,6 +1450,7 @@ impl App {
         s.set_dialog_body(body.into());
         s.set_dialog_hint(hint.into());
         s.set_dialog_text(text.into());
+        s.set_dialog_secret(false);
         s.set_dialog_hint2(SharedString::new());
         s.set_dialog_text2(SharedString::new());
         s.set_dialog_confirm(confirm.into());
@@ -1494,6 +1505,10 @@ impl App {
         let text = s.get_dialog_text().trim().to_string();
         if key == crate::updater::KEY {
             crate::updater::install(self);
+            return;
+        }
+        if key == crate::backup::KEY {
+            crate::backup::answered(self, true);
             return;
         }
         let Some(session) = self.session() else {

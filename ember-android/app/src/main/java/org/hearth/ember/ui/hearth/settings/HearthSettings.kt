@@ -560,7 +560,7 @@ private fun AccountBinder(nav: NavHostController) {
                         runCatching { app.repo.changePassword(current, newPassword) }
                             .onSuccess {
                                 // Backups carry the key under the account password, so the key is put under the new one.
-                                app.scope.launch(Dispatchers.Default) { runCatching { app.backup.adoptPassword(newPassword, false) } }
+                                app.scope.launch(Dispatchers.Default) { runCatching { app.backup.sync.passwordChanged(newPassword) } }
                                 passNote = true to "Password changed."
                                 current = ""; next = ""; again = ""
                             }

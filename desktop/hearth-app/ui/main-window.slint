@@ -50,6 +50,7 @@ export global MainState {
     in-out property <string> dialog-body;
     in-out property <string> dialog-hint;          // field label; empty = no field
     in-out property <string> dialog-text;
+    in-out property <bool> dialog-secret: false;   // the field holds a password
     in-out property <string> dialog-hint2;         // second field (new group)
     in-out property <string> dialog-text2;
     in-out property <string> dialog-confirm: "OK";
@@ -60,6 +61,7 @@ export global MainState {
     in-out property <string> dialog-error;
     in-out property <[CheckRow]> dialog-checks;
     callback dialog-done(string);   // key
+    callback dialog-cancelled(string);   // key; the cancel button itself, not Escape or a click outside
     callback dialog-check(int, bool);
     in-out property <bool> signed-in: false;
     in-out property <bool> signing-in: false;
@@ -813,6 +815,7 @@ export component MainWindow inherits Window {
             if MainState.dialog-progress > -1.5: HearthProgress { progress: MainState.dialog-progress; }
             if MainState.dialog-hint != "": f1 := HearthField {
                 hint: MainState.dialog-hint;
+                password: MainState.dialog-secret;
                 text <=> MainState.dialog-text;
                 enabled: !MainState.dialog-busy;
                 init => { self.focus-input(); }
@@ -844,7 +847,7 @@ export component MainWindow inherits Window {
                 if MainState.dialog-confirm != "": PillButton {
                     text: MainState.dialog-cancel;
                     enabled: !MainState.dialog-busy;
-                    clicked => { MainState.dialog-open = false; }
+                    clicked => { MainState.dialog-open = false; MainState.dialog-cancelled(MainState.dialog-key); }
                 }
                 if MainState.dialog-progress < -1.5: PillButton {
                     text: MainState.dialog-confirm == "" ? "Close" : MainState.dialog-confirm;

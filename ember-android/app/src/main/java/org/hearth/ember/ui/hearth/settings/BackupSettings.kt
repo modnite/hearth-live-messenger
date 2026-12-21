@@ -51,7 +51,7 @@ data class BackupState(
     val scheduleOn: Boolean, val scheduleValue: String, val chatHistory: Boolean, val media: Boolean, val keepLast: Int, val keyCipher: String,
     val places: List<PlaceItem> = emptyList(), val serverAdded: Boolean = false,
     val backUpNowValue: String? = null, val activity: String? = null, val progress: Float? = null, val canCancel: Boolean = false,
-    val encryption: String? = null,
+    val encryption: String? = null, val syncOn: Boolean = true,
 )
 
 /** A place backups already go to, with how the last backup there went. */
@@ -65,7 +65,7 @@ fun BackupSettingsView(
     onSchedule: (Boolean) -> Unit, onScheduleEdit: () -> Unit, onChatHistory: (Boolean) -> Unit, onMedia: (Boolean) -> Unit,
     onKeepLast: () -> Unit, onKey: () -> Unit, onRestore: () -> Unit,
     onPlace: (Int) -> Unit = {}, onBackUpNow: (() -> Unit)? = null, onCancelBackup: () -> Unit = {}, onEncryption: () -> Unit = {},
-    status: org.hearth.ember.ui.settings.BackupStatus? = null, onAllowExact: () -> Unit = {},
+    status: org.hearth.ember.ui.settings.BackupStatus? = null, onAllowExact: () -> Unit = {}, onSync: (Boolean) -> Unit = {},
 ) {
     SettingsPage("Backup and encryption", onBack) {
         if (status != null) BackupStatusBlock(status, onAllowExact)
@@ -83,6 +83,7 @@ fun BackupSettingsView(
             }
             Text("${state.usedMb} MB used · files up to ${state.fileMaxMb} MB", style = H.small)
         }
+        SwitchRow("Keep in sync with my other devices", state.syncOn, onSync)
         CapsTitle("Places")
         state.places.forEachIndexed { i, p -> SettingRow(p.label, p.status, onClick = { onPlace(i) }) }
         if (!state.serverAdded) SettingRow("This server", onClick = onThisServer)
