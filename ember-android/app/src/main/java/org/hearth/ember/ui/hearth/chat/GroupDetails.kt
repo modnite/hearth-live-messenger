@@ -11,6 +11,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,6 +26,8 @@ import org.hearth.ember.ui.hearth.home.PictureFill
 data class GroupMember(
     val id: String, val name: String, val status: String, val picture: Picture, val online: Boolean,
     val maker: Boolean = false, val canMakeMaker: Boolean = false, val canRemove: Boolean = false,
+    /** Where an online member sits: Available, then Busy, then Away. */
+    val rank: Int = 0,
 )
 
 @Immutable
@@ -63,11 +67,22 @@ fun GroupDetailsView(
             }
             if (!g.dm) {
             CapsTitle("${g.members.size} members", Modifier.padding(top = 0.dp))
-            g.members.forEach { m ->
+            @Composable
+            fun member(m: GroupMember) {
                 PersonRow(if (m.maker) "${m.name} · maker" else m.name, m.status, m.picture, m.online) {
                     if (m.canMakeMaker) Text("Make maker", style = H.body.copy(fontSize = 12.sp, color = H.Typing), modifier = Modifier.clickable { onMakeMaker(m) })
                     if (m.canRemove) Text("Remove", style = H.body.copy(fontSize = 12.sp, color = H.Danger), modifier = Modifier.padding(start = 0.dp).clickable { onRemove(m) })
                 }
+            }
+            // Online people first (Available, Busy, Away), with no heading; offline people under a foldable Offline line, like the contact list.
+            // The fold is one choice for every group.
+            val online = g.members.filter { it.online }.sortedBy { it.rank }
+            val offline = g.members.filter { !it.online }
+            online.forEach { member(it) }
+            if (offline.isNotEmpty()) {
+                var folded by rememberOfflineFold()
+                SectionTitle("Offline", "(${offline.size})", folded = folded, onToggle = { folded = !folded })
+                if (!folded) offline.forEach { member(it) }
             }
             Text(
                 "＋ Add people (your contacts)", style = H.bold.copy(color = H.Accent),
@@ -84,5 +99,18 @@ fun GroupDetailsView(
             else SettingRow("Leave group", danger = true, onClick = onLeave)
             if (error != null) Text(error, style = H.small.copy(color = H.Danger), modifier = Modifier.padding(16.dp))
         }
+    }
+}
+
+/** Whether group member lists keep their Offline section folded; remembered on this device for all groups. */
+@Composable
+private fun rememberOfflineFold(): androidx.compose.runtime.MutableState<Boolean> {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = androidx.compose.runtime.remember(ctx) { runCatching { ctx.getSharedPreferences("hearth_ui", android.content.Context.MODE_PRIVATE) }.getOrNull() }
+    val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(prefs?.getBoolean("group_offline_folded", false) ?: false) }
+    return object : androidx.compose.runtime.MutableState<Boolean> by state {
+        override var value: Boolean
+            get() = state.value
+            set(v) { state.value = v; prefs?.edit()?.putBoolean("group_offline_folded", v)?.apply() }
     }
 }
