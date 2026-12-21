@@ -450,7 +450,7 @@ impl Options {
             "two-step" => {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move {
-                    let r = api.two_step().await.map(|st| format!("{:?}", st)).map_err(|e| friendly(&e));
+                    let r = api.two_step().await.map(|st| st.summary()).map_err(|e| friendly(&e));
                     cb(r);
                 });
             }
@@ -460,7 +460,7 @@ impl Options {
             }
             "friend-code" => {
                 let cb = self.busy_then(|_, _| {});
-                tokio::spawn(async move { cb(api.friend_code().await.map(|c| format!("{:?}", c)).map_err(|e| friendly(&e))) });
+                tokio::spawn(async move { cb(api.friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
             }
             "invite" => {
                 let cb = self.busy_then(|_, _| {});
