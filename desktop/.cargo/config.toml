@@ -1,3 +1,5 @@
 # libwebrtc (LiveKit) is built against the static MSVC runtime; the whole app has to match.
+# libwebrtc also carries its own copy of openh264's deblocking code (deblocking_common), which the openh264 crate
+# compiles too. Older MSVC linkers (nigg10's 14.44) refuse the duplicate; the copies are the same code, so keep one.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/FORCE:MULTIPLE"]
