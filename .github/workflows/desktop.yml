@@ -1,11 +1,9 @@
 name: Desktop app (Rust)
 
+# Releases are built on che's machines (desktop/tools/build: Windows on nigg10, Linux on cdsrv); this stays as a
+# manual fallback.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "desktop/**"
-      - ".github/workflows/desktop.yml"
 
 jobs:
   windows:
