@@ -438,8 +438,7 @@ impl App {
 
     /// The tray's Open: bring the contact list back.
     pub fn show_main(&self) {
-        let _ = self.main.show();
-        self.main.window().set_minimized(false);
+        crate::front::raise(self.main.window());
     }
 
     pub fn tray_status(self: &Rc<Self>, st: &str) {
@@ -1232,8 +1231,7 @@ impl App {
     /// Opens (or brings forward) the conversation window for a room.
     pub fn open_room(self: &Rc<Self>, room_id: &str) -> Option<Rc<Conv>> {
         if let Some(c) = self.convs.borrow().get(room_id).cloned() {
-            let _ = c.win.show();
-            c.win.window().set_minimized(false);
+            crate::front::raise(c.win.window());
             return Some(c);
         }
         let c = Conv::open(self, room_id).ok()?;

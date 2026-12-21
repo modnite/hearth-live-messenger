@@ -212,7 +212,7 @@ pub fn offer(app: &Rc<App>, force: bool) {
     let Some(r) = AVAILABLE.lock().clone() else { return };
     let s = app.main.global::<MainState>();
     if s.get_dialog_open() && s.get_dialog_key() == KEY {
-        let _ = app.main.show();
+        app.show_main();
         return;
     }
     {
@@ -225,6 +225,9 @@ pub fn offer(app: &Rc<App>, force: bool) {
     }
     app.prompt(KEY, &format!("Hearth {} is available", r.version), &body(&r), "", "", "Update");
     s.set_dialog_cancel("Later".into());
+    if force {
+        app.show_main();
+    }
 }
 
 /// The popup's text: the release notes and the download's size, as on Android.

@@ -580,7 +580,7 @@ impl CallCtl {
 pub fn start(app: &Rc<App>, room_id: &str) {
     if let Some(c) = app.call.borrow().clone() {
         if c.room_id == room_id {
-            let _ = c.win.show();
+            crate::front::raise(c.win.window());
             return;
         }
         // one call at a time: leave the other one first

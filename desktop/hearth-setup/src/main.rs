@@ -177,6 +177,7 @@ fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
     if c.folder.is_empty() {
         anyhow::bail!("Pick a folder to install into.");
     }
+    sys::close_running();
     pace(0.05);
     let files = unpack()?;
     pace(0.3);
@@ -233,6 +234,7 @@ mod sys {
     }
     pub fn launch(_folder: &str) {}
     pub fn wait_for(_pid: u32) {}
+    pub fn close_running() {}
     pub fn uninstall() -> anyhow::Result<()> {
         Ok(())
     }
@@ -327,15 +329,63 @@ mod sys {
         Ok(())
     }
 
+    /// Hearth's app id (the app sets the same on its windows): a shortcut that carries it shares the taskbar
+    /// button with the running app, so clicking the pinned icon brings Hearth forward instead of a second button.
+    const AUMID: &str = "Hearth.LiveMessenger";
+
     fn link(target: &Path, at: &Path) -> anyhow::Result<()> {
+        use windows::core::{Interface, HSTRING};
+        use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+        use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
         if let Some(p) = at.parent() {
             std::fs::create_dir_all(p)?;
         }
-        let mut l = mslnk::ShellLink::new(target)?;
-        l.set_working_dir(target.parent().map(|p| p.to_string_lossy().into_owned()));
-        l.set_icon_location(Some(target.to_string_lossy().into_owned()));
-        l.create_lnk(at)?;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            sl.SetPath(&HSTRING::from(target.as_os_str()))?;
+            if let Some(dir) = target.parent() {
+                sl.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+            }
+            sl.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
+            let ps: IPropertyStore = sl.cast()?;
+            ps.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(AUMID))?;
+            ps.Commit()?;
+            let pf: IPersistFile = sl.cast()?;
+            pf.Save(&HSTRING::from(at.as_os_str()), true)?;
+        }
         Ok(())
+    }
+
+    /// A Hearth icon already pinned to the taskbar (pinned before shortcuts carried the app id): give it the id too.
+    fn fix_pinned(exe: &Path) {
+        let Some(dir) = dirs::data_dir().map(|d| d.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")) else { return };
+        for name in [LINK, "Hearth.lnk"] {
+            let p = dir.join(name);
+            // only our own pin: the older Windows client's pin can have the same name
+            if p.exists() && link_target(&p).is_some_and(|t| t.eq_ignore_ascii_case(&exe.to_string_lossy())) {
+                let _ = link(exe, &p);
+            }
+        }
+    }
+
+    fn link_target(at: &Path) -> Option<String> {
+        use windows::core::{Interface, HSTRING};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let pf: IPersistFile = sl.cast().ok()?;
+            pf.Load(&HSTRING::from(at.as_os_str()), STGM_READ).ok()?;
+            let mut buf = [0u16; 1024];
+            sl.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+            let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+            Some(String::from_utf16_lossy(&buf[..n]))
+        }
     }
 
     pub fn register(c: &Choice, size: u64) -> anyhow::Result<()> {
@@ -347,6 +397,7 @@ mod sys {
         if let Some(sm) = start_menu() {
             let _ = link(&exe, &sm.join(LINK));
         }
+        fix_pinned(&exe);
         // desktop shortcut: don't overwrite one that isn't ours (the older Windows client uses the same name)
         let mut desktop_link = String::new();
         if let Some(desk) = dirs::desktop_dir() {
@@ -388,6 +439,44 @@ mod sys {
         Ok(())
     }
 
+    /// Only one Hearth runs, and its files can't be replaced while it does: ask it to quit (it leaves a call
+    /// cleanly), and end it if it is still there after five seconds. Only hearth-app.exe: the older Windows client's
+    /// exe can share the launcher's name.
+    pub fn close_running() {
+        use std::io::{BufRead, BufReader, Write};
+        let running = || {
+            std::process::Command::new("tasklist")
+                .args(["/FI", "IMAGENAME eq hearth-app.exe", "/NH"])
+                .creation_flags(0x0800_0000)
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("hearth-app.exe"))
+                .unwrap_or(false)
+        };
+        if !running() {
+            return;
+        }
+        let port = dirs::data_dir()
+            .map(|d| d.join("Hearth Live Messenger").join("data").join("instance.port"))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| s.trim().parse::<u16>().ok());
+        if let Some(port) = port {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            if let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
+                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = s.write_all(b"quit\n");
+                let _ = BufReader::new(&s).read_line(&mut String::new());
+            }
+        }
+        let start = Instant::now();
+        while running() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if running() {
+            let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/IM", "hearth-app.exe"]).creation_flags(0x0800_0000).status();
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
     /// Wait (at most 20 s) for the app that started the update to close.
     pub fn wait_for(pid: u32) {
         use windows_sys::Win32::Foundation::CloseHandle;
@@ -410,6 +499,7 @@ mod sys {
         let Ok(key) = hkcu().open_subkey(KEY) else { return Ok(()) };
         let folder: String = key.get_value("InstallLocation").unwrap_or_default();
         let desktop: String = key.get_value("DesktopLink").unwrap_or_default();
+        close_running();
         if !folder.is_empty() {
             for name in ["hearth-app.exe", EXE] {
                 let f = Path::new(&folder).join(name);

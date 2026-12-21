@@ -8,6 +8,7 @@ mod clipboard;
 mod convo;
 mod demo;
 mod emoji;
+mod front;
 mod idle;
 mod mentions;
 mod notify;
@@ -76,7 +77,7 @@ fn main() -> anyhow::Result<()> {
             s.set_dialog_open(true);
         }
         w.run()?;
-    } else {
+    } else if front::claim() {
         app::run()?;
     }
     rt.shutdown_timeout(std::time::Duration::from_secs(2));

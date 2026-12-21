@@ -13,7 +13,7 @@ anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-mslnk = "0.1"
+windows = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Storage_EnhancedStorage", "Win32_System_Variant", "Win32_Storage_FileSystem"] }
 dirs = "6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
