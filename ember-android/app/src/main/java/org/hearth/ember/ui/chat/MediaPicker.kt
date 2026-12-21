@@ -151,24 +151,36 @@ fun MediaPicker(
         when (val r = results) {
             Results.Loading -> org.hearth.ember.ui.hearth.HearthLoading()
             is Results.Failed -> org.hearth.ember.ui.hearth.HearthError(r.message)
-            is Results.Found -> if (r.items.isEmpty()) org.hearth.ember.ui.hearth.HearthEmpty("Nothing found")
+            is Results.Found -> {
+            // A picture whose host refuses it (or answers with a page instead) is tried once more, then dropped from the grid rather than
+            // left as an empty tile.
+            val tries = androidx.compose.runtime.remember(r) { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+            val shown = r.items.filter { (tries[it.id] ?: 0) < 2 }
+            if (shown.isEmpty()) org.hearth.ember.ui.hearth.HearthEmpty("Nothing found")
             else LazyVerticalGrid(
                 columns = GridCells.Adaptive(tile),
                 modifier = Modifier.fillMaxWidth().heightIn(max = gridMax),
                 contentPadding = PaddingValues(bottom = 16.dp, top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(r.items.size, key = { r.items[it].id }) { i ->
-                    val item = r.items[i]
+                items(shown.size, key = { shown[it].id }) { i ->
+                    val item = shown[i]
+                    val attempt = tries[item.id] ?: 0
                     val modifier = Modifier.size(tile).clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { onSendOnline(item) }, onLongClick = { keep(item) })
                     if (item.glyph != null) Box(modifier.background(org.hearth.ember.ui.hearth.H.Sky3), contentAlignment = Alignment.Center) { Text(item.glyph, fontSize = 40.sp) }
                     else AsyncImage(
                         // Some hosts (Wikimedia) turn away a request that does not say who it is from.
-                        model = coil.request.ImageRequest.Builder(context).data(item.previewUrl).addHeader("User-Agent", "Ember/0.2 (Hearth messenger)").crossfade(true).build(), contentDescription = item.title.ifBlank { if (kind == MediaKind.Sticker) "Sticker" else "GIF" },
+                        model = coil.request.ImageRequest.Builder(context).data(item.previewUrl).addHeader("User-Agent", "Ember/0.2 (Hearth messenger)")
+                            .setParameter("try", attempt, memoryCacheKey = attempt.toString())
+                            .apply { if (attempt > 0) diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY).memoryCachePolicy(coil.request.CachePolicy.WRITE_ONLY) }
+                            .crossfade(true).build(),
+                        contentDescription = item.title.ifBlank { if (kind == MediaKind.Sticker) "Sticker" else "GIF" },
                         contentScale = if (kind == MediaKind.Sticker) ContentScale.Fit else ContentScale.Crop,
                         modifier = modifier.background(org.hearth.ember.ui.hearth.H.Sky3),
+                        onError = { tries[item.id] = attempt + 1 },
                     )
                 }
+            }
             }
         }
     }

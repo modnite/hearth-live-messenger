@@ -4,6 +4,7 @@ One entry per release. All dates are 2026.
 
 ## Next
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
+- GIFs and stickers that won't load are tried once more, then left out of the drawer instead of showing as empty tiles.
 
 ## 1.20.9 (21 Dec)
 - Fixed a crash during calls on a poor connection: each video picture's graphics memory is now handed back when the picture goes, so the phone no longer runs out of it.
