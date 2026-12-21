@@ -16,6 +16,11 @@ fn main() {
     if std::env::args().any(|a| a == "--warmup") {
         return;
     }
+    // Hearth is already running: bring it forward from here (this is the process the person started, so Windows
+    // lets the running one take the foreground) and don't show a splash or start a second copy.
+    if hand_off() {
+        return;
+    }
     let ready = std::env::temp_dir().join(format!("hearth-ready-{}", std::process::id()));
     let _ = std::fs::remove_file(&ready);
     let app = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(APP))).unwrap_or_else(|| PathBuf::from(APP));
@@ -77,7 +82,9 @@ fn main() {
             Some(None) => true,
             None => false,
         };
-        let done = ready.exists() || gone || started.elapsed() > Duration::from_secs(120);
+        // the splash stays at least as long as its flame takes to fill, so it is seen even when the app is quick
+        let shown = started.elapsed() > Duration::from_millis(700);
+        let done = (ready.exists() && shown) || gone || started.elapsed() > Duration::from_secs(120);
         if done {
             let _ = std::fs::remove_file(&ready);
             let _ = slint::quit_event_loop();
@@ -85,4 +92,32 @@ fn main() {
     });
     let _ = splash.show();
     let _ = slint::run_event_loop_until_quit();
+}
+
+/// The running Hearth's data folder, as hearth-core's store::data_dir() finds it.
+fn data_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("HLM_DATA_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    directories::ProjectDirs::from("", "", "Hearth Live Messenger").map(|p| p.data_dir().to_path_buf())
+}
+
+/// Ask a running Hearth (its port in instance.port) to show its contact list. True when it answered.
+fn hand_off() -> bool {
+    use std::io::{BufRead, BufReader, Write};
+    let Some(port) = data_dir().and_then(|d| std::fs::read_to_string(d.join("instance.port")).ok()).and_then(|s| s.trim().parse::<u16>().ok()) else {
+        return false;
+    };
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else { return false };
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
+    }
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    if s.write_all(b"show\n").is_err() {
+        return false;
+    }
+    let mut line = String::new();
+    BufReader::new(&s).read_line(&mut line).is_ok() && line.trim() == "hearth"
 }

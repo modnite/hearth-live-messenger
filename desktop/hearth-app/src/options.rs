@@ -203,7 +203,7 @@ impl Options {
                         ui(move |app| {
                             if let Some(o) = app.options.borrow().clone() {
                                 if o.win.get_page() == 7 {
-                                    o.win.set_status(crate::app::server_line(&info).into());
+                                    o.win.set_status(format!("Server: {}", crate::app::server_line(&info)).into());
                                 }
                             }
                         });

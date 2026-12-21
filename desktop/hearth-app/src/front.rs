@@ -9,12 +9,56 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
+/// Shows and raises a chat, call, viewer or Settings window. On Windows each of these gets a taskbar button of its
+/// own, so one click on it brings that window forward (grouped under the contact list's button, a click only
+/// showed thumbnails).
 pub fn raise(w: &slint::Window) {
     let _ = w.show();
+    #[cfg(windows)]
+    own_button(w);
+    raise_shown(w);
+}
+
+/// The contact list: it keeps the process's own taskbar identity, so it groups with the pinned Hearth icon.
+pub fn raise_main(w: &slint::Window) {
+    let _ = w.show();
+    raise_shown(w);
+}
+
+fn raise_shown(w: &slint::Window) {
     w.set_minimized(false);
     w.with_winit_window(|ww| {
         ww.set_minimized(false);
         ww.focus_window();
+    });
+}
+
+/// Gives the window its own AppUserModelID, which takes it out of the contact list's taskbar group.
+#[cfg(windows)]
+fn own_button(w: &slint::Window) {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_PreventPinning};
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    w.with_winit_window(|ww| {
+        let Ok(h) = ww.window_handle() else { return };
+        let RawWindowHandle::Win32(h) = h.as_raw() else { return };
+        let hwnd = HWND(h.hwnd.get() as *mut core::ffi::c_void);
+        let id = format!("Hearth.LiveMessenger.Window.{:x}", h.hwnd.get());
+        let r: windows::core::Result<()> = (|| unsafe {
+            let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd)?;
+            let cur = store.GetValue(&PKEY_AppUserModel_ID)?;
+            if cur.to_string() == id {
+                return Ok(());
+            }
+            store.SetValue(&PKEY_AppUserModel_PreventPinning, &PROPVARIANT::from(true))?;
+            store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(id.as_str()))?;
+            store.Commit()
+        })();
+        if let Err(e) = r {
+            log::warn!("taskbar button: {e}");
+        }
     });
 }
 
