@@ -5,6 +5,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -520,5 +522,45 @@ fun ViewerButton(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { content() }
+    }
+}
+
+/**
+ * The Hearth slider: a thin sky track, filled in accent up to the value, with a round white knob ringed in accent. Drag or tap anywhere on
+ * it; [onChange] hears whole steps between [min] and [max].
+ */
+@Composable
+fun HearthSlider(value: Int, onChange: (Int) -> Unit, min: Int, max: Int, modifier: Modifier = Modifier, step: Int = 1) {
+    val latest by androidx.compose.runtime.rememberUpdatedState(onChange)
+    val knob = 9.dp
+    fun at(x: Float, w: Float, padPx: Float): Int {
+        val f = ((x - padPx) / (w - 2 * padPx)).coerceIn(0f, 1f)
+        val raw = min + f * (max - min)
+        return ((Math.round(raw / step) * step)).coerceIn(min, max)
+    }
+    val accent = H.Accent
+    val track = H.Sky3
+    val line = H.Line
+    androidx.compose.foundation.Canvas(
+        modifier.fillMaxWidth().height(28.dp)
+            .pointerInput(min, max, step) {
+                val pad = knob.toPx()
+                detectTapGestures { latest(at(it.x, size.width.toFloat(), pad)) }
+            }
+            .pointerInput(min, max, step) {
+                val pad = knob.toPx()
+                detectHorizontalDragGestures { change, _ -> change.consume(); latest(at(change.position.x, size.width.toFloat(), pad)) }
+            },
+    ) {
+        val pad = knob.toPx()
+        val y = size.height / 2
+        val f = if (max > min) (value - min).toFloat() / (max - min) else 0f
+        val x = pad + f * (size.width - 2 * pad)
+        val h = 4.dp.toPx()
+        drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(size.width - 2 * pad, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
+        drawRoundRect(accent, topLeft = androidx.compose.ui.geometry.Offset(pad, y - h / 2), size = androidx.compose.ui.geometry.Size(x - pad, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
+        drawCircle(line, radius = pad, center = androidx.compose.ui.geometry.Offset(x, y + 1f))
+        drawCircle(Color.White, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y))
+        drawCircle(accent, radius = pad - 1f, center = androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
     }
 }

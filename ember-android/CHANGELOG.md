@@ -4,6 +4,7 @@ One entry per release. All dates are 2026.
 
 ## Next
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
+- Wallpaper dimming is a slider (0 to 70%) instead of − and + buttons.
 
 ## Next
 - The app is about a third of its old size (43.6 MB down to 12.7 MB): unused code and pictures are left out, it is built for 64-bit phones only, and the call engine is stored compressed.
