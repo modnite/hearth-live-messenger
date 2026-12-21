@@ -14,6 +14,7 @@ mod options;
 mod pictures;
 mod prefs;
 mod shake;
+mod sounds;
 mod startup;
 mod tray;
 mod voice;

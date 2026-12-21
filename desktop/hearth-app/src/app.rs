@@ -77,6 +77,7 @@ pub fn run() -> anyhow::Result<()> {
     let main = MainWindow::new()?;
     crate::startup::mark("window built");
     let prefs = Prefs::load();
+    crate::sounds::set_prefs(prefs.chat_sounds, prefs.sounds);
     let rows_model = Rc::new(VecModel::<ListRow>::default());
     main.global::<MainState>().set_rows(ModelRc::from(rows_model.clone()));
     let app = Rc::new(App {
@@ -389,6 +390,7 @@ impl App {
         let status = s.get_sign_in_as().to_string();
         *self.account.borrow_mut() = Some(account.clone());
         s.set_signing_in(false);
+        crate::sounds::fetch_nudge(Some(s.get_server().to_string()));
         s.set_password(SharedString::new());
         s.set_two_step_code(SharedString::new());
         s.set_ask_two_step(false);
@@ -597,6 +599,9 @@ impl App {
                 }
                 let mine = m.user_id.as_deref() == Some(self.me_id().as_str());
                 if let Some(c) = self.convs.borrow().get(&room).cloned() {
+                    if !mine && !m.is_system_text() {
+                        crate::sounds::play(crate::sounds::Kind::In);
+                    }
                     c.message_added(self, m);
                 } else if !mine && !m.is_system_text() {
                     self.toast_message(&room, &m);
@@ -650,10 +655,16 @@ impl App {
                 }
                 self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
+                    if typing && user_id != self.me_id() {
+                        crate::sounds::play(crate::sounds::Kind::Typing);
+                    }
                     c.typing(self, &user_id, typing);
                 }
             }
             Nudged { room_id, from_user_id } => {
+                if from_user_id != self.me_id() {
+                    crate::sounds::nudge(Some(self.main.global::<MainState>().get_server().to_string()));
+                }
                 let c = self.open_room(&room_id);
                 if let Some(c) = c {
                     c.nudged(self, &from_user_id);
@@ -741,6 +752,7 @@ impl App {
             .and_then(|s| s.readable(room_id, m.body.as_deref()))
             .unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
         crate::notify::message(room_id, &who, &body);
+        crate::sounds::play(crate::sounds::Kind::Notify);
     }
 
     // ------------------------------------------------------------------ me

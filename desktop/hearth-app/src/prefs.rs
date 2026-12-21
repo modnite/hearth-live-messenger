@@ -11,7 +11,8 @@ pub struct Prefs {
     pub tiles: bool,
     pub compact: bool,
     pub footer: bool,
-    pub sounds: bool,
+    pub sounds: bool,         // notification chime and ringtone
+    pub chat_sounds: bool,    // in a chat: arriving, sent, typing; nudge; call end
     pub notify: bool,
     pub shake_on_nudge: bool,
     pub keep_running: bool,
@@ -30,7 +31,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
-            theme: 0, accent: 0, says: true, tiles: true, compact: false, footer: true, sounds: true, notify: true,
+            theme: 0, accent: 0, says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
         }

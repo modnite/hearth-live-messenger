@@ -265,6 +265,7 @@ impl Conv {
             }
             c.note_nudge(&app, &app.me_id());
             crate::shake::shake(&c.win);
+            crate::sounds::nudge(Some(app.main.global::<MainState>().get_server().to_string()));
         });
         self.win.on_open_link(|u| {
             let u = u.to_string();
@@ -855,10 +856,14 @@ impl Conv {
         self.win.invoke_scroll_to_end();
         tokio::spawn(async move {
             let _ = s.set_typing(&room, false).await;
+            let new = edit.is_none();
             let r = match edit {
                 Some(id) => s.edit_message(&room, &id, &text).await.map(|_| ()),
                 None => s.send_message(&room, &text, reply.as_deref()).await.map(|_| ()),
             };
+            if r.is_ok() && new {
+                crate::sounds::play(crate::sounds::Kind::Out);
+            }
             if let Err(e) = r {
                 let msg = friendly(&e);
                 ui(move |app| {
@@ -892,7 +897,11 @@ impl Conv {
                 let path = f.path().to_path_buf();
                 let name = f.file_name();
                 let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-                if let Err(e) = s.send_file(&room, path, &name, &mime, None).await {
+                let r = s.send_file(&room, path, &name, &mime, None).await;
+                if r.is_ok() {
+                    crate::sounds::play(crate::sounds::Kind::Out);
+                }
+                if let Err(e) = r {
                     let msg = friendly(&e);
                     ui(move |app| {
                         if let Some(c) = app.convs.borrow().get(&room).cloned() {
@@ -909,7 +918,11 @@ impl Conv {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
         tokio::spawn(async move {
-            if let Err(e) = s.send_file(&room, bytes, &name, &mime, None).await {
+            let r = s.send_file(&room, bytes, &name, &mime, None).await;
+            if r.is_ok() {
+                crate::sounds::play(crate::sounds::Kind::Out);
+            }
+            if let Err(e) = r {
                 let msg = friendly(&e);
                 ui(move |app| {
                     if let Some(c) = app.convs.borrow().get(&room).cloned() {

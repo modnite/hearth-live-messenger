@@ -177,6 +177,7 @@ impl CallCtl {
         match ev {
             CallEvent::Joined { .. } => {
                 self.joined.set(true);
+                crate::sounds::set_in_call(true);
                 self.joining.set(false);
                 self.win.set_connected(true);
                 self.win.set_notice(SharedString::new());
@@ -244,6 +245,25 @@ impl CallCtl {
                 let name = user.as_ref().map(|u| u.name().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.clone());
                 let pic = app.avatar(user.as_ref().and_then(|u| u.avatar.as_deref()));
                 let old = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).find(|t| t.id == p.id.as_str());
+                if p.is_screen {
+                    // a shared screen: no avatar, just the picture once it arrives
+                    let label = format!("{name}'s screen");
+                    return CallTile {
+                        id: p.id.clone().into(),
+                        name: label.into(),
+                        letter: letter(&name).into(),
+                        fill: name_colour(&name, user.as_ref().and_then(|u| u.avatar_color.as_deref())),
+                        has_picture: false,
+                        picture: Default::default(),
+                        has_video: old.as_ref().map(|t| t.has_video).unwrap_or(false),
+                        video: old.map(|t| t.video).unwrap_or_default(),
+                        mic_on: true,
+                        speaking: false,
+                        muted_for_me: false,
+                        is_local: false,
+                        is_screen: true,
+                    };
+                }
                 CallTile {
                     id: p.id.clone().into(),
                     name: if p.is_local { "You".into() } else { name.clone().into() },
@@ -257,10 +277,17 @@ impl CallCtl {
                     speaking: p.speaking,
                     muted_for_me: p.muted_for_me,
                     is_local: p.is_local,
+                    is_screen: false,
                 }
             })
             .collect();
+        // Fit / Fill shows once someone else's camera or a shared screen is on, as on Android
+        self.win.set_show_fit(parts.iter().any(|p| !p.is_local && p.has_video));
         drop(parts);
+        // A screen share that just started is shown large, like on Android (a tile picked by hand
+        // stays picked until then).
+        let before: Vec<String> = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).map(|t| t.id.to_string()).collect();
+        let new_share = tiles.iter().position(|t| t.id.starts_with(hearth_call::SCREEN) && !before.iter().any(|b| b == t.id.as_str()));
         if tiles.len() == self.tiles.row_count() {
             for (i, t) in tiles.into_iter().enumerate() {
                 self.tiles.set_row_data(i, t);
@@ -268,7 +295,10 @@ impl CallCtl {
         } else {
             self.tiles.set_vec(tiles);
         }
-        if self.win.get_focus_index() as usize >= self.tiles.row_count() {
+        if let Some(i) = new_share {
+            self.win.set_focus_index(i as i32);
+            self.win.set_focus_layout(true);
+        } else if self.win.get_focus_index() as usize >= self.tiles.row_count() {
             self.win.set_focus_index(0);
         }
         self.tick(app);
@@ -301,6 +331,8 @@ impl CallCtl {
     }
 
     fn tick(&self, app: &App) {
+        // the ringtone follows the window's ringing state (answered elsewhere, stopped, closed)
+        crate::sounds::ring(self.win.get_ringing_in() && !self.closed.get());
         if self.win.get_ringing_in() {
             return;
         }
@@ -429,6 +461,7 @@ impl CallCtl {
 
     fn answer(self: &Rc<Self>, app: &Rc<App>) {
         self.win.set_ringing_in(false);
+        crate::sounds::ring(false);
         if let Some(s) = app.session() {
             let room = self.room_id.clone();
             tokio::spawn(async move {
@@ -488,6 +521,11 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
+        crate::sounds::ring(false);
+        if self.joined.get() {
+            crate::sounds::set_in_call(false);
+            crate::sounds::play(crate::sounds::Kind::CallEnd);
+        }
         let e = self.engine.clone();
         tokio::spawn(async move { e.leave().await });
         let _ = self.win.hide();
@@ -566,6 +604,7 @@ pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
     ctl.win.set_ringing_line(format!("{from} is calling").into());
     ctl.win.set_state_line("Ringing".into());
     crate::notify::call(room_id, from);
+    crate::sounds::ring(true);
 }
 
 pub fn ring_stopped(app: &Rc<App>, room_id: &str) {

@@ -235,7 +235,7 @@ impl CallEngine {
         for (_, p) in room.remote_participants() {
             for (_, publication) in p.track_publications() {
                 match publication.track() {
-                    Some(RemoteTrack::Video(v)) => self.start_video_reader(publication.sid().to_string(), p.identity().to_string(), v, generation),
+                    Some(RemoteTrack::Video(v)) => self.start_video_reader(publication.sid().to_string(), picture_key(&p.identity().to_string(), publication.source()), v, generation),
                     Some(RemoteTrack::Audio(a)) => self.start_voice(publication.sid().to_string(), p.identity().to_string(), a),
                     None => {}
                 }
@@ -280,7 +280,7 @@ impl CallEngine {
                 RoomEvent::TrackSubscribed { track, publication, participant } => {
                     let identity = participant.identity().to_string();
                     match track {
-                        RemoteTrack::Video(v) => self.start_video_reader(publication.sid().to_string(), identity, v, generation),
+                        RemoteTrack::Video(v) => self.start_video_reader(publication.sid().to_string(), picture_key(&identity, publication.source()), v, generation),
                         RemoteTrack::Audio(a) => self.start_voice(publication.sid().to_string(), identity, a),
                     }
                     self.report_participants();
@@ -293,6 +293,9 @@ impl CallEngine {
                     };
                     if let Some(h) = reader {
                         h.abort();
+                        // the last frame must not stay behind (a stopped screen share left a frozen picture)
+                        let key = picture_key(&participant.identity().to_string(), publication.source());
+                        self.inner.pictures.lock().remove(&key);
                     }
                     if let Some(a) = audio {
                         a.remove_voice(&sid);
@@ -625,6 +628,7 @@ impl CallEngine {
                 speaking: speaking.contains(&id),
                 muted_for_me: false,
                 is_local: true,
+                is_screen: false,
                 id,
             });
             let mut remotes: Vec<_> = room.remote_participants().into_values().collect();
@@ -632,16 +636,34 @@ impl CallEngine {
             for p in remotes {
                 let id = p.identity().to_string();
                 let pubs: Vec<_> = p.track_publications().into_values().collect();
+                let showing = |x: &&RemoteTrackPublication| x.kind() == TrackKind::Video && !x.is_muted() && x.track().is_some();
+                let sharing = pubs.iter().any(|x| showing(&x) && x.source() == TrackSource::Screenshare);
                 list.push(CallParticipant {
                     user_id: user_of(&id),
                     name: p.name(),
-                    has_video: pubs.iter().any(|x| x.kind() == TrackKind::Video && !x.is_muted() && x.track().is_some()),
+                    has_video: pubs.iter().any(|x| showing(&x) && x.source() != TrackSource::Screenshare),
                     mic_on: pubs.iter().any(|x| x.kind() == TrackKind::Audio && !x.is_muted()),
                     speaking: speaking.contains(&id),
                     muted_for_me: muted.contains(&id),
                     is_local: false,
-                    id,
+                    is_screen: false,
+                    id: id.clone(),
                 });
+                // A shared screen is a tile of its own (it used to land on the sharer's camera tile,
+                // and the two pictures took turns there).
+                if sharing {
+                    list.push(CallParticipant {
+                        user_id: user_of(&id),
+                        name: p.name(),
+                        has_video: true,
+                        mic_on: true,
+                        speaking: false,
+                        muted_for_me: false,
+                        is_local: false,
+                        is_screen: true,
+                        id: format!("{SCREEN}{id}"),
+                    });
+                }
             }
         }
         self.emit(CallEvent::Participants(list));
@@ -721,5 +743,16 @@ impl CallEngine {
 impl Default for CallEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Pictures of a shared screen are kept under this prefix plus the sharer's identity.
+pub const SCREEN: &str = "screen:";
+
+fn picture_key(identity: &str, source: TrackSource) -> String {
+    if source == TrackSource::Screenshare {
+        format!("{SCREEN}{identity}")
+    } else {
+        identity.to_string()
     }
 }

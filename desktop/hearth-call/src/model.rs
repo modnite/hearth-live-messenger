@@ -15,6 +15,8 @@ pub struct CallParticipant {
     /// Silenced for this person only ("Mute for me").
     pub muted_for_me: bool,
     pub is_local: bool,
+    /// A shared screen (id = SCREEN + the sharer's identity), not a person.
+    pub is_screen: bool,
 }
 
 /// What this device is really sending.
