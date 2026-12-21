@@ -1,0 +1,45 @@
+{
+  "parse": [
+    ["hello there", "p|hello there"],
+    ["one\n\n\ntwo", "p|one\n\n\ntwo"],
+    ["**bold** and *also* and _italic_", "p|{b:bold} and {b:also} and {i:italic}"],
+    ["~this~ and ~~that~~", "p|{s:this} and {s:that}"],
+    ["***stars*** __strong__ *_both_* ___all___", "p|{b:stars} {b:strong} {bi:both} {bi:all}"],
+    ["**a _b_ c** __x _y___", "p|{b:a }{bi:b}{b: c} {b:x }{bi:y}"],
+    ["half**word**bold", "p|half{b:word}bold"],
+    ["run `ls *a* ~b~` now", "p|run {c:ls *a* ~b~} now"],
+    ["2*3*4 snake_case_name ~5 to ~10 a * b * c", "p|2*3*4 snake_case_name ~5 to ~10 a * b * c"],
+    ["*_* ^_^ -_- >:( >.< **** ** *", "p|*_* ^_^ -_- >:( >.< **** ** *"],
+    ["¯\\_(ツ)_/¯", "p|¯\\_(ツ)_/¯"],
+    ["\\*not italic\\*", "p|*not italic*"],
+    ["**open", "p|**open"],
+    ["*a\nb*", "p|*a\nb*"],
+    ["see https://a.com/x_y_z, ok", "p|see {:https://a.com/x_y_z->https://a.com/x_y_z}, ok"],
+    ["**https://a.com** www.b.org", "p|{b:https://a.com->https://a.com} {:www.b.org->https://www.b.org}"],
+    ["([PR 54](https://g.com/54)).", "p|({:PR 54->https://g.com/54})."],
+    ["[x](javascript:alert(1)) [y] (z)", "p|[x](javascript:alert(1)) [y] (z)"],
+    ["[https://bank.com](https://evil.com)", "p|[{:https://bank.com->https://bank.com}]({:https://evil.com->https://evil.com})"],
+    ["*yes* 😀 *😀*", "p|{b:yes} 😀 {b:😀}"],
+    ["# Big\n## Mid\n#### Small\n#tag", "h1|Big\nh2|Mid\nh3|Small\np|#tag"],
+    ["List:\n- one\n- **two**\n  more\n  - deep\n\nafter", "p|List:\nli0•|one\nli0•|{b:two}\nmore\nli1•|deep\n+p|after"],
+    ["1. a\n2) b\n2026. no", "li01.|a\nli02.|b\np|2026. no"],
+    ["**Merged**\n- a\n\n**Next**\n\n- b", "h3|{b:Merged}\nli0•|a\n+h3|{b:Next}\n+li0•|b"],
+    ["**on my way**", "p|{b:on my way}"],
+    ["> a\n> _b_\nc", "q|a\n{i:b}\np|c"],
+    ["```rust\nlet a = *b*;\n\n  x\n```\nok", "pre|{c:let a = *b*;\n\n  x}\np|ok"],
+    ["```\nopen", "p|```\nopen"],
+    ["a\n---\nb", "p|a\nhr|\np|b"],
+    ["-5 degrees\n- ", "p|-5 degrees\n- "]
+  ],
+  "strip": [
+    ["**Merged**\n- [PR 54](https://g.com/54) ~old~", "Merged\n• PR 54 old"],
+    ["plain", "plain"]
+  ],
+  "html": [
+    ["<p>just words</p>", "(plain)"],
+    ["<meta charset='utf-8'><p>Here&#39;s the list.</p><p><strong>Merged</strong></p>\n<ul>\n<li>Accent (<a href=\"https://g.com/54\">PR 54</a>).</li>\n<li><p>Two &amp; three</p></li></ul><p>Done</p>", "Here's the list.\n\n**Merged**\n\n- Accent ([PR 54](https://g.com/54)).\n- Two & three\n\nDone"],
+    ["<b style=\"font-weight:normal\"><ol start=\"3\"><li>a<ul><li>b</li></ul></li><li>c</li></ol></b>", "3. a\n  - b\n4. c"],
+    ["<h2>T</h2><blockquote><p>q <em>x </em>y</p></blockquote><pre><code>a\n  b</code></pre>", "## T\n\n> q _x_ y\n\n```\na\n  b\n```"],
+    ["<a href=\"https://a.com/\">https://a.com</a> hi", "https://a.com hi"]
+  ]
+}

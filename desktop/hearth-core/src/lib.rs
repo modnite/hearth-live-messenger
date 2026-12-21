@@ -95,6 +95,7 @@
 //! # let _ = (token, media_key); Ok(()) }
 //! ```
 
+pub mod format;
 pub mod account;
 pub mod api;
 pub mod backoff;
