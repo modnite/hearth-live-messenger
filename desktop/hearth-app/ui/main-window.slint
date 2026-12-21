@@ -69,7 +69,7 @@ export global MainState {
     in-out property <string> username;
     in-out property <string> password;
     in-out property <bool> remember-me: true;
-    in-out property <bool> remember-password: false;
+    in-out property <bool> remember-password: true;
     in-out property <bool> sign-in-automatically: false;
     in-out property <string> sign-in-as: "online";
     in-out property <Me> me;
@@ -198,9 +198,30 @@ component SignInView inherits Rectangle {
                                 }
                             }
                         }
-                        HearthCheck { text: "Remember me"; checked <=> MainState.remember-me; }
-                        HearthCheck { text: "Remember my password"; checked <=> MainState.remember-password; }
-                        HearthCheck { text: "Sign me in automatically"; checked <=> MainState.sign-in-automatically; }
+                        // the first two go together; signing in automatically needs both (che, Dec 20)
+                        HearthCheck {
+                            text: "Remember me";
+                            checked <=> MainState.remember-me;
+                            toggled(on) => {
+                                MainState.remember-password = on;
+                                if (!on) { MainState.sign-in-automatically = false; }
+                            }
+                        }
+                        HearthCheck {
+                            text: "Remember my password";
+                            checked <=> MainState.remember-password;
+                            toggled(on) => {
+                                MainState.remember-me = on;
+                                if (!on) { MainState.sign-in-automatically = false; }
+                            }
+                        }
+                        HearthCheck {
+                            text: "Sign me in automatically";
+                            checked <=> MainState.sign-in-automatically;
+                            toggled(on) => {
+                                if (on) { MainState.remember-me = true; MainState.remember-password = true; }
+                            }
+                        }
                         HorizontalLayout {
                             padding-top: 3px;
                             WordButton {

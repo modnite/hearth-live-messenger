@@ -1,0 +1,199 @@
+// A photo or video inside the app, as Android's viewer shows it: black, the picture fitted, a glass × at the top left.
+// Photos: wheel to zoom, drag to move, double-click to fit again. Videos: click shows the controls (a big play/pause in the
+// middle, time, a scrubber and the length along the bottom); they fade after 2.6 s while playing. Esc closes, Space plays.
+import { H, T } from "theme.slint";
+import { Glyph, G, HearthSpinner } from "parts.slint";
+
+// A round glass button over a photo or video (Android's ViewerButton): dark glass, a white glyph, the same in every theme.
+component ViewerButton inherits Rectangle {
+    in property <length> size: 42px;
+    in property <string> glyph;
+    in property <length> glyph-size: 18px;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: touch.has-hover ? #000000A0 : #00000073;
+    border-width: 1px;
+    border-color: #FFFFFF2E;
+    Glyph { data: root.glyph; size: root.glyph-size; colour: white; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component ViewerWindow inherits Window {
+    in property <image> picture;
+    in property <bool> is-video: false;
+    in property <bool> loading: true;
+    in property <float> progress: -1;          // download, 0 to 1 (below 0: not known)
+    in property <string> progress-text;
+    in property <string> error;
+    in property <bool> playing: false;
+    in property <float> position: 0;           // 0 to 1
+    in property <string> pos-text: "0:00";
+    in property <string> len-text: "0:00";
+    callback close-viewer();
+    callback toggle-play();
+    callback seek(float);
+    callback shown-size(length, length);
+    callback open-elsewhere();
+
+    property <float> zoom: 1;
+    property <length> pan-x: 0;
+    property <length> pan-y: 0;
+    property <bool> controls: true;
+    property <duration> idle: 0ms;
+
+    title: "Hearth";
+    background: black;
+    preferred-width: 960px;
+    preferred-height: 680px;
+    min-width: 320px;
+    min-height: 240px;
+
+    changed width => { root.shown-size(self.width, self.height); }
+    changed height => { root.shown-size(self.width, self.height); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close-viewer(); return accept; }
+            if (e.text == " " && root.is-video) { root.toggle-play(); root.controls = true; root.idle = 0ms; return accept; }
+            return reject;
+        }
+
+        Rectangle {
+            clip: true;
+            Image {
+                source: root.picture;
+                image-fit: contain;
+                width: parent.width * root.zoom;
+                height: parent.height * root.zoom;
+                x: (parent.width - self.width) / 2 + root.pan-x;
+                y: (parent.height - self.height) / 2 + root.pan-y;
+            }
+        }
+
+        area := TouchArea {
+            property <length> start-x;
+            property <length> start-y;
+            property <length> from-x;
+            property <length> from-y;
+            mouse-cursor: root.zoom > 1 ? (self.pressed ? grabbing : grab) : default;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.start-x = self.mouse-x;
+                    self.start-y = self.mouse-y;
+                    self.from-x = root.pan-x;
+                    self.from-y = root.pan-y;
+                }
+            }
+            moved => {
+                if (root.zoom > 1) {
+                    root.pan-x = self.from-x + self.mouse-x - self.start-x;
+                    root.pan-y = self.from-y + self.mouse-y - self.start-y;
+                }
+                root.controls = true;
+                root.idle = 0ms;
+            }
+            clicked => {
+                if (root.is-video) { root.controls = !root.controls; root.idle = 0ms; }
+                keys.focus();
+            }
+            double-clicked => { root.zoom = 1; root.pan-x = 0; root.pan-y = 0; }
+            scroll-event(e) => {
+                if (root.is-video) { return reject; }
+                if (e.delta-y > 0) { root.zoom = min(6, root.zoom * 1.2); }
+                if (e.delta-y < 0) { root.zoom = max(1, root.zoom / 1.2); }
+                if (root.zoom == 1) { root.pan-x = 0; root.pan-y = 0; }
+                return accept;
+            }
+        }
+
+        // the controls fade 2.6 s after the last touch while the video plays
+        Timer {
+            interval: 200ms;
+            running: root.is-video && root.playing && root.controls;
+            triggered => {
+                root.idle += 200ms;
+                if (root.idle >= 2600ms) { root.controls = false; root.idle = 0ms; }
+            }
+        }
+
+        if root.is-video && !root.loading && root.error == "": Rectangle {
+            opacity: root.controls || !root.playing ? 1 : 0;
+            animate opacity { duration: 180ms; }
+            ViewerButton {
+                size: 64px;
+                glyph: root.playing ? G.pause : G.play;
+                glyph-size: 30px;
+                clicked => { root.toggle-play(); root.controls = true; root.idle = 0ms; keys.focus(); }
+            }
+            Rectangle {
+                y: parent.height - self.height;
+                height: 52px;
+                background: @linear-gradient(180deg, #00000000 0%, #0000008C 100%);
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    Text { text: root.pos-text; color: white; font-size: T.small; vertical-alignment: center; }
+                    scrub := Rectangle {
+                        horizontal-stretch: 1;
+                        Rectangle { y: (parent.height - 4px) / 2; height: 4px; border-radius: 2px; background: #FFFFFF40; }
+                        Rectangle { x: 0; y: (parent.height - 4px) / 2; width: parent.width * root.position; height: 4px; border-radius: 2px; background: white; }
+                        Rectangle {
+                            x: parent.width * root.position - 7px;
+                            y: (parent.height - 14px) / 2;
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: white;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) { root.seek(clamp(self.mouse-x / self.width, 0, 1)); }
+                                root.controls = true;
+                                root.idle = 0ms;
+                            }
+                            moved => { if (self.pressed) { root.seek(clamp(self.mouse-x / self.width, 0, 1)); } }
+                        }
+                    }
+                    Text { text: root.len-text; color: #FFFFFFBF; font-size: T.small; vertical-alignment: center; }
+                }
+            }
+        }
+
+        if root.loading && root.error == "": VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            HorizontalLayout { alignment: center; HearthSpinner { size: 36px; colour: white; } }
+            if root.progress-text != "": Text { text: root.progress-text; color: #FFFFFFCC; font-size: T.small; horizontal-alignment: center; }
+        }
+
+        if root.error != "": VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            Text { text: root.error; color: #FFFFFFCC; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: open-text.preferred-width + 28px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: open-touch.has-hover ? #FFFFFF40 : #FFFFFF26;
+                    open-text := Text { text: "Open with another app"; color: white; }
+                    open-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-elsewhere(); } }
+                }
+            }
+        }
+
+        ViewerButton {
+            x: 12px;
+            y: 12px;
+            glyph: G.close;
+            clicked => { root.close-viewer(); }
+        }
+    }
+
+    init => { keys.focus(); }
+}
