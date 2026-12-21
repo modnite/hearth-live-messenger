@@ -1,7 +1,7 @@
 // Windows B (1:1, 485 x 560) and C (group, with members): the conversation window.
 import { H, T } from "theme.slint";
 import { DialogCard, Picture, TextMenu } from "parts.slint";
-import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
+import { G, Glyph, NudgeGlyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
          PillTab, HearthChip, SectionTitle } from "parts.slint";
 
@@ -1073,7 +1073,7 @@ export component ConversationWindow inherits Window {
                             border-width: 1px;
                             border-color: H.input-line;
                             opacity: nudge-resting ? 0.4 : 1;
-                            Glyph { data: G.vibrate; size: 19px; colour: H.section; }
+                            NudgeGlyph { size: 22px; colour: H.section; }
                         }
                         TouchArea {
                             mouse-cursor: nudge-resting ? default : pointer;
@@ -1204,7 +1204,7 @@ export component ConversationWindow inherits Window {
                         { label: "Photos and videos", glyph: G.photos },
                         { label: "File", glyph: G.file },
                         { label: "Voice note", glyph: G.mic },
-                        { label: "Nudge", glyph: G.vibrate },
+                        { label: "Nudge", glyph: "" },
                     ]: Rectangle {
                         width: 84px;
                         height: kv.preferred-height;
@@ -1217,7 +1217,8 @@ export component ConversationWindow inherits Window {
                                     height: 52px;
                                     border-radius: 16px;
                                     background: kta.has-hover ? H.sky3 : H.chip-fill;
-                                    Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                                    if i != 3: Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                                    if i == 3: NudgeGlyph { size: 26px; colour: H.accent; }
                                 }
                             }
                             Text { text: k.label; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: H.text; }

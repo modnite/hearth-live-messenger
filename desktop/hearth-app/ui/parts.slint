@@ -17,6 +17,47 @@ export component Glyph inherits Path {
     viewbox-height: 24;
 }
 
+// The nudge face: a line drawing, so it can't be a (filled) Glyph. `size` is the size of the emoji glyph it matches;
+// the shake lines stand outside that.
+export component NudgeGlyph inherits Rectangle {
+    in property <color> colour: H.section;
+    in property <length> size: 16px;
+    width: size * 4 / 3;
+    height: self.width;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        commands: G.nudge-face;
+        fill: transparent;
+        stroke: root.colour;
+        stroke-width: root.width * 2 / 32;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        commands: G.nudge-lines;
+        fill: transparent;
+        stroke: root.colour;
+        stroke-width: root.width * 1.5 / 32;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        commands: G.nudge-eyes;
+        fill: root.colour;
+    }
+}
+
 export component Label inherits Text {
     font-family: T.font;
     font-size: T.body;

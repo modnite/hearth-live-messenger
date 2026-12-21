@@ -58,6 +58,12 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     let c = ConversationWindow::new()?;
     c.set_peer_name(if group { "Weekend plans".into() } else { "Mira".into() });
     c.set_is_group(group);
+    // HEARTH_DEMO_DARK=1: the dark look; HEARTH_DEMO_DRAWER=4: a drawer open (4 = attach)
+    {
+        use slint::ComponentHandle;
+        if std::env::var_os("HEARTH_DEMO_DARK").is_some() { c.global::<crate::H>().set_mode(1); }
+    }
+    if let Some(d) = std::env::var("HEARTH_DEMO_DRAWER").ok().and_then(|d| d.parse().ok()) { c.set_drawer(d); }
     // the default wallpaper with doodles, as a fresh install shows it (HEARTH_DEMO_WALL=accent shows the accent wash)
     {
         use slint::ComponentHandle;

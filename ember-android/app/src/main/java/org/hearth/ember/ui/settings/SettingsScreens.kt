@@ -397,7 +397,7 @@ private fun ChatsPage() {
     val sendHd by app.prefs.sendHd.collectAsState()
     ToggleRow(Icons.Filled.PhotoLibrary, "Send photos and videos in HD", "Sharper and larger. Off sends a smaller copy that arrives faster.", sendHd) { on -> app.prefs.setSendHd(on) }
     val nudgeButton by app.prefs.nudgeButton.collectAsState()
-    ToggleRow(Icons.Filled.WavingHand, "Nudge button", "In the top bar of every chat. Off puts it in the paperclip menu.", nudgeButton) { on -> app.prefs.setNudgeButton(on) }
+    ToggleRow(org.hearth.ember.ui.hearth.NudgeIcon, "Nudge button", "In the top bar of every chat. Off puts it in the paperclip menu.", nudgeButton) { on -> app.prefs.setNudgeButton(on) }
     SectionLabel("Calls")
     val mirrorSelf by app.prefs.mirrorSelfPicture.collectAsState()
     ToggleRow(Icons.Filled.Cameraswitch, "Mirror my own picture", "You see yourself like in a mirror. Others see you as you are.", mirrorSelf) { on -> app.prefs.setMirrorSelfPicture(on) }

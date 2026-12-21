@@ -335,7 +335,7 @@ private fun NudgeButton(onNudge: () -> Unit, enabled: Boolean, tall: androidx.co
         Box(
             Modifier.size(size).graphicsLayer { alpha = if (resting) 0.4f else 1f }.clip(CircleShape).background(H.Surface).border(1.dp, H.InputLine, CircleShape),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Vibration, "Nudge", tint = H.Section, modifier = Modifier.size(20.dp)) }
+        ) { Icon(org.hearth.ember.ui.hearth.NudgeIcon, "Nudge", tint = H.Section, modifier = Modifier.size(22.dp * org.hearth.ember.ui.hearth.NUDGE_SCALE)) }
     }
 }
 
