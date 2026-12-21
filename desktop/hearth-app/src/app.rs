@@ -62,6 +62,7 @@ pub struct App {
     rows_model: Rc<VecModel<ListRow>>,
     search: RefCell<String>,
     pictures_pending: Cell<bool>,
+    drawer_pending: Cell<bool>,
     rebuild_pending: Cell<bool>,
     events_gen: Cell<u64>,
     new_group_ids: RefCell<Vec<String>>,
@@ -94,6 +95,7 @@ pub fn run() -> anyhow::Result<()> {
         search: RefCell::new(String::new()),
         rebuild_pending: Cell::new(false),
         pictures_pending: Cell::new(false),
+        drawer_pending: Cell::new(false),
         events_gen: Cell::new(0),
         new_group_ids: RefCell::new(vec![]),
         list_typing: RefCell::new(HashMap::new()),
@@ -928,6 +930,23 @@ impl App {
             if let Some(app) = w.upgrade() {
                 app.pictures_pending.set(false);
                 app.refresh_pictures();
+            }
+        });
+    }
+
+    /// A sticker or GIF for the drawer arrived: only open drawers are drawn anew.
+    pub fn drawer_pictures_changed(self: &Rc<Self>) {
+        if self.drawer_pending.replace(true) {
+            return;
+        }
+        let w = Rc::downgrade(self);
+        slint::Timer::single_shot(std::time::Duration::from_millis(40), move || {
+            if let Some(app) = w.upgrade() {
+                app.drawer_pending.set(false);
+                let open: Vec<_> = app.convs.borrow().values().filter(|c| matches!(c.win.get_drawer(), 2 | 3)).cloned().collect();
+                for c in open {
+                    crate::emoji::pictures_arrived(&app, &c);
+                }
             }
         });
     }

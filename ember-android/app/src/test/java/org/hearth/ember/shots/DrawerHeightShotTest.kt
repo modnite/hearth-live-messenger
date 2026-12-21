@@ -24,9 +24,11 @@ class DrawerHeightShotTest {
     @Composable
     private fun Chat(drawer: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) {
         TitleBar("mira", {}) {}
-        Transcript(listOf(Line.Msg("1", false, "mira says:", "Send me a photo?", "9:39")), null, modifier = Modifier.weight(1f))
-        Composer("", {}, {}, {}, {}, {}, {}, bottomInset = false)
-        drawer()
+        Box(Modifier.weight(1f)) {
+            Transcript(List(9) { Line.Msg("$it", it % 2 == 1, if (it % 2 == 1) "bee says:" else "mira says:", "Send me a photo? 😀🥰👍", "9:3$it") }, null, modifier = Modifier.fillMaxSize())
+            DrawerPlace(1, {}) { _, _ -> drawer() }
+        }
+        Composer("😀🥰👍", {}, {}, {}, {}, {}, {})
     }
 
     @Test fun attach() {
@@ -43,7 +45,7 @@ class DrawerHeightShotTest {
     @Test fun emoji() = shot("d2-emoji-drawer", 360, 780) {
         HearthTheme {
             val smileys = listOf("😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "😚", "😙", "😋", "😛", "😜", "🤪", "😝", "🤑", "🤗", "🤭", "🤫", "🤔", "🤐", "🤨", "😐", "😑", "😶", "😏", "😒", "🙄", "😬", "😌", "😔", "😪", "😴", "😷", "🤒", "🤕", "🥳", "😎")
-            Chat { Box(Modifier.fillMaxWidth().drawerBed()) {
+            Chat { Box(Modifier.fillMaxWidth()) {
                 EmojiPanel(
                     listOf("Emoji", "GIFs", "Stickers"), 0, {}, "", {}, emptyList(), {}, Modifier.drawerSheet().height(AttachDrawerHeight),
                     sections = listOf(EmojiSection("Smileys & Emotion", "😀", smileys), EmojiSection("People & Body", "👋", listOf("👋", "👍", "🙏"))),

@@ -820,7 +820,10 @@ mod tests {
         assert!(matches!(rx.try_recv().unwrap(), SessionEvent::MessageAdded(_)));
         assert!(rx.try_recv().is_err(), "a repeat is not a new message");
         s.on_realtime_event(frame(r#"{"t":"message.deleted","roomId":"r1","id":"m1"}"#)).await;
-        assert!(s.messages("r1").is_empty());
+        // It stays in the transcript as "This message was deleted.", without its text.
+        let kept = s.messages("r1");
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].deleted_at.is_some() && kept[0].body.is_none());
     }
 
     #[tokio::test]

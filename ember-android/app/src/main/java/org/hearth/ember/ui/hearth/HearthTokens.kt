@@ -110,10 +110,11 @@ object H {
     val composer: Brush get() = Brush.verticalGradient(listOf(ComposerTop, ComposerBottom))
     val selected: Brush get() = Brush.verticalGradient(listOf(SelTop, SelBottom))
 
+    /** Selawik, with every emoji from the bundled Noto Color Emoji: the same pictures in the picker, the message box and chats, on every phone. */
     val Font = FontFamily(
-        Font(R.font.selawik_regular, FontWeight.Normal),
-        Font(R.font.selawik_semibold, FontWeight.SemiBold),
-        Font(R.font.selawik_bold, FontWeight.Bold),
+        EmojiFont(R.font.selawik_regular, FontWeight.Normal),
+        EmojiFont(R.font.selawik_semibold, FontWeight.SemiBold),
+        EmojiFont(R.font.selawik_bold, FontWeight.Bold),
     )
 
     /** Body text: 14 sp, line height 1.35 as on the boards. */
