@@ -842,7 +842,7 @@ impl App {
             return;
         }
         let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
-        crate::notify::message(room_id, &who, &body);
+        crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
         crate::sounds::play(crate::sounds::Kind::Notify);
     }
 
@@ -1217,7 +1217,7 @@ impl App {
         if last.deleted_at.is_some() {
             return (format!("{who}Message deleted"), "text");
         }
-        let text = session.readable(r.id_str(), last.body.as_deref()).unwrap_or_default().replace('\n', " ");
+        let text = hearth_core::format::one_line(&session.readable(r.id_str(), last.body.as_deref()).unwrap_or_default());
         if let Some(a) = last.attachments.as_ref().and_then(|a| a.first()) {
             let mime = a.real_mime().unwrap_or_default();
             let kind = if a.filename.as_deref().map(|f| f.starts_with("sticker")).unwrap_or(false) {

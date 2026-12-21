@@ -134,6 +134,11 @@ pub fn strip(text: &str) -> String {
     out
 }
 
+/// `strip`, on one line.
+pub fn one_line(text: &str) -> String {
+    strip(text).replace('\n', " ")
+}
+
 fn starts_block(lines: &[&str], i: usize) -> bool {
     let l = lines[i];
     fence(lines, i).is_some() || is_rule(l) || heading(l).is_some() || item(l).is_some() || quote(l).is_some()

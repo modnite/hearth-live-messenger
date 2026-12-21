@@ -506,7 +506,7 @@ impl Conv {
         // The banner shows the newest pin, unless I closed it (my pinned history).
         let line = match pins.first().filter(|m| m.id.as_ref().map_or(true, |id| !closed.contains(id))) {
             Some(m) => {
-                let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default().replace('\n', " ");
+                let body = hearth_core::format::one_line(&app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default());
                 if body.trim().is_empty() { "Attachment".to_string() } else { body }
             }
             None => String::new(),
@@ -700,7 +700,7 @@ impl Conv {
                 let text = if r.deleted {
                     "Message deleted".to_string()
                 } else {
-                    let t = session.as_ref().and_then(|s| s.readable(&self.room_id, r.body.as_deref())).unwrap_or_default().replace('\n', " ");
+                    let t = hearth_core::format::one_line(&session.as_ref().and_then(|s| s.readable(&self.room_id, r.body.as_deref())).unwrap_or_default());
                     if t.trim().is_empty() { "Attachment".to_string() } else { t }
                 };
                 format!("{author}: {}", text.chars().take(70).collect::<String>())
@@ -769,10 +769,10 @@ impl Conv {
                 .collect();
             // a body that only names an attached sticker/GIF does not need its own bubble
             let body = if !attachments.is_empty() && body.starts_with('[') && body.ends_with(']') { String::new() } else { body };
-            let rich = if deleted { None } else { linkify(&body, false, &self.people.borrow()) };
+            let blocks = if deleted { vec![] } else { blocks_of(&body, &self.people.borrow()) };
             rows.push(Msg {
-                has_link: rich.is_some(),
-                rich: rich.unwrap_or_default(),
+                formatted: !blocks.is_empty(),
+                blocks: ModelRc::new(VecModel::from(blocks)),
                 id: m.id.clone().unwrap_or_default().into(),
                 kind: "msg".into(),
                 own,
@@ -1077,14 +1077,14 @@ impl Conv {
                 *self.reply_to.borrow_mut() = Some(id);
                 *self.editing.borrow_mut() = None;
                 self.win.set_editing(false);
-                self.win.set_reply_line(format!("{who}: {}", body.chars().take(80).collect::<String>()).into());
+                self.win.set_reply_line(format!("{who}: {}", hearth_core::format::one_line(&body).chars().take(80).collect::<String>()).into());
                 self.win.invoke_focus_composer();
             }
             "edit" => {
                 *self.editing.borrow_mut() = Some(id);
                 *self.reply_to.borrow_mut() = None;
                 self.win.set_editing(true);
-                self.win.set_reply_line(body.chars().take(80).collect::<String>().into());
+                self.win.set_reply_line(hearth_core::format::one_line(&body).chars().take(80).collect::<String>().into());
                 self.win.set_draft(body.into());
                 self.win.invoke_focus_composer();
             }
@@ -1430,7 +1430,7 @@ impl Conv {
     fn pin_row(&self, app: &App, m: &Message, meta: String) -> PinRow {
         let uid = m.user_id.clone().unwrap_or_default();
         let who = if uid == app.me_id() { "You".to_string() } else { app.user_name(&uid) };
-        let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default().replace('\n', " ");
+        let body = hearth_core::format::one_line(&app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default());
         let has_pic = m.attachments.as_ref().map_or(false, |a| !a.is_empty());
         let text = if !body.trim().is_empty() { body } else if has_pic { "Attachment".into() } else { "Message".into() };
         let colour = app.user(&uid).and_then(|u| u.avatar_color.clone());
@@ -1766,48 +1766,97 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// The body as rich text with its links clickable and @names standing out (Ember's richText, drawn as links in the regular
-/// weight so the text measures the same as the plain body; a name opens that person),
-/// or `None` when it has neither.
-fn linkify(body: &str, edited: bool, people: &[crate::mentions::Person]) -> Option<slint::StyledText> {
-    let links = find_links(body);
+/// The body in the pieces the bubble draws: words in their styles with links clickable and @names standing out (a name opens
+/// that person), lists, headings, quotes and code. Empty when it is just plain words.
+pub fn blocks_of(body: &str, people: &[crate::mentions::Person]) -> Vec<MsgBlock> {
+    use hearth_core::format::{self, Kind};
+    let blocks = format::parse(body);
     let named = !people.is_empty() && crate::mentions::split(body, people).iter().any(|p| p.person.is_some());
-    if links.is_empty() && !named {
-        return None;
+    if format::is_plain(&blocks) && !named {
+        // a backslash can still have been dropped, so only untouched words take the short way
+        if blocks.len() == 1 && blocks[0].plain() == body.replace("\r\n", "\n") {
+            return vec![];
+        }
     }
+    blocks
+        .iter()
+        .map(|b| MsgBlock {
+            kind: match b.kind {
+                Kind::Text => 0,
+                Kind::Heading(n) => n as i32,
+                Kind::Item => 4,
+                Kind::Quote => 5,
+                Kind::Code => 6,
+                Kind::Rule => 7,
+            },
+            marker: b.marker.as_str().into(),
+            level: b.level as i32,
+            gap: b.gap,
+            code: if b.kind == Kind::Code { b.plain().into() } else { SharedString::new() },
+            rich: if b.kind == Kind::Code { Default::default() } else { rich(&b.spans, matches!(b.kind, Kind::Heading(_)), people) },
+        })
+        .collect()
+}
+
+/// Spans as Slint's rich text. It is only built from markdown, so every symbol in the words is escaped and a word joiner
+/// (invisible) stands between touching styles, which markdown would otherwise read as one.
+fn rich(spans: &[hearth_core::format::Span], heading: bool, people: &[crate::mentions::Person]) -> slint::StyledText {
+    const JOIN: &str = "&#8288;";
     fn esc(t: &str) -> String {
         let mut o = String::with_capacity(t.len());
         for c in t.chars() {
-            match c {
-                '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '#' | '!' | '~' | '|' | '&' => { o.push('\\'); o.push(c); }
-                '\n' => o.push_str("  \n"),
-                _ => o.push(c),
-            }
+            if c.is_ascii_punctuation() { o.push('\\'); }
+            o.push(c);
         }
         o
     }
-    let plain = |md: &mut String, part: &str| {
-        for piece in crate::mentions::split(part, people) {
-            match piece.person {
-                Some(id) => md.push_str(&format!("[{}](<mention:{}>)", esc(&piece.text), id.replace('>', "%3E").replace(' ', "%20"))),
-                None => md.push_str(&esc(&piece.text)),
+    fn code(t: &str) -> String {
+        let longest = t.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        let f = "`".repeat(longest + 1);
+        let pad = if t.starts_with(['`', ' ']) || t.ends_with(['`', ' ']) { " " } else { "" };
+        format!("{f}{pad}{t}{pad}{f}")
+    }
+    let mut md = String::new();
+    let mut fresh = true; // at the start of a line
+    let mut add = |piece: &str, s: &hearth_core::format::Span, link: Option<&str>| {
+        for (n, line) in piece.split('\n').enumerate() {
+            if n > 0 {
+                // an empty line keeps its height
+                if fresh { md.push('\u{a0}'); }
+                md.push_str("  \n");
+                fresh = true;
             }
+            if line.is_empty() { continue; }
+            let core = line.trim_matches(' ');
+            let lead = line.len() - line.trim_start_matches(' ').len();
+            // spaces that open a line would vanish or start a code block
+            md.push_str(&(if fresh { "\u{a0}" } else { " " }).repeat(lead));
+            if core.is_empty() { fresh = false; continue; }
+            let bold = s.bold || heading;
+            let mut t = if s.code { code(core) } else { esc(core) };
+            if bold { t = format!("**{t}**"); }
+            if s.italic { t = format!("*{t}*"); }
+            if s.strike { t = format!("~~{t}~~"); }
+            if let Some(l) = link { t = format!("[{t}](<{}>)", l.replace('<', "%3C").replace('>', "%3E").replace(' ', "%20").replace('\\', "%5C")); }
+            if !md.is_empty() && !md.ends_with([' ', '\n', '\u{a0}']) { md.push_str(JOIN); }
+            md.push_str(&t);
+            md.push_str(&" ".repeat(line.len() - lead - core.len()));
+            fresh = false;
         }
     };
-    let mut md = String::new();
-    let mut last = 0;
-    for (a, b) in links {
-        plain(&mut md, &body[last..a]);
-        let shown = &body[a..b];
-        let target = if shown.starts_with("www.") { format!("https://{shown}") } else { shown.to_string() };
-        md.push_str(&format!("[{}](<{}>)", esc(shown), target.replace('>', "%3E").replace(' ', "%20")));
-        last = b;
+    for s in spans {
+        if s.code || s.link.is_some() {
+            add(&s.text, s, s.link.as_deref());
+            continue;
+        }
+        for piece in crate::mentions::split(&s.text, people) {
+            match piece.person {
+                Some(id) => add(&piece.text, s, Some(&format!("mention:{id}"))),
+                None => add(&piece.text, s, None),
+            }
+        }
     }
-    plain(&mut md, &body[last..]);
-    if edited {
-        md.push_str("  \\(edited\\)");
-    }
-    slint::StyledText::from_markdown(&md).ok()
+    slint::StyledText::from_markdown(&md).unwrap_or_else(|_| slint::StyledText::from_plain_text(&spans.iter().map(|s| s.text.as_str()).collect::<String>()))
 }
 
 #[cfg(test)]
@@ -1817,7 +1866,7 @@ mod link_tests {
         let t = "see https://example.com/a?b=1, and (www.test.org) not-a-link.com";
         let l: Vec<&str> = super::find_links(t).iter().map(|(a, b)| &t[*a..*b]).collect();
         assert_eq!(l, vec!["https://example.com/a?b=1", "www.test.org"]);
-        assert!(super::linkify(t, true, &[]).is_some());
-        assert!(super::linkify("plain text", false, &[]).is_none());
+        assert_eq!(super::blocks_of(t, &[]).len(), 1);
+        assert!(super::blocks_of("plain text 2*3*4\n\n- ", &[]).is_empty());
     }
 }

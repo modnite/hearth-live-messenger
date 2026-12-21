@@ -43,6 +43,8 @@ pub fn demo(w: &MainWindow, signed_in: bool) {
     s.set_footer("Connected · 127.0.0.1".into());
 }
 
+const FORMATTED: &str = "Here's the refreshed list.\n\n**Merged**\n- Android and DeX: custom accent colour picker ([PR 54](https://github.com/modnite/hearth-live-messenger/pull/54)).\n- Windows and Linux: Show friend code displays just the code.\n\n**Built, in testing**\n- All clients: backups run daily by default and restore when you sign in, so chats open on any client.\n\n**Just started**\n- Windows and Linux: \"Set up\" starts a **real** setup.";
+
 fn msg(own: bool, says: &str, body: &str) -> Msg {
     Msg { id: "".into(), kind: "msg".into(), own, says: says.into(), body: body.into(), ..Default::default() }
 }
@@ -95,6 +97,22 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         liked,
         voice(false, "Mira says:", false, 0.0, "0:14"),
     ];
+    let msgs = if std::env::args().any(|a| a == "--formatted") {
+        let show = |mut m: Msg| {
+            let b = crate::convo::blocks_of(&m.body, &[]);
+            m.formatted = !b.is_empty();
+            m.blocks = ModelRc::new(VecModel::from(b));
+            m
+        };
+        vec![
+            show(msg(false, "Mira says:", "what's in the next one?")),
+            show(mine("You say:", FORMATTED, "21:41", "✓✓")),
+            show(msg(false, "Mira says:", "~friday~ *saturday* then? run `hearth --version` after, half**word**bold *(ok)* 😀 *😀*\n1. one\n2. two\n  - deep https://hearth.example/a_b\n> a quote\n```\nlet a = 1;\n  indented 😀\n```\n---\n# Big\n## Middle")),
+            show(mine("You say:", "yes, _finally_", "21:43", "✓")),
+        ]
+    } else {
+        msgs
+    };
     c.set_pinned_text("The usual place, 7pm".into());
     let (grid, w) = (std::cell::RefCell::new(crate::emoji::Grid::default()), c.as_weak());
     c.on_grid_moved(move |width, top, height| {
