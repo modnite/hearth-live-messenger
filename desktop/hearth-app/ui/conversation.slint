@@ -1228,7 +1228,9 @@ export component ConversationWindow inherits Window {
                             border-radius: 6px;
                             background: ta.has-hover ? T.glow : transparent;
                             if it.has-picture: Picture { width: parent.width - 8px; height: parent.height - 8px; still: it.picture; frames: it.frames; frame-ms: it.frame-ms; image-fit: contain; }
-                            if !it.has-picture: Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
+                            if !it.has-picture && it.label != "": Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
+                            // a GIF still on its way: a plain tile, as on Android
+                            if !it.has-picture && it.label == "": Rectangle { width: parent.width - 8px; height: parent.height - 8px; border-radius: 6px; background: H.sky3; }
                             ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {

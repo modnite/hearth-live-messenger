@@ -196,15 +196,18 @@ pub fn gif_search(app: &App, win: &ConversationWindow, query: &str) {
 /// The last GIF page in the drawer; shown again as its pictures arrive.
 pub fn show_gifs(app: &App, win: &ConversationWindow) {
     let page = GIF_PAGE.with(|g| g.borrow().clone());
+    // a result whose picture could not be had leaves the grid instead of sitting there as a blank or a page title
     let items: Vec<PickItem> = page
         .iter()
+        .filter(|g| !app.pictures.failed(&format!("gif:{}", g.preview.as_ref().and_then(|p| p.url.clone()).unwrap_or_default())))
         .map(|g| {
             let id = g.id.clone().unwrap_or_default();
             GIFS.with(|m| m.borrow_mut().insert(id.clone(), g.clone()));
             let url = g.preview.as_ref().and_then(|p| p.url.clone()).unwrap_or_default();
             let pic = still(app, &url);
             let (frames, frame_ms) = app.pictures.frames(&format!("gif:{url}"));
-            PickItem { key: id.into(), label: g.title.clone().unwrap_or_default().into(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default(), frames, frame_ms }
+            // no label: a GIF still loading shows a plain tile (Android's), not its page title
+            PickItem { key: id.into(), label: slint::SharedString::new(), has_picture: pic.is_some(), picture: pic.map(|p| p.0).unwrap_or_default(), frames, frame_ms }
         })
         .collect();
     win.global::<ConvState>().set_gifs(ModelRc::new(VecModel::from(items)));
@@ -217,7 +220,16 @@ fn still(app: &App, url: &str) -> Option<(slint::Image, f32)> {
     let u = url.to_string();
     let svc = app.session()?.stickers().clone();
     // the sticker service fetch has a user agent, a timeout and a size cap; bare third-party fetches often came back blank
-    app.pictures.get(&format!("gif:{url}"), 200, move || async move { svc.picture(&u).await.ok().flatten().map(|b| b.to_vec()) })
+    // one more try after a moment: web GIF hosts often drop a request when a whole page of them is asked for at once
+    app.pictures.get(&format!("gif:{url}"), 200, move || async move {
+        match svc.picture(&u).await {
+            Ok(b) => b.map(|b| b.to_vec()),
+            Err(_) => {
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                svc.picture(&u).await.ok().flatten().map(|b| b.to_vec())
+            }
+        }
+    })
 }
 
 pub fn send_sticker(app: &App, conv: &Conv, key: &str) {
