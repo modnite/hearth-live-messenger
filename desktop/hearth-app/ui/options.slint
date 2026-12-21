@@ -15,6 +15,8 @@ export struct SettingItem {
     picture: image,
     has-picture: bool,
     progress: float,
+    note: string,        // action: what went wrong, in red above the label
+    working: bool,       // action: a sliding bar under the label, and the button waits
 }
 
 export component OptionsWindow inherits Window {
@@ -106,7 +108,7 @@ export component OptionsWindow inherits Window {
                                 padding-top: 4px;
                                 padding-bottom: 4px;
                                 for it[i] in root.items: Rectangle {
-                                    min-height: it.kind == "title" ? 34px : it.kind == "line" ? 1px : it.kind == "picture" ? 84px : (it.kind == "field" || it.kind == "password") ? 64px : 46px;
+                                    min-height: it.kind == "title" ? 34px : (it.working || it.note != "") ? 58px : it.kind == "line" ? 1px : it.kind == "picture" ? 84px : (it.kind == "field" || it.kind == "password") ? 64px : 46px;
                                     if i != root.items.length - 1 && it.kind != "title" && it.kind != "line": Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
                                     if it.kind == "title": Text {
                                         x: 0;
@@ -168,10 +170,18 @@ export component OptionsWindow inherits Window {
                                     }
                                     if it.kind == "action": HorizontalLayout {
                                         spacing: 12px;
-                                        Text { text: it.label; color: H.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                                        if !it.working && it.note == "": Text { text: it.label; color: H.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                                        if it.working || it.note != "": VerticalLayout {
+                                            alignment: center;
+                                            spacing: it.working ? 6px : 2px;
+                                            horizontal-stretch: 1;
+                                            if it.note != "": Text { text: it.note; color: H.danger; wrap: word-wrap; }
+                                            Text { text: it.label; color: H.text; }
+                                            if it.working: HorizontalLayout { alignment: start; HearthProgress { width: 150px; } }
+                                        }
                                         VerticalLayout {
                                             alignment: center;
-                                            PillButton { text: it.value; kind: it.danger ? PillKind.danger : PillKind.plain; enabled: !root.busy; clicked => { root.act(it.key); } }
+                                            PillButton { text: it.value; kind: it.danger ? PillKind.danger : PillKind.plain; enabled: !root.busy && !it.working; clicked => { root.act(it.key); } }
                                         }
                                     }
                                     if it.kind == "link": HorizontalLayout {

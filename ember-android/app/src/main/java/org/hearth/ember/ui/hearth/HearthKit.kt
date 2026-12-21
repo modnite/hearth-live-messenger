@@ -494,8 +494,8 @@ fun HearthEmpty(text: String, modifier: Modifier = Modifier) {
 
 /** A progress bar: an accent fill on the field colour, rounded, no end marker. A null [progress] slides a short fill across while the length is unknown. */
 @Composable
-fun HearthProgress(progress: Float?, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(H.Sky3)) {
+fun HearthProgress(progress: Float?, modifier: Modifier = Modifier, track: Color = H.Sky3) {
+    Box(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
         if (progress != null) Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp)).background(H.Accent))
         else {
             val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "busy").animateFloat(

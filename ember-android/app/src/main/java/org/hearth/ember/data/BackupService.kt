@@ -144,8 +144,6 @@ class BackupService(private val app: EmberApp, private val context: Context) {
         app.notifier.createChannels()
     }
 
-    internal fun showRestoring(on: Boolean) { _activity.value = if (on) BackupActivity(true, "Restoring your backup\u2026", false) else null }
-
     fun readUri(uri: Uri): ByteArray = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw BackupException("Could not read that file.")
 
     fun writeUri(uri: Uri, bytes: ByteArray) {

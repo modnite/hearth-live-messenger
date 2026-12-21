@@ -51,7 +51,7 @@ data class BackupState(
     val scheduleOn: Boolean, val scheduleValue: String, val chatHistory: Boolean, val media: Boolean, val keepLast: Int, val keyCipher: String,
     val places: List<PlaceItem> = emptyList(), val serverAdded: Boolean = false,
     val backUpNowValue: String? = null, val activity: String? = null, val progress: Float? = null, val canCancel: Boolean = false,
-    val encryption: String? = null, val syncOn: Boolean = true,
+    val encryption: String? = null, val syncOn: Boolean = true, val syncing: Boolean = false, val syncFailed: String? = null,
 )
 
 /** A place backups already go to, with how the last backup there went. */
@@ -65,10 +65,10 @@ fun BackupSettingsView(
     onSchedule: (Boolean) -> Unit, onScheduleEdit: () -> Unit, onChatHistory: (Boolean) -> Unit, onMedia: (Boolean) -> Unit,
     onKeepLast: () -> Unit, onKey: () -> Unit, onRestore: () -> Unit,
     onPlace: (Int) -> Unit = {}, onBackUpNow: (() -> Unit)? = null, onCancelBackup: () -> Unit = {}, onEncryption: () -> Unit = {},
-    status: org.hearth.ember.ui.settings.BackupStatus? = null, onAllowExact: () -> Unit = {}, onSync: (Boolean) -> Unit = {},
+    status: org.hearth.ember.ui.settings.BackupStatus? = null, onAllowExact: () -> Unit = {}, onSync: (Boolean) -> Unit = {}, onSyncAgain: () -> Unit = {},
 ) {
     SettingsPage("Backup and encryption", onBack) {
-        if (status != null) BackupStatusBlock(status, onAllowExact)
+        if (status != null) BackupStatusBlock(status, onAllowExact, state.progress, onCancelBackup.takeIf { state.canCancel })
         if (state.quotaMb > 0) Column(
             Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(H.TagServer)
                 .border(1.dp, H.CardLine, RoundedCornerShape(10.dp)).padding(horizontal = 13.dp, vertical = 11.dp),
@@ -84,6 +84,17 @@ fun BackupSettingsView(
             Text("${state.usedMb} MB used · files up to ${state.fileMaxMb} MB", style = H.small)
         }
         SwitchRow("Keep in sync with my other devices", state.syncOn, onSync)
+        if (state.syncOn && (state.syncing || state.syncFailed != null)) Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            if (state.syncing) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Syncing", style = H.small)
+                org.hearth.ember.ui.hearth.HearthProgress(null)
+            } else {
+                Text(state.syncFailed.orEmpty(), style = H.small.copy(color = H.Danger), modifier = Modifier.weight(1f))
+                Text("Try again", style = H.bold.copy(color = H.Link), modifier = Modifier.clickable(onClick = onSyncAgain).padding(start = 12.dp, top = 6.dp, bottom = 6.dp))
+            }
+        }
         CapsTitle("Places")
         state.places.forEachIndexed { i, p -> SettingRow(p.label, p.status, onClick = { onPlace(i) }) }
         if (!state.serverAdded) SettingRow("This server", onClick = onThisServer)
@@ -101,12 +112,9 @@ fun BackupSettingsView(
         SwitchRow("Chat history", state.chatHistory, onChatHistory)
         SwitchRow("Pictures, videos and files", state.media, onMedia)
         if (onBackUpNow != null) SettingRow("Back up now", state.backUpNowValue, onClick = onBackUpNow)
-        if (state.activity != null) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (state.activity != null && !state.canCancel) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(state.activity, style = H.small)
-            if (state.progress != null) Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(H.Line)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(state.progress.coerceIn(0f, 1f)).clip(RoundedCornerShape(4.dp)).background(H.Accent))
-            } else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = H.Accent, trackColor = H.Line)
-            if (state.canCancel) Text("Cancel backup", style = H.bold.copy(color = H.Accent), modifier = Modifier.clickable(onClick = onCancelBackup))
+            org.hearth.ember.ui.hearth.HearthProgress(state.progress)
         }
         SettingRow("Keep the last ${state.keepLast}", onClick = onKeepLast)
         SettingRow("Backup key", state.keyCipher.ifBlank { null }, onClick = onKey)
@@ -117,7 +125,7 @@ fun BackupSettingsView(
 
 /** Did the last backup finish, when, and when the next one starts: always at the top, so it never needs babysitting. */
 @Composable
-fun BackupStatusBlock(status: org.hearth.ember.ui.settings.BackupStatus, onAllowExact: () -> Unit) {
+fun BackupStatusBlock(status: org.hearth.ember.ui.settings.BackupStatus, onAllowExact: () -> Unit, progress: Float? = null, onCancel: (() -> Unit)? = null) {
     val (mark, ink, fill) = when (status.kind) {
         K.Ok -> Triple(H.SqOnline, if (org.hearth.ember.ui.hearth.HearthLook.dark) H.SqOnline else Color(0xFF256B25), H.SqOnline.copy(alpha = 0.12f))
         K.Failed -> Triple(H.SqBusy, H.Danger, H.SqBusy.copy(alpha = 0.1f))
@@ -134,8 +142,12 @@ fun BackupStatusBlock(status: org.hearth.ember.ui.settings.BackupStatus, onAllow
             Spacer(Modifier.width(8.dp))
             Text(status.title, style = H.bold.copy(color = ink))
         }
-        if (status.detail.isNotBlank()) Text(status.detail, style = H.small.copy(color = if (status.kind == K.Failed) ink else H.TextSoft))
-        status.next?.let { Text(it, style = H.small) }
+        val part = if (status.kind == K.Running && progress != null && '%' !in status.detail) ", ${(progress.coerceIn(0f, 1f) * 100).toInt()}%" else ""
+        if (status.detail.isNotBlank()) Text(status.detail + part, style = H.small.copy(color = if (status.kind == K.Failed) ink else H.TextSoft))
+        if (status.kind == K.Running) {
+            org.hearth.ember.ui.hearth.HearthProgress(progress, Modifier.padding(vertical = 4.dp), track = H.Line)
+            if (onCancel != null) Text("Cancel", style = H.bold.copy(color = H.Link), modifier = Modifier.clickable(onClick = onCancel).padding(top = 4.dp, bottom = 2.dp, end = 12.dp))
+        } else status.next?.let { Text(it, style = H.small) }
         if (status.inexact) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("Android may start it late", style = H.small.copy(color = H.Danger), modifier = Modifier.weight(1f))
             Text("Allow alarms", style = H.small.copy(color = H.Link), modifier = Modifier.clickable(onClick = onAllowExact).padding(6.dp))

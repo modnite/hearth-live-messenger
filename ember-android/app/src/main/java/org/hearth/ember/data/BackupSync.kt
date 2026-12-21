@@ -2,9 +2,13 @@ package org.hearth.ember.data
 
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,6 +28,19 @@ import org.hearth.ember.EmberApp
 class BackupSync(private val app: EmberApp, private val backup: BackupService) {
     enum class SignIn { Restored, Fresh, NeedsEarlierPassword, Off }
     enum class Saved { Written, Current, CannotOpen, NoPassword, Off }
+
+    /** What the line under the list and the sync row on the backup page say. */
+    enum class Now { Idle, Restoring, RestoreFailed, Syncing }
+
+    private val _now = MutableStateFlow(Now.Idle)
+    val now: StateFlow<Now> = _now.asStateFlow()
+
+    /** Why the last sync did not work, or null. */
+    private val _failed = MutableStateFlow<String?>(null)
+    val failed: StateFlow<String?> = _failed.asStateFlow()
+
+    /** The password just typed, until its backup is back: "Try again" needs it. */
+    private var password: String? = null
 
     private val settings get() = backup.settings
     private val gate = Mutex()
@@ -65,18 +82,25 @@ class BackupSync(private val app: EmberApp, private val backup: BackupService) {
     /** Right after signing in with [password] (or joining): puts the backup back in the background, asking only when the password does not open it. */
     fun afterSignIn(password: String) {
         job?.cancel()
+        this.password = password
+        _now.value = Now.Idle
+        _failed.value = null
         job = app.scope.launch(Dispatchers.Default) {
             for (wait in longArrayOf(0, 15_000, 60_000)) {
                 delay(wait)
-                val found = runCatching { signedIn(password) }
-                if (found.isFailure) continue
-                if (found.getOrNull() == SignIn.NeedsEarlierPassword) backup.firstLoginOffer.value = password
+                val found = try { signedIn(password) } catch (e: CancellationException) { throw e } catch (e: Exception) { _now.value = Now.RestoreFailed; continue }
+                this@BackupSync.password = null
+                _now.value = Now.Idle
+                if (found == SignIn.NeedsEarlierPassword) backup.firstLoginOffer.value = password
                 return@launch
             }
             // The server did not answer: at least put the key under the password, for the next save.
             runCatching { backup.adoptPassword(password, false) }
         }
     }
+
+    /** "Try again" in the line under the list. */
+    fun restoreAgain() { password?.let { afterSignIn(it) } }
 
     suspend fun signedIn(password: String): SignIn {
         if (!settings.syncOn) { ownKey(); backup.adoptPassword(password, false); return SignIn.Off }
@@ -89,24 +113,25 @@ class BackupSync(private val app: EmberApp, private val backup: BackupService) {
                 return SignIn.Off
             }
             if (file == null) { backup.adoptPassword(password, false); false } else {
+                _now.value = Now.Restoring
+                val shown = System.nanoTime()
                 val o = try { open(file, password) } catch (e: BackupException) {
                     if (e.needsPassword || e.needsPassphrase) return SignIn.NeedsEarlierPassword
                     throw e
                 }
-                backup.showRestoring(true)
-                try {
-                    val me = app.store.userId
-                    backup.putBack(o.content, settingsToo = !settings.settingsHere(me))
-                    settings.noteSettingsHere(me)
-                } finally { backup.showRestoring(false) }
+                val me = app.store.userId
+                backup.putBack(o.content, settingsToo = !settings.settingsHere(me))
+                settings.noteSettingsHere(me)
                 // Already under this password: keep its envelope, so signing in does not write the same backup again.
                 if (o.envelope != null && runCatching { PasswordWrap.unwrap(o.envelope, password) }.isSuccess) settings.setLocal(o.key, o.envelope, isNew = false)
                 else settings.setLocal(o.key, PasswordWrap.wrap(o.key.bytes, password))
                 app.store.restoreOffered = true
+                stay(shown)
                 true
             }
         }
-        save()
+        // What was there is back; a save that fails is tried again the next time the app is opened.
+        runCatching { save() }
         return if (found) SignIn.Restored else SignIn.Fresh
     }
 
@@ -130,8 +155,25 @@ class BackupSync(private val app: EmberApp, private val backup: BackupService) {
     /** Once a day at most, when the app comes to the front. */
     fun daily() {
         if (!app.store.signedIn || System.currentTimeMillis() - settings.syncAt(app.store.userId) < 20 * 3600_000L || job?.isActive == true) return
-        job = app.scope.launch(Dispatchers.Default) { runCatching { save() } }
+        syncNow()
     }
+
+    /** Save now, saying so on the backup page. */
+    fun syncNow() {
+        if (!app.store.signedIn || !settings.syncOn || job?.isActive == true) return
+        job = app.scope.launch(Dispatchers.Default) {
+            _failed.value = null
+            _now.value = Now.Syncing
+            val shown = System.nanoTime()
+            val why = try { save(); null } catch (e: CancellationException) { throw e } catch (e: java.io.IOException) { "Couldn't reach the server" } catch (e: Exception) { (e.message ?: "The sync didn't finish").trimEnd('.') }
+            stay(shown)
+            _now.value = Now.Idle
+            _failed.value = why
+        }
+    }
+
+    /** The work takes well under a second; what is shown stays long enough to be read. */
+    private suspend fun stay(shown: Long) = delay(1000 - (System.nanoTime() - shown) / 1_000_000)
 
     /** Bring the server's copy up to date, if syncing is on. A backup this phone cannot open is left alone, never buried under a newer one. */
     suspend fun save(): Saved {

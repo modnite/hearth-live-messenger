@@ -116,6 +116,8 @@ fun HearthBackupPage(nav: NavHostController) {
     var turningOn by remember { mutableStateOf(false) }
     val activity by app.backup.activity.collectAsState()
     val backingUp = activity?.restore == false
+    val syncNow by app.backup.sync.now.collectAsState()
+    val syncFailed by app.backup.sync.failed.collectAsState()
     val busy = progress != null || activity != null
     val e2ee by app.e2ee.status.collectAsState()
     // Read here so the page redraws whenever a backup setting changes.
@@ -189,6 +191,7 @@ fun HearthBackupPage(nav: NavHostController) {
         progress = if (backingUp) activity?.fraction else null,
         canCancel = backingUp,
         encryption = encryptionLine(app.e2ee.latestKeyId, e2ee), syncOn = settings.syncOn,
+        syncing = syncNow == org.hearth.ember.data.BackupSync.Now.Syncing, syncFailed = syncFailed,
     )
 
     BackupSettingsView(
@@ -223,7 +226,8 @@ fun HearthBackupPage(nav: NavHostController) {
         onBackUpNow = {
             if (settings.destinations.isEmpty()) say("Add a place to keep backups first.") else if (!busy) backUpNow()
         },
-        onSync = { on -> settings.syncOn = on; if (on) app.backup.sync.daily() },
+        onSync = { on -> settings.syncOn = on; if (on) app.backup.sync.syncNow() },
+        onSyncAgain = { app.backup.sync.syncNow() },
         onCancelBackup = { BackupScheduler.cancel(context) },
         status = org.hearth.ember.ui.settings.BackupStatus.of(settings.destinations, settings.lastRuns, activity, settings.nextAt, settings.schedule != Schedule.Off, BackupScheduler.exactAllowed(context)),
         onAllowExact = {

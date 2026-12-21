@@ -281,6 +281,7 @@ impl App {
             let _ = slint::quit_event_loop();
         });
         cb!(on_footer_clicked, |app| app.reconnect());
+        cb!(on_restore_again, |app| crate::backup::again(&app));
         cb!(on_dialog_done, |app, key| app.dialog_done(&key));
         cb!(on_dialog_cancelled, |app, key| if key == crate::backup::KEY {
             app.main.global::<MainState>().set_dialog_open(true);
@@ -835,7 +836,7 @@ impl App {
                 let s = self.main.global::<MainState>();
                 let server = s.get_server();
                 let (text, sq) = match st {
-                    C::Open => (format!("Connected · {}", server), "online"),
+                    C::Open => (format!("Connected · {}", server.split("://").last().unwrap_or(&server).trim_end_matches('/')), "online"),
                     C::Connecting => ("Connecting".to_string(), "away"),
                     C::Reconnecting => ("Reconnecting".to_string(), "away"),
                     _ => ("Not connected".to_string(), "busy"),

@@ -96,6 +96,8 @@ struct Inner {
     restore: RestoreSettings,
     state: Mutex<State>,
     gate: tokio::sync::Mutex<()>,
+    /// A backup was found and is being put back.
+    restoring: tokio::sync::watch::Sender<bool>,
 }
 
 /// Keeps this account's backup on the server current, and puts it back at sign-in.
@@ -134,12 +136,17 @@ impl BackupSync {
         let path = path.into();
         let state = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         BackupSync {
-            inner: Arc::new(Inner { session, server_url: server_url.into(), path, protector, dump, restore, state: Mutex::new(state), gate: tokio::sync::Mutex::new(()) }),
+            inner: Arc::new(Inner { session, server_url: server_url.into(), path, protector, dump, restore, state: Mutex::new(state), gate: tokio::sync::Mutex::new(()), restoring: tokio::sync::watch::channel(false).0 }),
         }
     }
 
     pub fn default_path() -> PathBuf {
         crate::store::data_dir().join("backup-sync.json")
+    }
+
+    /// True from the moment a backup is found until it is back (or could not be put back).
+    pub fn restoring(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.inner.restoring.subscribe()
     }
 
     pub fn enabled(&self) -> bool {
@@ -268,10 +275,24 @@ impl BackupSync {
     }
 
     async fn restore_sealed_under(&self, sealed: &str, password: &str, new_install: bool) -> Result<SignInRestore> {
+        let r = self.put_back_newest(sealed, password, new_install).await;
+        self.inner.restoring.send_replace(false);
+        if matches!(r, Ok(SignInRestore::Restored | SignInRestore::Fresh)) {
+            // What was there is back; a save that fails is tried again by whoever keeps the backup current.
+            if let Err(e) = self.save().await {
+                log::warn!("backup after signing in: {e}");
+            }
+        }
+        r
+    }
+
+    async fn put_back_newest(&self, sealed: &str, password: &str, new_install: bool) -> Result<SignInRestore> {
         let found = {
             let _gate = self.inner.gate.lock().await;
             match self.newest().await {
-                Ok(Some(file)) => match self.open(&file, Some(sealed)).await {
+                Ok(Some(file)) => {
+                    self.inner.restoring.send_replace(true);
+                    match self.open(&file, Some(sealed)).await {
                     Ok(o) => {
                         self.put_back(&o.content, new_install).await?;
                         // Already under this password: keep its envelope, so signing in does not write the same backup again.
@@ -283,7 +304,8 @@ impl BackupSync {
                     }
                     Err(crate::error::Error::Backup(e)) if e.needs_password || e.needs_passphrase => return Ok(SignInRestore::NeedsEarlierPassword),
                     Err(e) => return Err(e),
-                },
+                }
+                }
                 Ok(None) => {
                     self.own_key(password).await?;
                     false
@@ -292,7 +314,6 @@ impl BackupSync {
                 Err(e) => return Err(e),
             }
         };
-        self.save().await?;
         Ok(if found { SignInRestore::Restored } else { SignInRestore::Fresh })
     }
 

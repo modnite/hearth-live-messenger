@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -49,7 +51,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision.asStateFlow()
 
-    private val keys = HashMap<String, ByteArray>() // key id -> group key
+    private val keys = java.util.concurrent.ConcurrentHashMap<String, ByteArray>() // key id -> group key
     private var latest: String? = null
     val latestKeyId: String? get() = latest
 
@@ -91,9 +93,9 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     }.getOrNull()
 
     /** Tell the server about this phone and learn which group keys it can open. Safe to call often. */
-    suspend fun init(createIfMissing: Boolean = false) = gate.withLock { initLocked(createIfMissing) }
+    suspend fun init(createIfMissing: Boolean = false) = withContext(Dispatchers.Default) { gate.withLock { initLocked(createIfMissing) } }
 
-    /** One at a time: starting up and restoring a backup both read and add keys. */
+    /** One at a time: starting up and restoring a backup both read and add keys. Never held while waiting for the main thread. */
     private val gate = kotlinx.coroutines.sync.Mutex()
 
     private suspend fun initLocked(createIfMissing: Boolean) {
@@ -141,7 +143,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
         var taken = 0
         for ((kid, group) in found) {
             // The id is made from the key, so a damaged or mislabelled one is noticed.
-            if (kid in keys || keyId(group) != kid) continue
+            if (keys.containsKey(kid) || keyId(group) != kid) continue
             if (runCatching { api.e2eeWrap(store.deviceId, store.deviceId, kid, wrap(publicKey(), group)) }.isFailure) continue
             keys[kid] = group
             if (latest == null) latest = kid
@@ -157,7 +159,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
      * Open the encrypted chats with what a backup holds: its group keys, and for older backups the private key of the device that made it. This
      * phone keeps its own private key: taking over the other one's would leave it unable to read what the server holds for it.
      */
-    suspend fun restore(oldSecret: String?, saved: Map<String, String>) = gate.withLock {
+    suspend fun restore(oldSecret: String?, saved: Map<String, String>) = withContext(Dispatchers.Default) { gate.withLock {
         initLocked(false) // registers this phone first, so the server knows who the keys are for
         val found = LinkedHashMap<String, ByteArray>()
         for ((kid, key) in saved) runCatching { ub64(key) }.getOrNull()?.takeIf { it.size == 32 }?.let { found[kid] = it }
@@ -167,7 +169,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
             approveOthers()
             _revision.value++
         }
-    }
+    } }
 
     /** Hand the key to any of this person's other devices that does not have it yet (a new phone being let in). */
     private suspend fun approveOthers() {

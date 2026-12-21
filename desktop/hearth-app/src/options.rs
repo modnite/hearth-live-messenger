@@ -1,5 +1,4 @@
 //! Options window: Ember's pages, one card of rows each.
-use hearth_core::backup_sync::Saved;
 use crate::app::{friendly, ui, App};
 use crate::pictures::{letter, name_colour};
 use crate::*;
@@ -123,6 +122,13 @@ impl Options {
         self.show_page(app);
     }
 
+    /// Show how the backup stands, if its page is the one up.
+    pub fn backup_changed(&self, app: &App) {
+        if PAGES.get(self.win.get_page() as usize) == Some(&"Files and backup") {
+            self.show_page(app);
+        }
+    }
+
     fn show_page(&self, app: &App) {
         let page = self.win.get_page() as usize;
         let p = app.prefs.borrow().clone();
@@ -182,7 +188,7 @@ impl Options {
                 action("open-downloads", "", "Open folder", false),
                 item("title", "", "Backup"),
                 switch("backup-sync", "Keep in sync with my other devices", backup.as_ref().map(|b| b.enabled()).unwrap_or(false)),
-                action("backup-now", &crate::backup::last_line(backup.as_ref().map(|b| b.last_at()).unwrap_or(0)), "Back up now", false),
+                app.backup.row(),
             ],
             "Appearance" => vec![
                 choice("theme", "Theme", &["Light", "Dark", "Black"], p.theme),
@@ -242,6 +248,9 @@ impl Options {
         if key == "backup-sync" {
             if let Some(b) = app.backup.sync() {
                 b.set_enabled(v);
+                if v {
+                    crate::backup::save(app, false);
+                }
             }
             return;
         }
@@ -518,16 +527,7 @@ impl Options {
                 tokio::spawn(async move { cb(api.purge_all_pins().await.map(|_| "Pinned history cleared.".to_string()).map_err(|e| friendly(&e))) });
             }
             "backup-now" => {
-                let Some(sync) = app.backup.sync() else { return };
-                let cb = self.busy_then(|app, o| o.show_page(app));
-                tokio::spawn(async move { 
-                    cb(match sync.save_now().await {
-                        Ok(Saved::NoPassword) => Err("Sign out and sign in with your password once, then backups can run.".into()),
-                        Ok(Saved::CannotOpen) => Err("The newest backup is under another password. Sign in with your password to restore it.".into()),
-                        Ok(_) => Ok("Backed up.".to_string()),
-                        Err(e) => Err(friendly(&e)),
-                    })
-                });
+                crate::backup::save(app, true);
             }
             "open-downloads" => {
                 let dir = hearth_core::store::data_dir().join("downloads");

@@ -3,6 +3,10 @@
 One entry per release. All dates are 2026.
 
 ## Next
+- Backups restore by themselves: sign in with your password on a phone or a computer and your keys, settings, stickers and GIFs come back, so encrypted chats, shared media and voice messages open there too. One backup is shared by Android, Windows and Linux and kept in sync (Backup and encryption, on by default).
+- Fixed: a phone that restored a backup could lose access to its encrypted chats after a restart.
+- A line under the list says whether you are connected, as on the desktop, and shows a backup being restored, with Try again if that fails.
+- The backup page shows a sync while it runs or when it fails, and a running backup with its progress and Cancel at the top.
 - Shared media is a browser: Photos and videos, Files and Voice, by month. Photos and videos open in one viewer (swipe, or tap in the strip along the bottom), PDFs and text files open in it too, and each can be saved or shown in the chat. Voice messages play in the list.
 - Encrypted photos and files open and save properly from the chat.
 - Your colour: an accent of your own from Appearance, with a Colour and a Strength slider or a colour code, previewed live (the same colours as the desktop app). A sheet on the phone, a card in DeX.
