@@ -23,6 +23,8 @@ mod tray;
 mod updater;
 mod voice;
 mod video;
+mod media;
+mod shared;
 mod viewer;
 mod wallpaper;
 
@@ -54,7 +56,7 @@ fn main() -> anyhow::Result<()> {
         demo::demo_call(has("--demo-group-call"), people, has("--focus"))?.run()?;
     } else if let Some(path) = args.iter().find_map(|a| a.strip_prefix("--demo-viewer=")) {
         let bytes = std::fs::read(path)?;
-        viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes, path.ends_with(".mp4"));
+        viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes);
         slint::run_event_loop_until_quit()?;
     } else if let Some(page) = args.iter().find_map(|a| a.strip_prefix("--demo-options=")) {
         demo::demo_options(page)?.run()?;

@@ -142,13 +142,13 @@ import org.hearth.ember.ember
 import org.hearth.ember.notify.SoundPlayer
 import org.hearth.ember.ui.ProgressRelay
 import org.hearth.ember.ui.chat.EncryptedImage
-import org.hearth.ember.ui.chat.ImageViewer
+import org.hearth.ember.ui.chat.MediaViewer
+import org.hearth.ember.ui.chat.shared
 import org.hearth.ember.ui.chat.MediaPicker
 import org.hearth.ember.ui.chat.Mentions
 import org.hearth.ember.ui.chat.SpellChecker
 import org.hearth.ember.ui.chat.SpellError
 import org.hearth.ember.ui.chat.VideoThumbs
-import org.hearth.ember.ui.chat.VideoViewer
 import org.hearth.ember.ui.chat.VoiceBubble
 import org.hearth.ember.ui.chat.VoiceRecorder
 import org.hearth.ember.ui.chat.Wallpapers
@@ -233,8 +233,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     var picked by remember(roomId) { mutableStateOf(listOf<String>()) }
     var confirmDelete by remember { mutableStateOf<List<Message>?>(null) }
     var forwardingAll by remember { mutableStateOf<List<Message>?>(null) }
-    var viewer by remember { mutableStateOf<Attachment?>(null) }
-    var videoViewer by remember { mutableStateOf<Attachment?>(null) }
+    var viewer by remember { mutableStateOf<org.hearth.ember.data.RoomMediaItem?>(null) }
     var stickerFor by remember { mutableStateOf<Attachment?>(null) }
     var infoFor by remember { mutableStateOf<Message?>(null) }
     var reactFor by remember { mutableStateOf<Message?>(null) }
@@ -399,6 +398,16 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
         }
     }
 
+    // "Show in chat" in the shared media browser comes back here with the message to go to.
+    val asked by org.hearth.ember.ui.chat.ShowInChat.asked.collectAsState()
+    LaunchedEffect(asked, lines.isEmpty()) {
+        val ask = asked
+        if (ask != null && ask.roomId == roomId && lines.isNotEmpty()) {
+            org.hearth.ember.ui.chat.ShowInChat.asked.value = null
+            jumpTo(ask.messageId)
+        }
+    }
+
     // Pictures, videos and files wait for a look before they go: from the gallery, the camera or the file picker.
     var outgoing by remember(roomId) { mutableStateOf<List<Uri>?>(null) }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> if (uris.isNotEmpty()) outgoing = uris }
@@ -558,10 +567,10 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         else ({
                             Attachments(
                                 m, room, l.mine,
-                                onImage = { viewer = it }, onVideo = { videoViewer = it }, onSticker = { stickerFor = it },
+                                onImage = { viewer = m.shared(it) }, onVideo = { viewer = m.shared(it) }, onSticker = { stickerFor = it },
                                 // A long press on a picture, sticker or file opens the message menu, as it does on the bubble around it.
                                 onHold = { if (l.key !in picked) picked = picked + l.key },
-                                onFile = { a -> scope.launch { openFile(context, a) { notice = it } } },
+                                onFile = { a -> if (org.hearth.ember.ui.chat.kindOf(app, a).document) viewer = m.shared(a) else scope.launch { openFile(context, a, roomId) { notice = it } } },
                             )
                         })
                     },
@@ -908,8 +917,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
         ), onDismiss = { stickerFor = null })
     }
 
-    viewer?.let { ImageViewer(it) { viewer = null } }
-    videoViewer?.let { VideoViewer(it, roomId) { videoViewer = null } }
+    viewer?.let { MediaViewer(roomId, it, onShowInChat = { id -> viewer = null; jumpTo(id) }) { viewer = null } }
 }
 
 /** Chats a message can be forwarded to: not encrypted ones, newest first. */

@@ -59,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -116,7 +118,7 @@ suspend fun videoSource(app: EmberApp, a: Attachment, roomId: String): VideoSour
 object VideoThumbs {
     class Thumb(val bitmap: Bitmap?, val durationMs: Long)
 
-    private val cache = LruCache<String, Thumb>(40)
+    private val cache = LruCache<String, Thumb>(120)
 
     suspend fun of(app: EmberApp, a: Attachment): Thumb? {
         cache.get(a.id)?.let { return it }
@@ -140,13 +142,30 @@ object VideoThumbs {
     }
 }
 
-/** A video full screen, over the chat, with play and pause, a scrubber and the sound it came with. Back or the X returns to the chat. */
+/**
+ * One video in the viewer. It is only opened while it is the one on screen ([active]); beside it, it is its first picture. A tap shows
+ * or hides the controls, which the viewer's own bars follow ([controls]), and they step aside by themselves while it plays.
+ */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoViewer(attachment: Attachment, roomId: String, onClose: () -> Unit) {
+fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls: Boolean, onControls: (Boolean) -> Unit, bottomInset: Dp) {
+    val app = LocalContext.current.ember
+    if (!active) {
+        val thumb by produceState<VideoThumbs.Thumb?>(null, attachment.id) { if (attachment.encrypted == 0) value = VideoThumbs.of(app, attachment) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            thumb?.bitmap?.let { androidx.compose.foundation.Image(it.asImageBitmap(), attachment.filename, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+        }
+        return
+    }
     val context = LocalContext.current
-    val app = context.ember
-    val source by produceState<VideoSource?>(null, attachment.id) { value = videoSource(app, attachment, roomId) }
+    val latestControls by androidx.compose.runtime.rememberUpdatedState(onControls)
+    var tries by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    val source by produceState<VideoSource?>(null, attachment.id, tries) {
+        failed = false
+        value = videoSource(app, attachment, roomId)
+        failed = value == null
+    }
     val player = remember {
         ExoPlayer.Builder(context)
             // The app's own HTTP client, so the request carries the sign-in cookie and the server can answer byte ranges (seeking).
@@ -186,7 +205,6 @@ fun VideoViewer(attachment: Attachment, roomId: String, onClose: () -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { player.release() } }
     // Hearth's own controls over the picture: a tap shows or hides them, and they step aside on their own while the video plays.
-    var shown by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var length by remember { mutableLongStateOf(0L) }
@@ -198,9 +216,9 @@ fun VideoViewer(attachment: Attachment, roomId: String, onClose: () -> Unit) {
             delay(200)
         }
     }
-    LaunchedEffect(shown, playing) { if (shown && playing) { delay(2600); shown = false } }
-    FullScreenDialog(onClose) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+    LaunchedEffect(controls, playing) { if (controls && playing) { delay(2600); latestControls(false) } }
+    LaunchedEffect(playing) { if (!playing) latestControls(true) }
+        Box(Modifier.fillMaxSize()) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -210,29 +228,31 @@ fun VideoViewer(attachment: Attachment, roomId: String, onClose: () -> Unit) {
                         setKeepScreenOn(true)
                     }
                 },
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+                modifier = Modifier.fillMaxSize(),
             )
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { shown = !shown } })
+            val latestShown by androidx.compose.runtime.rememberUpdatedState(controls)
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { latestControls(!latestShown) } })
             val ready = source != null && playError.value == null
-            androidx.compose.animation.AnimatedVisibility(ready && shown, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    ViewerButton({ if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }; shown = true }, Modifier.align(Alignment.Center), size = 64.dp) {
+            androidx.compose.animation.AnimatedVisibility(ready && controls, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                Box(Modifier.fillMaxSize()) {
+                    ViewerButton({ if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }; latestControls(true) }, Modifier.align(Alignment.Center), size = 64.dp) {
                         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(34.dp))
                     }
                     Row(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset).fillMaxWidth()
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(callTimer(position), style = H.small.copy(color = Color.White))
-                        Scrubber(if (length > 0) position.toFloat() / length else 0f, Modifier.weight(1f)) { f -> player.seekTo((f * length).toLong()); position = (f * length).toLong(); shown = true }
+                        Scrubber(if (length > 0) position.toFloat() / length else 0f, Modifier.weight(1f)) { f -> player.seekTo((f * length).toLong()); position = (f * length).toLong(); latestControls(true) }
                         Text(callTimer(length), style = H.small.copy(color = Color.White.copy(alpha = 0.75f)))
                     }
                 }
             }
-            if (source == null) {
+            if (failed) ViewerNote(if (attachment.encrypted != 0) "This was sent encrypted, and this phone doesn't have the key yet." else "It could not be downloaded.", "Try again") { tries++ }
+            else if (source == null) {
                 val download = org.hearth.ember.ui.Transfers.downloads[attachment.id]
                 if (download != null && download.total > 0L) {
                     Column(
@@ -253,26 +273,21 @@ fun VideoViewer(attachment: Attachment, roomId: String, onClose: () -> Unit) {
                     }
                 } else HearthSpinner(Modifier.align(Alignment.Center), size = 36.dp, color = Color.White, track = Color.White.copy(alpha = 0.2f))
             }
-            ViewerButton(onClose, Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
-                Icon(Icons.Filled.Close, "Close")
-            }
-            if (source == null && attachment.encrypted != 0) Text("Opening the encrypted video…", style = H.body.copy(color = Color.White.copy(alpha = 0.75f)), modifier = Modifier.align(Alignment.BottomCenter).padding(32.dp))
             playError.value?.let {
                 Text(
                     "This video could not be played.",
                     style = H.body.copy(color = Color.White.copy(alpha = 0.85f)),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 64.dp, start = 24.dp, end = 24.dp),
                 )
             }
             if (playError.value == null && suppression.value != 0) {
                 Text(
                     "Paused while a call or another app has the sound.",
                     style = H.body.copy(color = Color.White.copy(alpha = 0.85f)),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 64.dp, start = 24.dp, end = 24.dp),
                 )
             }
         }
-    }
 }
 
 /** The video's seek bar: a thin white track with an accent fill and a round knob; tap or drag anywhere on it. */

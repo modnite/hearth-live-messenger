@@ -3,7 +3,7 @@ use crate::app::{friendly, ui, App};
 use crate::pictures::{letter, name_colour};
 use crate::*;
 use chrono::{Local, TimeZone};
-use hearth_core::models::{Attachment as CoreAttachment, Message, Room};
+use hearth_core::models::{Attachment as CoreAttachment, MediaItem, Message, Room};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -103,7 +103,7 @@ fn kind_of(a: &CoreAttachment) -> &'static str {
     }
 }
 
-fn size_text(n: i64) -> String {
+pub fn size_text(n: i64) -> String {
     let n = n as f64;
     if n >= 1_048_576.0 {
         format!("{:.1} MB", n / 1_048_576.0)
@@ -1176,7 +1176,7 @@ impl Conv {
     }
 
     /// Bring a message into view and mark it for a moment (older history loads first if it is not here yet).
-    fn jump(self: &Rc<Self>, app: &Rc<App>, id: &str) {
+    pub fn jump(self: &Rc<Self>, app: &Rc<App>, id: &str) {
         let here = self.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id));
         if !here {
             if !self.no_more_older.get() {
@@ -1490,20 +1490,9 @@ impl Conv {
         }
     }
 
-    fn show_shared(&self, _app: &App) {
-        let mut items: Vec<SharedString> = vec![];
-        let mut targets = vec![];
-        for m in self.messages.borrow().iter().rev() {
-            for (j, a) in m.attachments.clone().unwrap_or_default().iter().enumerate() {
-                items.push(format!("{} · {}", a.filename.clone().unwrap_or_default(), time_of(m.created_at).format("%-d %b")).into());
-                targets.push(format!("{}:{j}", m.id.clone().unwrap_or_default()));
-            }
-        }
-        *self.list_targets.borrow_mut() = targets;
-        self.win.set_list_title("Shared".into());
-        self.win.set_list_items(ModelRc::new(VecModel::from(items)));
-        self.win.set_list_key("shared".into());
-        self.win.set_list_open(true);
+    fn show_shared(&self, app: &Rc<App>) {
+        let title = self.room(app).map(|r| r.title(&app.me_id())).unwrap_or_default();
+        crate::shared::open(app, &self.room_id, &title);
     }
 
     fn show_invite(&self, app: &App) {
@@ -1585,17 +1574,18 @@ impl Conv {
         }
     }
 
-    fn open_attachment(&self, app: &App, i: usize, j: usize, save: bool) {
+    fn open_attachment(&self, app: &Rc<App>, i: usize, j: usize, save: bool) {
         let Some(id) = self.message_id(i) else { return };
         let Some(m) = self.message(&id) else { return };
         let Some(a) = m.attachments.and_then(|v| v.get(j).cloned()) else { return };
         if !save && kind_of(&a) == "voice" {
-            self.play_voice(app, a);
+            play_voice(app, &self.room_id, a);
             return;
         }
-        if !save && matches!(kind_of(&a), "image" | "video") {
-            let video = kind_of(&a) == "video";
-            crate::viewer::open(app, &self.room_id, a, video);
+        let kind = crate::media::kind(&a);
+        if !save && (kind.visual() || kind.document()) {
+            let item = MediaItem { attachment: a, created_at: m.created_at, message_id: m.id, user_id: m.user_id };
+            crate::viewer::open(app, &self.room_id, item);
             return;
         }
         open_file(app, &self.room_id, a, save);
@@ -1604,28 +1594,6 @@ impl Conv {
     fn attachment_key(&self, _app: &App, i: usize, j: usize) -> Option<String> {
         let id = self.message_id(i)?;
         self.message(&id)?.attachments?.get(j)?.id.clone()
-    }
-
-    /// Plays or pauses a voice note; another one that was playing stops.
-    fn play_voice(&self, app: &App, a: CoreAttachment) {
-        let Some(key) = a.id.clone() else { return };
-        let p = crate::voice::player();
-        let st = p.state();
-        if st.id == key && !st.failed {
-            if !st.loading {
-                p.toggle();
-            }
-            return;
-        }
-        let Some(s) = app.session() else { return };
-        p.loading(&key);
-        let room = self.room_id.clone();
-        tokio::spawn(async move {
-            match s.download_attachment(&room, &a).await {
-                Ok(Some(bytes)) => crate::voice::player().load(&key, bytes),
-                _ => crate::voice::player().failed(&key),
-            }
-        });
     }
 
     /// Every 100 ms: the recording's time and bars, and the voice notes' play state.
@@ -1695,11 +1663,33 @@ impl Conv {
 }
 
 /// Downloads an attachment and opens it with the system app (or asks where to save it).
-fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
+/// Plays or pauses a voice note; another one that was playing stops.
+pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
+    let Some(key) = a.id.clone() else { return };
+    let p = crate::voice::player();
+    let st = p.state();
+    if st.id == key && !st.failed {
+        if !st.loading {
+            p.toggle();
+        }
+        return;
+    }
+    let Some(s) = app.session() else { return };
+    p.loading(&key);
+    let room = room.to_string();
+    tokio::spawn(async move {
+        match s.download_attachment(&room, &a).await {
+            Ok(Some(bytes)) => crate::voice::player().load(&key, bytes),
+            _ => crate::voice::player().failed(&key),
+        }
+    });
+}
+
+pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
     let Some(s) = app.session() else { return };
     let room = room_id.to_string();
     tokio::spawn(async move {
-        let name = a.filename.clone().unwrap_or_else(|| "file".into());
+        let name = crate::media::safe_name(a.filename.as_deref().unwrap_or("file"));
         let Ok(Some(bytes)) = s.download_attachment(&room, &a).await else { return };
         let path = if save {
             match rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
