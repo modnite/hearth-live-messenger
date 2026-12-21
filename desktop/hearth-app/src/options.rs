@@ -13,6 +13,8 @@ pub struct Options {
     search: RefCell<String>,
     /// The accent before "Your colour" opened, put back on Cancel.
     picker_was: RefCell<Option<(i32, String)>>,
+    /// The two-step key while setting up, then the recovery codes until they are saved.
+    two_step: RefCell<(String, Vec<String>)>,
 }
 
 const PAGES: [&str; 8] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
@@ -51,7 +53,7 @@ pub fn open(app: &Rc<App>, page: &str) {
         return;
     }
     let Ok(win) = OptionsWindow::new() else { return };
-    let o = Rc::new(Options { win, fields: RefCell::new(HashMap::new()), search: RefCell::new(String::new()), picker_was: RefCell::new(None) });
+    let o = Rc::new(Options { win, fields: RefCell::new(HashMap::new()), search: RefCell::new(String::new()), picker_was: RefCell::new(None), two_step: RefCell::default() });
     o.win.set_page(idx);
     let w = Rc::downgrade(&o);
     let a = Rc::downgrade(app);
@@ -101,6 +103,7 @@ pub fn open(app: &Rc<App>, page: &str) {
         }
     });
     on!(on_picker_close, |o, app, keep| o.close_picker(&app, keep));
+    on!(on_two_step_act, |o, app, what| o.two_step_act(&app, &what));
     on!(on_field_done, |o, app, key, text| {
         let _ = &app;
         let k = key.trim_end_matches(":edit").to_string();
@@ -150,7 +153,7 @@ impl Options {
                 action("change-password", "", "Change password", false),
                 field("new-username", "New username", "", false),
                 action("change-username", "", "Change username", false),
-                action("two-step", "Two-step sign-in", "Set up", false),
+                item("two-step", "two-step", "Two-step sign-in"),
                 action("sign-out", "Sign out", "Sign out", true),
             ],
             "Privacy" => vec![
@@ -216,6 +219,9 @@ impl Options {
         self.win.set_items(ModelRc::new(VecModel::from(items)));
         let custom = crate::app::parse_hex(&app.prefs.borrow().accent_custom);
         self.win.set_custom_accent(custom.map(hex_colour).unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)));
+        if PAGES.get(page) == Some(&"Username and password") {
+            self.load_two_step(app);
+        }
         if PAGES.get(page) == Some(&"About") {
             if let Some(s) = app.session() {
                 tokio::spawn(async move {
@@ -447,13 +453,6 @@ impl Options {
                 });
                 tokio::spawn(async move { cb(api.change_username(&cur, &name).await.map(|_| "Username changed.".to_string()).map_err(|e| friendly(&e))) });
             }
-            "two-step" => {
-                let cb = self.busy_then(|_, _| {});
-                tokio::spawn(async move {
-                    let r = api.two_step().await.map(|st| st.summary()).map_err(|e| friendly(&e));
-                    cb(r);
-                });
-            }
             "sign-out" => {
                 let _ = self.win.hide();
                 app.main.global::<MainState>().invoke_sign_out();
@@ -522,6 +521,157 @@ impl Options {
             _ => {}
         }
     }
+}
+
+/// Two-step sign-in, with Android's steps: scan or copy the key, prove it with a code, save the recovery codes.
+impl Options {
+    /// Whether it is on, for the row. Kept out of the page's items so that typed passwords stay put.
+    fn load_two_step(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let api = s.api().clone();
+        tokio::spawn(async move {
+            let r = api.two_step().await;
+            ui(move |app| {
+                let Some(o) = app.options.borrow().clone() else { return };
+                match r {
+                    Ok(st) => {
+                        o.win.set_two_step_state(if st.enabled { "on" } else { "off" }.into());
+                        o.win.set_two_step_text(st.summary().into());
+                    }
+                    Err(e) => log::warn!("two-step status: {e}"),
+                }
+            });
+        });
+    }
+
+    fn show_two_step(&self, card: &str) {
+        self.win.set_two_step_code(SharedString::new());
+        self.win.set_two_step_password(SharedString::new());
+        self.win.set_two_step_error(SharedString::new());
+        self.win.set_two_step_done(SharedString::new());
+        self.win.set_two_step_card(card.into());
+    }
+
+    /// Run a request with the card's buttons resting; a failure shows on the card, or on the page when none is open.
+    fn two_step_request<T: Send + 'static>(
+        &self,
+        work: impl std::future::Future<Output = hearth_core::error::Result<T>> + Send + 'static,
+        done: impl FnOnce(&Rc<App>, &Options, T) + Send + 'static,
+    ) {
+        self.win.set_busy(true);
+        self.win.set_status(SharedString::new());
+        self.win.set_two_step_error(SharedString::new());
+        tokio::spawn(async move {
+            let r = work.await;
+            ui(move |app| {
+                let Some(o) = app.options.borrow().clone() else { return };
+                o.win.set_busy(false);
+                match r {
+                    Ok(v) => done(app, &o, v),
+                    Err(e) if o.win.get_two_step_card().is_empty() => o.win.set_status(friendly(&e).into()),
+                    Err(e) => o.win.set_two_step_error(friendly(&e).into()),
+                }
+            });
+        });
+    }
+
+    fn two_step_act(&self, app: &Rc<App>, what: &str) {
+        let Some(s) = app.session() else { return };
+        let api = s.api().clone();
+        let code = self.win.get_two_step_code().trim().to_string();
+        match what {
+            "open" => match self.win.get_two_step_state().as_str() {
+                "on" => self.show_two_step("off"),
+                "off" => self.two_step_request(async move { api.two_step_setup().await }, |_, o, setup| {
+                    let secret = setup.secret.unwrap_or_default();
+                    o.win.set_two_step_qr(setup.uri.as_deref().and_then(qr_picture).unwrap_or_default());
+                    o.win.set_two_step_key(grouped_key(&secret).into());
+                    *o.two_step.borrow_mut() = (secret, vec![]);
+                    o.show_two_step("setup");
+                }),
+                // The status never arrived: ask again.
+                _ => self.load_two_step(app),
+            },
+            "turn-on" => {
+                if code.is_empty() {
+                    return;
+                }
+                self.two_step_request(async move { api.two_step_enable(&code).await }, |app, o, r| {
+                    let codes = r.recovery.unwrap_or_default();
+                    let half = codes.len().div_ceil(2);
+                    o.win.set_two_step_codes_left(code_rows(&codes[..half]));
+                    o.win.set_two_step_codes_right(code_rows(&codes[half..]));
+                    *o.two_step.borrow_mut() = (String::new(), codes);
+                    o.show_two_step("codes");
+                    o.load_two_step(app);
+                });
+            }
+            "turn-off" => {
+                let password = self.win.get_two_step_password().to_string();
+                if code.is_empty() || password.is_empty() {
+                    return;
+                }
+                self.two_step_request(async move { api.two_step_disable(&password, &code).await }, |app, o, _| {
+                    o.show_two_step("");
+                    o.load_two_step(app);
+                });
+            }
+            "copy-key" => {
+                crate::clipboard::set_text(self.win.window(), &self.two_step.borrow().0);
+                self.win.set_two_step_done("copied".into());
+            }
+            "copy-codes" => {
+                crate::clipboard::set_text(self.win.window(), &self.two_step.borrow().1.join("\n"));
+                self.win.set_two_step_done("copied".into());
+            }
+            "save-codes" => {
+                let text = self.two_step.borrow().1.join("\n") + "\n";
+                tokio::spawn(async move {
+                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Text", &["txt"]).set_file_name("hearth-recovery-codes.txt").save_file().await else { return };
+                    let r = tokio::fs::write(f.path(), text).await;
+                    ui(move |app| {
+                        let Some(o) = app.options.borrow().clone() else { return };
+                        match r {
+                            Ok(()) => o.win.set_two_step_done("saved".into()),
+                            Err(e) => o.win.set_two_step_error(format!("Could not save the file: {e}").into()),
+                        }
+                    });
+                });
+            }
+            // Cancel, or the recovery codes are saved: nothing secret stays behind.
+            _ => {
+                *self.two_step.borrow_mut() = Default::default();
+                self.win.set_two_step_qr(Default::default());
+                self.win.set_two_step_key(SharedString::new());
+                self.win.set_two_step_codes_left(Default::default());
+                self.win.set_two_step_codes_right(Default::default());
+                self.show_two_step("");
+            }
+        }
+    }
+}
+
+fn code_rows(codes: &[String]) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(codes.iter().map(SharedString::from).collect::<Vec<_>>()))
+}
+
+/// The key in groups of four, two to a line, as authenticator apps show it.
+fn grouped_key(secret: &str) -> String {
+    let groups: Vec<String> = secret.chars().collect::<Vec<_>>().chunks(4).map(|c| c.iter().collect()).collect();
+    groups.chunks(2).map(|l| l.join(" ")).collect::<Vec<_>>().join("\n")
+}
+
+/// A QR code, one pixel per module with the four-module white border scanners need; always black on white.
+fn qr_picture(text: &str) -> Option<slint::Image> {
+    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).ok()?;
+    let side = qr.size() + 8;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(side as u32, side as u32);
+    for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i as i32 % side - 4, i as i32 / side - 4);
+        let v = if qr.get_module(x, y) { 0 } else { 255 };
+        *px = slint::Rgb8Pixel { r: v, g: v, b: v };
+    }
+    Some(slint::Image::from_rgb8(buf))
 }
 
 struct SendBox(Box<dyn FnOnce(&Rc<App>, &Options)>);

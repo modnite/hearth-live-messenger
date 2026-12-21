@@ -178,7 +178,7 @@ component SignInView inherits Rectangle {
                             accepted => { if (!MainState.signing-in) { MainState.sign-in(); } }
                         }
                         if MainState.ask-two-step: HearthField {
-                            hint: "Code from the app";
+                            hint: "Code from the app, or a recovery code";
                             text <=> MainState.two-step-code;
                             init => { self.focus-input(); }
                             accepted => { if (!MainState.signing-in) { MainState.sign-in(); } }
