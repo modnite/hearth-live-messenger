@@ -1,0 +1,254 @@
+// Everything shared in a chat, in its own window: photos and videos as a grid by month, files and voice messages as lists.
+// Rust lays the rows out and gives only the ones in view (shared.rs), so a long history costs no more than a short one.
+import { H, T } from "theme.slint";
+import { G, Glyph, HearthSpinner, HScroll, PillButton, HeaderTab, SkyBand, Strip } from "parts.slint";
+
+export struct ShCell {
+    item: int,          // place in the list; -1: empty
+    picture: image,
+    has: bool,
+    failed: bool,
+    sealed: bool,
+    video: bool,
+    length: string,
+}
+
+export struct ShRow {
+    kind: string,       // month, cells, file, voice
+    y: length,
+    h: length,
+    label: string,
+    cells: [ShCell],
+    item: int,
+    name: string,
+    detail: string,
+    badge: string,
+    badge-fill: color,
+    playing: bool,
+    busy: bool,
+    fraction: float,
+    time: string,
+}
+
+// One photo or video as a square, with how long a video runs.
+export component MediaCell inherits Rectangle {
+    in property <ShCell> c;
+    callback clicked();
+    border-radius: 5px;
+    clip: true;
+    background: H.sky3;
+    if c.has: Image { width: 100%; height: 100%; source: c.picture; image-fit: cover; }
+    if !c.has && c.failed: Glyph { data: c.sealed ? G.lock : c.video ? G.play : G.photos; size: 22px; colour: H.text-soft; }
+    if c.video && c.length != "": Rectangle {
+        x: parent.width - self.width - 5px;
+        y: parent.height - self.height - 5px;
+        width: len.preferred-width + 26px;
+        height: 18px;
+        border-radius: 9px;
+        background: #00000099;
+        Glyph { x: 5px; data: G.play; size: 12px; colour: white; }
+        len := Text { x: 19px; text: c.length; color: white; font-size: 11px; vertical-alignment: center; }
+    }
+    if c.video && c.length == "" && c.has: Rectangle {
+        x: parent.width - self.width - 5px;
+        y: parent.height - self.height - 5px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: #00000099;
+        Glyph { data: G.play; size: 14px; colour: white; }
+    }
+    if touch.has-hover: Rectangle { background: #ffffff2e; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component SharedWindow inherits Window {
+    in property <string> heading;
+    in-out property <int> tab: 0;
+    in property <[ShRow]> rows;
+    in property <length> content;
+    in property <length> cell: 118px;
+    in property <bool> loading;
+    in property <string> error;
+    in property <string> empty;
+    callback pick-tab(int);
+    callback moved(length, length, length);     // width of the list, its height, how far it is scrolled
+    callback open-item(int);
+    callback save-item(int);
+    callback seek-item(int, float);
+    callback retry();
+    callback close-shared();
+    public function to-top() { list.viewport-y = 0; }
+    public function report() { root.moved(list.width, list.visible-height, -list.viewport-y); }
+
+    title: root.heading;
+    background: H.surface;
+    default-font-family: T.font;
+    default-font-size: T.body;
+    preferred-width: 660px;
+    preferred-height: 560px;
+    min-width: 340px;
+    min-height: 300px;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close-shared(); return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            Strip {
+                Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: root.heading;
+                    overflow: elide;
+                    color: H.on-bar;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            SkyBand {
+                height: 42px;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 4px;
+                    alignment: start;
+                    for t[i] in ["Photos and videos", "Files", "Voice"]: VerticalLayout {
+                        alignment: center;
+                        HeaderTab { text: t; on: root.tab == i; clicked => { root.pick-tab(i); } }
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                list := HScroll {
+                    width: 100%;
+                    height: 100%;
+                    content-height: root.content;
+                    changed viewport-y => { root.report(); }
+                    changed width => { root.report(); }
+                    changed visible-height => { root.report(); }
+                    for r in root.rows: Rectangle {
+                        x: 12px;
+                        y: r.y;
+                        width: list.width - 24px;
+                        height: r.h;
+                        if r.kind == "month": Text {
+                            x: 2px;
+                            y: 11px;
+                            text: r.label;
+                            color: H.section;
+                            font-size: T.section;
+                        }
+                        if r.kind == "cells": Rectangle {
+                            for c[i] in r.cells: MediaCell {
+                                x: i * (root.cell + 4px);
+                                y: 0;
+                                width: root.cell;
+                                height: root.cell;
+                                c: c;
+                                clicked => { root.open-item(c.item); }
+                            }
+                        }
+                        if r.kind == "file": Rectangle {
+                            border-radius: 8px;
+                            background: file-touch.has-hover ? T.glow : transparent;
+                            file-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-item(r.item); } }
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 6px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 36px;
+                                        height: 40px;
+                                        border-radius: 5px;
+                                        background: r.badge-fill;
+                                        Text { text: r.badge; color: white; font-size: 10.5px; font-weight: 600; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: r.name; overflow: elide; color: H.text; font-weight: 600; font-size: 13px; }
+                                    Text { text: r.detail; overflow: elide; color: H.text-soft; font-size: T.small; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 10px;
+                                        background: save-touch.has-hover ? T.glow-strong : transparent;
+                                        Glyph { data: G.save; size: 20px; colour: H.section; }
+                                        save-touch := TouchArea { mouse-cursor: pointer; clicked => { root.save-item(r.item); } }
+                                    }
+                                }
+                            }
+                        }
+                        if r.kind == "voice": HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 6px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 38px;
+                                    height: 38px;
+                                    border-radius: 19px;
+                                    background: H.accent;
+                                    if r.busy: HearthSpinner { size: 18px; colour: H.on-bar; }
+                                    if !r.busy: Glyph { data: r.playing ? G.pause : G.play; size: 22px; colour: H.on-bar; }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.open-item(r.item); } }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Rectangle {
+                                    height: 16px;
+                                    Rectangle { height: 4px; border-radius: 2px; background: H.accent.with-alpha(0.25); }
+                                    Rectangle { x: 0; width: parent.width * r.fraction; height: 4px; border-radius: 2px; background: H.accent; }
+                                    if r.fraction > 0: Rectangle { x: parent.width * r.fraction - 6px; width: 12px; height: 12px; border-radius: 6px; background: H.accent; }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        pointer-event(e) => {
+                                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                                root.seek-item(r.item, clamp(self.mouse-x / self.width, 0, 1));
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    Text { text: r.detail; overflow: elide; horizontal-stretch: 1; color: H.text-soft; font-size: T.small; }
+                                    Text { text: r.time; color: H.text-soft; font-size: T.small; }
+                                }
+                            }
+                        }
+                        if r.kind == "file" || r.kind == "voice": Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
+                    }
+                }
+                if root.loading: HearthSpinner {
+                    x: (parent.width - self.width) / 2;
+                    y: root.rows.length == 0 ? (parent.height - self.height) / 2 : parent.height - 34px;
+                }
+                if !root.loading && root.error == "" && root.empty != "": Text { text: root.empty; color: H.text-soft; }
+                if !root.loading && root.error != "": Rectangle {
+                    y: root.rows.length == 0 ? (parent.height - self.height) / 2 : parent.height - self.height;
+                    height: 84px;
+                    background: H.surface;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Text { text: root.error; color: H.danger; horizontal-alignment: center; }
+                        HorizontalLayout { alignment: center; PillButton { text: "Try again"; clicked => { root.retry(); } } }
+                    }
+                }
+            }
+        }
+    }
+    init => { keys.focus(); }
+}

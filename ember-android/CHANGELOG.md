@@ -3,6 +3,8 @@
 One entry per release. All dates are 2026.
 
 ## Next
+- Shared media is a browser: Photos and videos, Files and Voice, by month. Photos and videos open in one viewer (swipe, or tap in the strip along the bottom), PDFs and text files open in it too, and each can be saved or shown in the chat. Voice messages play in the list.
+- Encrypted photos and files open and save properly from the chat.
 - Your colour: an accent of your own from Appearance, with a Colour and a Strength slider or a colour code, previewed live (the same colours as the desktop app). A sheet on the phone, a card in DeX.
 - About names the server's version as such.
 - Drawers (emoji, GIFs, stickers, attach) grow up from the message box. The message box stays lit and in reach, and the chat stays still behind the drawer.

@@ -512,6 +512,22 @@ export component PillTab inherits Rectangle {
     }
 }
 
+// A tab in the sky header: the chosen one is a white pill with a pale edge, so it stands out on the blue.
+export component HeaderTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 26px;
+    min-width: l.preferred-width + 26px;
+    horizontal-stretch: 0;
+    border-radius: 13px;
+    background: on ? H.surface : ta.has-hover ? T.glow : transparent;
+    border-width: on ? 1px : 0;
+    border-color: H.input-line;
+    l := Text { text: root.text; font-family: T.font; font-size: T.body; font-weight: 600; color: on ? H.nav-on-text : H.section; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component HearthChip inherits Rectangle {
     in property <string> text;
     in property <bool> on;

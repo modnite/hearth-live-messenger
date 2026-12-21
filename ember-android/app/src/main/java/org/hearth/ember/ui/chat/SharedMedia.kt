@@ -1,62 +1,54 @@
 package org.hearth.ember.ui.chat
 
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import org.hearth.ember.ui.hearth.H
-import org.hearth.ember.ui.hearth.HearthDialog
-import org.hearth.ember.ui.hearth.HearthEmpty
-import org.hearth.ember.ui.hearth.HearthError
-import org.hearth.ember.ui.hearth.HearthLoading
-import org.hearth.ember.ui.hearth.PillButton
-import org.hearth.ember.ui.hearth.HearthChip
-import org.hearth.ember.ui.hearth.SectionTitle
-import org.hearth.ember.ui.hearth.TitleBar
-import org.hearth.ember.ui.hearth.hearthClick
-
-import org.hearth.ember.ui.back
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as columnItems
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,159 +66,223 @@ import coil.request.ImageRequest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.hearth.ember.data.Attachment
 import org.hearth.ember.data.RoomMediaItem
 import org.hearth.ember.ember
+import org.hearth.ember.ui.back
+import org.hearth.ember.ui.callTimer
 import org.hearth.ember.ui.fileSize
+import org.hearth.ember.ui.hearth.H
+import org.hearth.ember.ui.hearth.HeaderTabs
+import org.hearth.ember.ui.hearth.HearthDialog
+import org.hearth.ember.ui.hearth.HearthEmpty
+import org.hearth.ember.ui.hearth.HearthError
+import org.hearth.ember.ui.hearth.HearthIconButton
+import org.hearth.ember.ui.hearth.HearthLoading
+import org.hearth.ember.ui.hearth.HearthSpinner
+import org.hearth.ember.ui.hearth.TitleBar
+import org.hearth.ember.ui.hearth.hearthClick
+import org.hearth.ember.ui.hearth.sky
 
 private fun month(t: Long) = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(t))
 private fun day(t: Long) = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(t))
 
-/** What a sealed file really is: the real type is kept inside its envelope. */
-private fun realMime(app: org.hearth.ember.EmberApp, a: RoomMediaItem): String =
-    (if (a.encrypted != 0 && a.envelope.isNotBlank()) app.e2ee.mimeOf(a.envelope) else null) ?: a.mime
+private val Tabs = listOf("Photos and videos", "Files", "Voice")
 
-/** Everything shared in a chat, newest first: pictures and videos in a grid by month, and files and voice messages in a list. */
+/** Everything shared in a chat, newest first by month: photos and videos in a grid, files and voice messages in lists. The desktop window is the same (shared.rs). */
 @Composable
 fun SharedMediaScreen(nav: NavHostController, roomId: String) {
     val context = LocalContext.current
     val app = context.ember
     val rooms by app.repo.rooms.collectAsState()
     val room = rooms.firstOrNull { it.id == roomId }
-    val meId = app.repo.me.collectAsState().value?.id ?: ""
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<RoomMediaItem>>(emptyList()) }
-    var more by remember { mutableStateOf(true) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(0) }
-    var imageViewer by remember { mutableStateOf<Attachment?>(null) }
-    var videoViewer by remember { mutableStateOf<Attachment?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
-
-    suspend fun load() {
-        if (busy || !more) return
-        busy = true
-        try {
-            val page = app.api.roomMedia(roomId, items.lastOrNull()?.createdAt)
-            items = items + page.filter { p -> items.none { it.id == p.id } }
-            more = page.size >= 60
-            failed = false
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failed = true
-            more = false
-        } finally {
-            busy = false
-        }
-    }
-    LaunchedEffect(roomId) { load() }
+    val media = remember(roomId) { RoomMedia(app, roomId) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var viewer by remember { mutableStateOf<RoomMediaItem?>(null) }
+    val save = rememberSave(roomId)
+    LaunchedEffect(roomId) { media.load() }
 
     val revision by app.e2ee.revision.collectAsState()
-    val kinds = remember(items, revision) { items.associate { it.id to realMime(app, it) } }
-    val usable = items.filter { !it.attachment.isSticker }
-    val pictures = usable.filter { kinds[it.id].orEmpty().let { m -> m.startsWith("image/") || m.startsWith("video/") } }
-    val files = usable.filter { it !in pictures }
-    val shown = if (tab == 0) pictures else files
-    // A tab that is short because the other kind filled the page keeps asking for the next page, up to a few.
+    val byTab = remember(media.items, revision) {
+        media.items.groupBy { when (kindOf(app, it.attachment)) { MediaKind.Photo, MediaKind.Video -> 0; MediaKind.Voice -> 2; MediaKind.Sticker -> -1; else -> 1 } }
+    }
+    val shown = byTab[tab].orEmpty()
+    val groups = remember(shown) { shown.groupBy { month(it.createdAt) } }
+    val grid = rememberLazyGridState()
+    val list = rememberLazyListState()
+    LaunchedEffect(tab) { if (tab == 0) grid.scrollToItem(0) else list.scrollToItem(0) }
+    // Older things load by themselves near the end, and while a tab is still too short to scroll.
+    val none = shown.isEmpty()
+    val nearEnd by remember(tab, none) { derivedStateOf {
+        if (none) true
+        else if (tab == 0) (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 12
+        else (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 6
+    } }
     // Started from the screen's own scope, so the effect restarting (busy changes) does not cancel the request it started.
-    LaunchedEffect(shown.size, busy, more, items.size) { if (!busy && more && shown.size < 18 && items.size < 300) scope.launch { load() } }
+    LaunchedEffect(nearEnd, media.busy, media.items.size, tab) { if (nearEnd && !media.busy && media.more && !media.failed) scope.launch { media.load() } }
 
-    fun nameOf(id: String) = if (id == meId) "You" else room?.members?.firstOrNull { it.id == id }?.let { it.displayName.ifBlank { it.username } } ?: app.repo.userName(id)
-
+    fun open(m: RoomMediaItem) {
+        val kind = kindOf(app, m.attachment)
+        if (kind.visual || kind.document) viewer = m else save.start(context, m)
+    }
+    val title = room?.let { app.repo.title(it) }.orEmpty()
+    val bars = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+    val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp
     Column(Modifier.fillMaxSize().background(H.Surface)) {
-        TitleBar("Shared in this chat", onBack = { nav.back() })
-        androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-            HearthChip("Pictures and videos", tab == 0, { tab = 0 })
-            HearthChip("Files and voice", tab == 1, { tab = 1 })
+        TitleBar(if (title.isBlank()) "Shared in this chat" else "Shared with $title", onBack = { nav.back() })
+        Box(Modifier.fillMaxWidth().sky()) {
+            HeaderTabs(Tabs, tab, { tab = it }, Modifier.windowInsetsPadding(bars).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 9.dp))
         }
-        val groups = shown.groupBy { month(it.createdAt) }
-        if (tab == 0) {
-            LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 110.dp), modifier = Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
-                groups.forEach { (label, list) ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SectionTitle(label, modifier = Modifier.padding(top = 8.dp))
-                    }
-                    items(list, key = { it.id }) { a ->
-                        Cell(a, kinds[a.id].orEmpty(), roomId, onImage = { imageViewer = it }, onVideo = { videoViewer = it })
+        val foot: @Composable () -> Unit = {
+            Footer(shown.isEmpty(), media, when (tab) { 0 -> "No photos or videos yet"; 1 -> "No files yet"; else -> "No voice messages yet" }) { scope.launch { media.load() } }
+        }
+        // On its own while there is nothing yet: inside the list it would be the row the list holds on to, and the first page would open at its end.
+        if (none) Box(Modifier.fillMaxWidth().windowInsetsPadding(bars)) { foot() }
+        else if (tab == 0) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 104.dp), state = grid, modifier = Modifier.fillMaxSize().windowInsetsPadding(bars),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = below),
+                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                groups.forEach { (label, items) ->
+                    item(key = label, span = { GridItemSpan(maxLineSpan) }) { Month(label) }
+                    items(items, key = { it.id }) { m ->
+                        Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(5.dp)).hearthClick({ open(m) })) { MediaThumb(m, roomId) }
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) { Footer(shown.isEmpty(), busy, more, failed, "No pictures or videos yet") { scope.launch { load() } } }
+                item(key = "foot", span = { GridItemSpan(maxLineSpan) }) { foot() }
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
-                groups.forEach { (label, list) ->
-                    item {
-                        SectionTitle(label, modifier = Modifier.padding(top = 8.dp))
-                    }
-                    columnItems(list, key = { it.id }) { a ->
-                        FileRow(a, kinds[a.id].orEmpty(), roomId, nameOf(a.userId)) { scope.launch { openFile(context, a.attachment) { notice = it } } }
+            LazyColumn(Modifier.fillMaxSize().windowInsetsPadding(bars), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = below)) {
+                groups.forEach { (label, items) ->
+                    item(key = label) { Month(label) }
+                    columnItems(items, key = { it.id }) { m ->
+                        val from = sharedBy(app, m) + " · " + day(m.createdAt)
+                        if (tab == 2) Box(Modifier.fillMaxWidth().padding(vertical = 9.dp)) { VoiceBubble(m.attachment, roomId, mine = false, from = from) }
+                        else FileRow(m, from, save, onSave = { save.start(context, m) }) { open(m) }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(H.LineSoft))
                     }
                 }
-                item { Footer(shown.isEmpty(), busy, more, failed, "No files or voice messages yet") { scope.launch { load() } } }
+                item(key = "foot") { foot() }
             }
         }
     }
-    notice?.let { n ->
-        HearthDialog(title = n, confirm = "OK", showCancel = false, onConfirm = {}, onDismiss = { notice = null })
+    save.failed?.let { n -> HearthDialog(title = n, confirm = "OK", showCancel = false, onConfirm = {}, onDismiss = { save.failed = null }) }
+    viewer?.let {
+        MediaViewer(roomId, it, media, onShowInChat = { id ->
+            viewer = null
+            ShowInChat.asked.value = ShowInChat.Ask(roomId, id)
+            if (!nav.popBackStack("chat/{roomId}", inclusive = false)) nav.navigate("chat/$roomId")
+        }) { viewer = null }
     }
-    imageViewer?.let { ImageViewer(it) { imageViewer = null } }
-    videoViewer?.let { VideoViewer(it, roomId) { videoViewer = null } }
 }
 
 @Composable
-private fun Footer(empty: Boolean, busy: Boolean, more: Boolean, failed: Boolean, emptyText: String, onMore: () -> Unit) {
+private fun Month(label: String) = Text(label, style = H.section, modifier = Modifier.padding(start = 2.dp, top = 11.dp, bottom = 5.dp))
+
+@Composable
+private fun Footer(empty: Boolean, media: RoomMedia, emptyText: String, onRetry: () -> Unit) {
     when {
-        failed -> HearthError("Could not load what was shared.", onRetry = onMore)
-        busy -> HearthLoading(minHeight = 80.dp)
-        empty && !more -> HearthEmpty(emptyText)
-        more -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { PillButton("Show older", onClick = onMore) }
+        media.failed -> HearthError("Could not load what was shared.", onRetry = onRetry)
+        media.busy || media.more -> HearthLoading(minHeight = 80.dp)
+        empty -> HearthEmpty(emptyText)
     }
 }
 
-/** One picture or video in the grid: a square, with a play mark on a video and a lock on a sealed one. */
+/** A photo or video as a square, filling the box it is in: how long a video runs in the corner, a lock on one this phone cannot open. */
 @Composable
-private fun Cell(a: RoomMediaItem, mime: String, roomId: String, onImage: (Attachment) -> Unit, onVideo: (Attachment) -> Unit) {
+fun MediaThumb(m: RoomMediaItem, roomId: String, small: Boolean = false) {
     val context = LocalContext.current
     val app = context.ember
-    val att = a.attachment
-    val video = mime.startsWith("video/")
-    Box(Modifier.padding(1.dp).aspectRatio(1f).background(H.Sky3).hearthClick({ if (video) onVideo(att) else onImage(att) }), contentAlignment = Alignment.Center) {
-        if (video) {
-            val thumb by produceState<VideoThumbs.Thumb?>(null, a.id) { if (a.encrypted == 0) value = VideoThumbs.of(app, att) }
-            val bitmap = thumb?.bitmap
-            if (bitmap != null) androidx.compose.foundation.Image(bitmap.asImageBitmap(), a.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else if (a.encrypted != 0) Icon(Icons.Filled.Lock, null, tint = H.TextSoft, modifier = Modifier.size(24.dp))
-            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.PlayArrow, "Video", Modifier.size(18.dp), tint = Color.White)
+    val a = m.attachment
+    val video = kindOf(app, a) == MediaKind.Video
+    Box(Modifier.fillMaxSize().background(H.Sky3), contentAlignment = Alignment.Center) {
+        val fill = Modifier.fillMaxSize()
+        var length = 0L
+        when {
+            video -> {
+                val thumb by produceState<VideoThumbs.Thumb?>(null, a.id) { if (a.encrypted == 0) value = VideoThumbs.of(app, a) }
+                length = thumb?.durationMs ?: 0L
+                val b = thumb?.bitmap
+                if (b != null) Image(b.asImageBitmap(), a.filename, fill, contentScale = ContentScale.Crop)
+                else if (a.encrypted != 0) Icon(Icons.Filled.Lock, null, tint = H.TextSoft, modifier = Modifier.size(if (small) 16.dp else 24.dp))
             }
-        } else if (a.encrypted != 0) {
-            Box(Modifier.fillMaxSize().clip(androidx.compose.foundation.shape.RoundedCornerShape(0.dp))) { EncryptedImage(att, roomId, onImage, null) }
-        } else {
-            val request = remember(a.id) { ImageRequest.Builder(context).data(app.store.server + "/api/attachments/" + a.id).crossfade(true).build() }
-            AsyncImage(model = request, contentDescription = a.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            a.encrypted != 0 -> {
+                val revision by app.e2ee.revision.collectAsState()
+                val b by produceState(SealedThumbs.cache.get(a.id), a.id, revision) { if (value == null) value = SealedThumbs.of(app, a, roomId) }
+                b?.let { Image(it.asImageBitmap(), a.filename, fill, contentScale = ContentScale.Crop) }
+                    ?: Icon(Icons.Filled.Lock, null, tint = H.TextSoft, modifier = Modifier.size(if (small) 16.dp else 24.dp))
+            }
+            else -> {
+                // One size for the grid and the strip, so the picture is read once.
+                val request = remember(a.id) { ImageRequest.Builder(context).data(app.store.server + "/api/attachments/" + a.id).size(360).crossfade(true).build() }
+                AsyncImage(model = request, contentDescription = a.filename, contentScale = ContentScale.Crop, modifier = fill)
+            }
+        }
+        if (video && !small) Row(
+            Modifier.align(Alignment.BottomEnd).padding(5.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(start = 3.dp, end = if (length > 0) 7.dp else 3.dp, top = 1.dp, bottom = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.PlayArrow, "Video", Modifier.size(15.dp), tint = Color.White)
+            if (length > 0) Text(callTimer(length), style = H.tiny.copy(color = Color.White))
         }
     }
 }
 
-/** One file or voice message in the list. */
-@Composable
-private fun FileRow(a: RoomMediaItem, mime: String, roomId: String, who: String, onOpen: () -> Unit) {
-    if (mime.startsWith("audio/")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            VoiceBubble(a.attachment, roomId, mine = false)
-            Text("$who · ${day(a.createdAt)}", style = H.small)
-        }
-        return
+/** Small pictures of sealed photos, kept for the session: opening one again costs a download. */
+private object SealedThumbs {
+    val cache = android.util.LruCache<String, android.graphics.Bitmap>(120)
+
+    suspend fun of(app: org.hearth.ember.EmberApp, a: Attachment, roomId: String): android.graphics.Bitmap? = try {
+        val bytes = clearBytes(app, a, roomId)
+        withContext(Dispatchers.Default) {
+            bytes?.let { b ->
+                val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, size)
+                val by = (minOf(size.outWidth, size.outHeight) / 360).coerceAtLeast(1).takeHighestOneBit()
+                android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = by })
+            }
+        }?.also { cache.put(a.id, it) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
-    Row(Modifier.fillMaxWidth().hearthClick(onOpen).padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (a.encrypted != 0 && mime.isBlank()) Icons.Filled.Lock else Icons.Filled.AttachFile, null, tint = H.Section)
-        Spacer(Modifier.width(16.dp))
+}
+
+/** The word and colour on a file's badge; the same as the desktop's. */
+private fun badge(name: String): Pair<String, Color> {
+    val ext = name.substringAfterLast('.', "").uppercase().takeIf { it.length in 1..4 } ?: "FILE"
+    return ext to when (ext) {
+        "PDF" -> Color(0xFFD9534F)
+        "ZIP", "RAR", "7Z", "GZ", "TAR" -> Color(0xFFB9820B)
+        "DOC", "DOCX", "ODT", "RTF" -> Color(0xFF3B6FE0)
+        "XLS", "XLSX", "CSV", "ODS", "GPX" -> Color(0xFF2E8E46)
+        else -> Color(0xFF5E707D)
+    }
+}
+
+@Composable
+private fun FileRow(m: RoomMediaItem, from: String, save: Save, onSave: () -> Unit, onOpen: () -> Unit) {
+    val (word, fill) = badge(m.filename)
+    Row(Modifier.fillMaxWidth().hearthClick(onOpen).padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(36.dp, 40.dp).clip(RoundedCornerShape(5.dp)).background(fill), contentAlignment = Alignment.Center) {
+            Text(word, style = H.tiny.copy(color = Color.White, fontWeight = FontWeight.SemiBold), maxLines = 1)
+        }
         Column(Modifier.weight(1f)) {
-            Text(a.filename.ifBlank { "File" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = H.bold)
-            Text("${fileSize(a.size)} · $who · ${day(a.createdAt)}", style = H.small)
+            Text(m.filename.ifBlank { "File" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = H.bold)
+            Text("${fileSize(m.size)} · $from", style = H.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        HearthIconButton(onSave) {
+            when {
+                save.busy == m.id -> HearthSpinner(size = 20.dp)
+                save.done == m.id -> Icon(Icons.Filled.Check, "Saved", tint = H.Section)
+                else -> Icon(Icons.Filled.Download, "Save", tint = H.Section)
+            }
         }
     }
 }
