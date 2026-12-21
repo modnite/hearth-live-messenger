@@ -52,8 +52,9 @@ export struct Msg {
 
 export struct Member { id: string, name: string, status: string, letter: string, fill: color, picture: image, has-picture: bool, role: string }
 
-export struct PickItem { key: string, label: string, picture: image, has-picture: bool, frames: [image], frame-ms: int }
-export struct EmojiGroup { name: string, icon: string, items: [PickItem] }
+// One cell of the drawer's grid (a small pool, see emoji.rs), or a shelf of the sticker strip.
+export struct PickItem { key: string, label: string, picture: image, has-picture: bool, frames: [image], frame-ms: int, shown: bool, x: float, y: float }
+export struct GridHead { name: string, icon: string, y: float }
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -357,12 +358,13 @@ component MessageView inherits VerticalLayout {
 }
 
 export global ConvState {
-    // pickers shared by every conversation window
-    in-out property <[PickItem]> emoji;
-    in-out property <[EmojiGroup]> emoji-groups;
-    in-out property <[PickItem]> stickers;
+    // the drawer's grid: only the cells in view, the group names, and how tall all of it is
+    in-out property <[PickItem]> grid-cells;
+    in-out property <[GridHead]> grid-heads;
+    in-out property <float> grid-height;
+    in-out property <float> grid-tile: 36;
+    in-out property <string> grid-note;
     in-out property <[PickItem]> sticker-shelves;
-    in-out property <[PickItem]> gifs;
 }
 
 
@@ -434,10 +436,17 @@ export component ConversationWindow inherits Window {
     in-out property <int> drawer: 0;   // 0 closed, 1 emoji, 2 stickers, 3 GIFs, 4 attach
     property <length> drag-dy: 0;
     in-out property <string> sticker-shelf;
-    in-out property <string> sticker-query;
     in-out property <int> react-index: -1;   // reacting to this row with the emoji drawer ("+" in the message menu)
     // a closed drawer forgets the reaction it was opened for, so Stickers and GIFs come back next time
-    changed drawer => { if (self.drawer == 0) { self.react-index = -1; } }
+    changed drawer => {
+        if (self.drawer == 0) { self.react-index = -1; } else { self.drawer-face = self.drawer; self.drag-dy = 0; }
+        self.drawer-opened(self.drawer);
+    }
+    // the drawer rises from behind the message box and sinks back; drawer-face is what it shows on its way down
+    property <int> drawer-face: 1;
+    property <bool> sticker-searching: false;
+    property <float> drawer-up: drawer != 0 ? 1 : 0;
+    animate drawer-up { duration: 190ms; easing: ease-out; }
     in-out property <bool> recording: false;
     in-out property <string> rec-time: "0:00";
     in-out property <[float]> rec-levels;
@@ -451,7 +460,6 @@ export component ConversationWindow inherits Window {
     callback open-link(string);
     callback picked-action(string);   // reply, copy, forward, delete
     callback clear-picks();
-    property <string> gif-query;
 
     callback send(string);
     callback typing();
@@ -477,10 +485,11 @@ export component ConversationWindow inherits Window {
     callback voice-speed(int, int);
     callback pick-sticker(string);
     callback pick-gif(string);
-    callback gif-search(string);
-    callback emoji-search(string);
-    pure callback emoji-group-y(int, int) -> float;
-    callback stickers-opened();
+    callback emoji-picked(string, int);   // the emoji, and where the caret is
+    callback drawer-opened(int);
+    callback drawer-search(string);
+    callback shelf-picked();
+    callback grid-moved(float, float, float);   // width, scrolled by, height
     callback message-action(int, string);   // reply, copy, forward, pin, edit, delete, retry, react:<emoji>
     callback open-attachment(int, int);
     callback peer-action(string);
@@ -1063,105 +1072,118 @@ export component ConversationWindow inherits Window {
         }
     }
 
-    // ---- emoji / sticker / GIF drawer: docked above the composer, everything above dims ----
-    if root.drawer != 0: Rectangle {
-        background: T.scrim;
-        TouchArea { clicked => { root.drawer = 0; } scroll-event(e) => { accept } }
-    }
-    if root.drawer >= 1 && root.drawer <= 4: Rectangle {
-        y: root.height - self.height - comp.height + max(0px, root.drag-dy);
-        height: root.drawer == 4 ? 150px : min(320px, root.height * 0.58);
-        background: T.composer;
-        border-top-left-radius: 14px;
-        border-top-right-radius: 14px;
+    // ---- emoji / sticker / GIF / attach drawer: grows up from the message box, over the chat, which stays where it is.
+    // Everything above the box dims; the box itself stays lit and usable (che, Dec 21).
+    if root.drawer-up > 0: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height - comp.height;
         clip: true;
-        TouchArea { scroll-event(e) => { accept } }
-        VerticalLayout {
-            padding: 8px;
-            padding-top: 0;
-            spacing: 6px;
-            // grabber: drag the drawer down to close it
-            Rectangle {
-                height: 16px;
-                Rectangle { width: 40px; height: 4px; border-radius: 2px; background: H.switch-off; }
-                TouchArea {
-                    mouse-cursor: grab;
-                    moved => { if (self.pressed) { root.drag-dy = max(0px, root.drag-dy + self.mouse-y - self.pressed-y); } }
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.up) {
-                            if (root.drag-dy > 50px) { root.drawer = 0; root.react-index = -1; }
-                            root.drag-dy = 0;
-                        }
-                    }
-                }
-            }
-            if root.drawer == 4: HorizontalLayout {
-                alignment: start;
-                padding-left: 8px;
+        Rectangle {
+            background: T.scrim;
+            opacity: root.drawer-up;
+            TouchArea { clicked => { root.drawer = 0; } scroll-event(e) => { accept } }
+        }
+        Rectangle {
+            height: min(parent.height - 40px, root.drawer-face == 4 ? 150px : min(320px, root.height * 0.58));
+            y: parent.height - self.height * root.drawer-up + max(0px, root.drag-dy);
+            background: T.composer;
+            border-top-left-radius: 14px;
+            border-top-right-radius: 14px;
+            clip: true;
+            TouchArea { scroll-event(e) => { accept } }
+            VerticalLayout {
+                padding: 8px;
+                padding-top: 0;
+                spacing: 6px;
+                // grabber: drag the drawer down to close it
                 Rectangle {
-                    width: at.preferred-width;
-                    height: at.preferred-height + 3px;
-                    at := Text { y: 0; text: "Attach"; font-weight: 700; color: H.section; }
-                    Rectangle { y: parent.height - 2px; height: 2px; background: H.accent; }
-                }
-            }
-            if root.drawer == 4: HorizontalLayout {
-                spacing: 14px;
-                padding-left: 8px;
-                alignment: start;
-                for k[i] in [
-                    { label: "Photos and videos", glyph: G.photos },
-                    { label: "File", glyph: G.file },
-                    { label: "Voice note", glyph: G.mic },
-                    { label: "Nudge", glyph: G.vibrate },
-                ]: Rectangle {
-                    width: 84px;
-                    height: kv.preferred-height;
-                    kv := VerticalLayout {
-                        spacing: 4px;
-                        HorizontalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 52px;
-                                height: 52px;
-                                border-radius: 16px;
-                                background: kta.has-hover ? H.sky3 : H.chip-fill;
-                                Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                    height: 16px;
+                    Rectangle { width: 40px; height: 4px; border-radius: 2px; background: H.switch-off; }
+                    TouchArea {
+                        mouse-cursor: grab;
+                        moved => { if (self.pressed) { root.drag-dy = max(0px, root.drag-dy + self.mouse-y - self.pressed-y); } }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up) {
+                                if (root.drag-dy > 50px) { root.drawer = 0; root.react-index = -1; } else { root.drag-dy = 0; }
                             }
                         }
-                        Text { text: k.label; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: H.text; }
                     }
-                    kta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.drawer = 0;
-                            if (i == 0) { root.attach-photos(); }
-                            else if (i == 1) { root.attach(); }
-                            else if (i == 2) { root.mic-start(); }
-                            else { root.nudge(); }
+                }
+                if root.drawer-face == 4: HorizontalLayout {
+                    alignment: start;
+                    padding-left: 8px;
+                    Rectangle {
+                        width: at.preferred-width;
+                        height: at.preferred-height + 3px;
+                        at := Text { y: 0; text: "Attach"; font-weight: 700; color: H.section; }
+                        Rectangle { y: parent.height - 2px; height: 2px; background: H.accent; }
+                    }
+                }
+                if root.drawer-face == 4: HorizontalLayout {
+                    spacing: 14px;
+                    padding-left: 8px;
+                    alignment: start;
+                    for k[i] in [
+                        { label: "Photos and videos", glyph: G.photos },
+                        { label: "File", glyph: G.file },
+                        { label: "Voice note", glyph: G.mic },
+                        { label: "Nudge", glyph: G.vibrate },
+                    ]: Rectangle {
+                        width: 84px;
+                        height: kv.preferred-height;
+                        kv := VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 52px;
+                                    height: 52px;
+                                    border-radius: 16px;
+                                    background: kta.has-hover ? H.sky3 : H.chip-fill;
+                                    Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                                }
+                            }
+                            Text { text: k.label; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: H.text; }
+                        }
+                        kta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.drawer = 0;
+                                if (i == 0) { root.attach-photos(); }
+                                else if (i == 1) { root.attach(); }
+                                else if (i == 2) { root.mic-start(); }
+                                else { root.nudge(); }
+                            }
                         }
                     }
                 }
-            }
-            if root.drawer <= 3: HorizontalLayout {
-                spacing: 4px;
-                alignment: start;
-                PillTab { text: "Emoji"; on: root.drawer == 1; clicked => { root.drawer = 1; } }
-                if root.react-index < 0: PillTab { text: "Stickers"; on: root.drawer == 2; clicked => { root.drawer = 2; root.stickers-opened(); } }
-                if root.react-index < 0: PillTab { text: "GIFs"; on: root.drawer == 3; clicked => { root.drawer = 3; root.gif-search(""); } }
-            }
-            if root.drawer == 1: VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 6px;
-                SearchPill {
+                if root.drawer-face <= 3: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    PillTab { text: "Emoji"; on: root.drawer-face == 1; clicked => { root.drawer = 1; } }
+                    if root.react-index < 0: PillTab { text: "Stickers"; on: root.drawer-face == 2; clicked => { root.drawer = 2; } }
+                    if root.react-index < 0: PillTab { text: "GIFs"; on: root.drawer-face == 3; clicked => { root.drawer = 3; } }
+                }
+                if root.drawer-face == 1: SearchPill {
                     hint: "Search emoji";
-                    edited(t) => { root.emoji-search(t); egrid.viewport-y = 0; }
+                    edited(t) => { root.drawer-search(t); grid.viewport-y = 0; }
+                }
+                if root.drawer-face == 2: SearchPill {
+                    hint: "Search stickers";
+                    edited(t) => { root.sticker-searching = t != ""; root.drawer-search(t); grid.viewport-y = 0; }
+                    init => { root.sticker-searching = false; }
+                }
+                if root.drawer-face == 3: SearchPill {
+                    hint: "Search GIFs";
+                    edited(t) => { root.drawer-search(t); grid.viewport-y = 0; }
                 }
                 // the group strip: jump to a Unicode group, as on Android
-                if ConvState.emoji-groups.length > 1: HorizontalLayout {
+                if root.drawer-face == 1 && ConvState.grid-heads.length > 1: HorizontalLayout {
                     spacing: 2px;
                     alignment: start;
-                    for g[gi] in ConvState.emoji-groups: Rectangle {
+                    for g in ConvState.grid-heads: Rectangle {
                         width: 30px;
                         height: 26px;
                         border-radius: 6px;
@@ -1169,63 +1191,12 @@ export component ConversationWindow inherits Window {
                         Text { text: g.icon; font-family: T.emoji-font; font-size: 17px; }
                         gta := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { egrid.viewport-y = -root.emoji-group-y(gi, egrid.cols) * 1px; }
+                            clicked => { grid.viewport-y = max(-g.y * 1px, min(0px, grid.height - grid.viewport-height)); }
                         }
                     }
-                }
-                egrid := Flickable {
-                    changed viewport-y => {
-                        if (mod(self.viewport-y / 1phx, 1) != 0) { self.viewport-y = round(self.viewport-y / 1phx) * 1phx; }
-                    }
-                    vertical-stretch: 1;
-                    property <int> cols: max(1, floor((self.width - 4px) / 36px));
-                    viewport-height: eg.preferred-height;
-                    eg := VerticalLayout {
-                        alignment: start;
-                        for g in ConvState.emoji-groups: VerticalLayout {
-                            Text { text: g.name; font-size: T.tiny; color: H.text-soft; height: 22px; vertical-alignment: center; }
-                            Rectangle {
-                                height: ceil(g.items.length / egrid.cols) * 36px;
-                                for it[i] in g.items: Rectangle {
-                                    x: mod(i, egrid.cols) * 36px;
-                                    y: floor(i / egrid.cols) * 36px;
-                                    width: 36px;
-                                    height: 36px;
-                                    border-radius: 6px;
-                                    background: emta.has-hover ? T.glow : transparent;
-                                    Text { text: it.label; font-family: T.emoji-font; font-size: 22px; }
-                                    emta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            if (root.react-index >= 0) {
-                                                root.message-action(root.react-index, "react:" + it.label);
-                                                root.react-index = -1;
-                                                root.drawer = 0;
-                                            } else {
-                                                composer.text += it.label;
-                                                composer.focus();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if root.drawer == 2 || root.drawer == 3: VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 6px;
-                if root.drawer == 3: SearchPill {
-                    hint: "Search GIFs";
-                    edited(t) => { root.gif-search(t); }
-                }
-                if root.drawer == 2: SearchPill {
-                    hint: "Search stickers";
-                    edited(t) => { root.sticker-query = t; root.stickers-opened(); pick.viewport-y = 0; }
                 }
                 // the shelf strip: recent, favourites, then each installed pack's cover, as on Android
-                if root.drawer == 2 && root.sticker-query == "": HorizontalLayout {
+                if root.drawer-face == 2 && !root.sticker-searching: HorizontalLayout {
                     spacing: 2px;
                     alignment: start;
                     for sh in ConvState.sticker-shelves: Rectangle {
@@ -1237,42 +1208,48 @@ export component ConversationWindow inherits Window {
                         if !sh.has-picture: Text { text: sh.label; font-family: T.emoji-font; font-size: 20px; color: H.section; font-weight: 700; }
                         shta := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { root.sticker-shelf = sh.key; root.stickers-opened(); pick.viewport-y = 0; }
+                            clicked => { root.sticker-shelf = sh.key; root.shelf-picked(); grid.viewport-y = 0; }
                         }
                     }
                 }
-                pick := Flickable {
+                grid := Flickable {
+                    vertical-stretch: 1;
+                    visible: root.drawer-face <= 3;
+                    viewport-height: max(self.height, ConvState.grid-height * 1px);
+                    function tell() { root.grid-moved(self.width / 1px, -self.viewport-y / 1px, self.height / 1px); }
+                    init => { self.tell(); }
+                    changed width => { self.tell(); }
+                    changed height => { self.tell(); }
                     changed viewport-y => {
                         if (mod(self.viewport-y / 1phx, 1) != 0) { self.viewport-y = round(self.viewport-y / 1phx) * 1phx; }
+                        self.tell();
                     }
-                    vertical-stretch: 1;
-                    property <length> tile: root.drawer == 2 ? 76px : 92px;
-                    property <int> cols: max(1, floor((self.width - 4px) / self.tile));
-                    property <[PickItem]> items: root.drawer == 2 ? ConvState.stickers : ConvState.gifs;
-                    viewport-height: grid.height;
-                    grid := Rectangle {
-                        y: 0;
-                        height: ceil(pick.items.length / pick.cols) * pick.tile;
-                        for it[i] in pick.items: Rectangle {
-                            x: mod(i, pick.cols) * pick.tile;
-                            y: floor(i / pick.cols) * pick.tile;
-                            width: pick.tile;
-                            height: pick.tile;
-                            border-radius: 6px;
-                            background: ta.has-hover ? T.glow : transparent;
-                            if it.has-picture: Picture { width: parent.width - 8px; height: parent.height - 8px; still: it.picture; frames: it.frames; frame-ms: it.frame-ms; image-fit: contain; }
-                            if !it.has-picture && it.label != "": Text { text: it.label; font-family: T.emoji-font; font-size: 20px; }
-                            // a GIF still on its way: a plain tile, as on Android
-                            if !it.has-picture && it.label == "": Rectangle { width: parent.width - 8px; height: parent.height - 8px; border-radius: 6px; background: H.sky3; }
-                            ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    if (root.drawer == 2) { root.drawer = 0; root.pick-sticker(it.key); }
-                                    else { root.drawer = 0; root.pick-gif(it.key); }
-                                }
+                    for h in ConvState.grid-heads: Text { x: 0; y: h.y * 1px; text: h.name; font-size: T.tiny; color: H.text-soft; height: 22px; vertical-alignment: center; }
+                    for it in ConvState.grid-cells: Rectangle {
+                        property <length> tile: ConvState.grid-tile * 1px;
+                        visible: it.shown;
+                        x: it.x * 1px;
+                        y: it.y * 1px;
+                        width: self.tile;
+                        height: self.tile;
+                        border-radius: 6px;
+                        background: ta.has-hover ? T.glow : transparent;
+                        if it.has-picture: Picture { width: parent.width - 8px; height: parent.height - 8px; still: it.picture; frames: it.frames; frame-ms: it.frame-ms; image-fit: contain; }
+                        if !it.has-picture && it.label != "": Text { text: it.label; font-family: T.emoji-font; font-size: 22px; }
+                        // a GIF still on its way: a plain tile, as on Android
+                        if it.shown && !it.has-picture && it.label == "": Rectangle { width: parent.width - 8px; height: parent.height - 8px; border-radius: 6px; background: H.sky3; }
+                        ta := TouchArea {
+                            mouse-cursor: pointer;
+                            enabled: it.key != "";
+                            clicked => {
+                                if (root.drawer == 2) { root.drawer = 0; root.pick-sticker(it.key); }
+                                else if (root.drawer == 3) { root.drawer = 0; root.pick-gif(it.key); }
+                                else if (root.react-index >= 0) { root.message-action(root.react-index, "react:" + it.label); root.react-index = -1; root.drawer = 0; }
+                                else if (root.drawer == 1) { root.emoji-picked(it.label, composer.cursor-position-byte-offset); }
                             }
                         }
                     }
+                    if ConvState.grid-note != "": Text { y: 24px; width: grid.width; horizontal-alignment: center; text: ConvState.grid-note; color: H.text-soft; }
                 }
             }
         }

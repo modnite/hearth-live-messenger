@@ -99,6 +99,24 @@ const ANIMS_MAX_BYTES: usize = 128 << 20;
 
 /// Pictures decode two at a time, so a page of GIFs cannot take every core and all the memory at once.
 static DECODES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// Drawer pictures are fetched six at a time, first asked for first.
+static DRAWER_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+/// Drawer pictures kept decoded; older ones are decoded again from the bytes cache when they come back into view.
+const DRAWER_KEEP: usize = 400;
+
+/// The pictures a drawer has in view (or near it). What was asked for and scrolled past is not fetched any more.
+#[derive(Clone, Default)]
+pub struct Wanted(std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>);
+
+impl Wanted {
+    pub fn set(&self, keys: std::collections::HashSet<String>) {
+        *self.0.lock().unwrap() = keys;
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.0.lock().unwrap().contains(key)
+    }
+}
 
 #[derive(Default)]
 pub struct Pictures {
@@ -108,6 +126,8 @@ pub struct Pictures {
     anim_order: RefCell<std::collections::VecDeque<(String, usize)>>,
     /// pictures that could not be fetched or read (a GIF host turned us away, sent a page instead, or something too big)
     failed: RefCell<std::collections::HashSet<String>>,
+    /// drawer pictures, oldest first
+    drawer_order: RefCell<std::collections::VecDeque<String>>,
 }
 
 impl Pictures {
@@ -142,19 +162,95 @@ impl Pictures {
             };
             {
                 crate::app::ui(move |app| {
-                    let aspect = d.buffer.width() as f32 / d.buffer.height().max(1) as f32;
-                    if !d.frames.is_empty() {
-                        let bytes: usize = d.frames.iter().map(|f| f.width() as usize * f.height() as usize * 4).sum();
-                        let frames: Vec<Image> = d.frames.into_iter().map(Image::from_rgba8).collect();
-                        app.pictures.anims.borrow_mut().insert(key.clone(), (slint::ModelRc::new(slint::VecModel::from(frames)), d.frame_ms));
-                        app.pictures.keep_anims_small(&key, bytes);
-                    }
-                    app.pictures.map.borrow_mut().insert(key, Some((Image::from_rgba8(d.buffer), aspect)));
+                    app.pictures.store(&key, d);
                     app.pictures_changed();
                 });
             }
         });
         None
+    }
+
+    /// Like [`Pictures::get`] for a picture in the emoji/sticker/GIF drawer. Its arrival refreshes only the open drawers, not every chat, and
+    /// it is dropped unfetched when `wanted` no longer has it by its turn.
+    pub fn get_drawer<F>(&self, key: &str, max_side: u32, wanted: &Wanted, load: impl FnOnce() -> F) -> Option<(Image, f32)>
+    where
+        F: Future<Output = Option<Vec<u8>>> + Send + 'static,
+    {
+        if key.is_empty() {
+            return None;
+        }
+        if let Some(v) = self.map.borrow().get(key) {
+            return v.clone();
+        }
+        self.map.borrow_mut().insert(key.to_string(), None);
+        let fut = load();
+        let key = key.to_string();
+        let wanted = wanted.clone();
+        tokio::spawn(async move {
+            let _slot = DRAWER_FETCHES.acquire().await.ok();
+            let bytes = if wanted.has(&key) { fut.await } else { None };
+            let _turn = if bytes.is_some() { DECODES.acquire().await.ok() } else { None };
+            let decoded = match bytes {
+                Some(b) if wanted.has(&key) => tokio::task::spawn_blocking(move || decode(&b, max_side)).await.ok().flatten(),
+                _ => None,
+            };
+            let gone = decoded.is_none() && !wanted.has(&key);
+            crate::app::ui(move |app| {
+                let pics = &app.pictures;
+                match decoded {
+                    Some(d) => {
+                        pics.store(&key, d);
+                        let mut order = pics.drawer_order.borrow_mut();
+                        order.push_back(key);
+                        let over = order.len().saturating_sub(DRAWER_KEEP);
+                        let old: Vec<String> = order.drain(..over).collect();
+                        drop(order);
+                        pics.forget(&old);
+                    }
+                    // nobody waited for it: the next one to ask starts it afresh
+                    None if gone => {
+                        pics.map.borrow_mut().remove(&key);
+                    }
+                    None => {
+                        pics.failed.borrow_mut().insert(key);
+                    }
+                }
+                app.drawer_pictures_changed();
+            });
+        });
+        None
+    }
+
+    fn forget(&self, keys: &[String]) {
+        for k in keys {
+            self.map.borrow_mut().remove(k);
+            self.anims.borrow_mut().remove(k);
+            self.anim_order.borrow_mut().retain(|(a, _)| a != k);
+        }
+    }
+
+    /// No drawer is open any more: its decoded pictures go (their bytes stay cached a while, so reopening is quick).
+    pub fn drawer_closed(&self) {
+        let all: Vec<String> = self.drawer_order.borrow_mut().drain(..).collect();
+        self.forget(&all);
+    }
+
+    /// Forget that a drawer picture failed, so a new search may try it again.
+    pub fn retry_failed(&self, key: &str) {
+        if self.failed.borrow_mut().remove(key) {
+            self.map.borrow_mut().remove(key);
+        }
+    }
+
+    fn store(&self, key: &str, d: Decoded) {
+        let aspect = d.buffer.width() as f32 / d.buffer.height().max(1) as f32;
+        if !d.frames.is_empty() {
+            let bytes: usize = d.frames.iter().map(|f| f.width() as usize * f.height() as usize * 4).sum();
+            let frames: Vec<Image> = d.frames.into_iter().map(Image::from_rgba8).collect();
+            self.anims.borrow_mut().insert(key.to_string(), (slint::ModelRc::new(slint::VecModel::from(frames)), d.frame_ms));
+            self.keep_anims_small(key, bytes);
+        }
+        self.map.borrow_mut().insert(key.to_string(), Some((Image::from_rgba8(d.buffer), aspect)));
     }
 
     fn keep_anims_small(&self, key: &str, bytes: usize) {
@@ -188,6 +284,7 @@ impl Pictures {
         self.anims.borrow_mut().clear();
         self.anim_order.borrow_mut().clear();
         self.failed.borrow_mut().clear();
+        self.drawer_order.borrow_mut().clear();
     }
 }
 

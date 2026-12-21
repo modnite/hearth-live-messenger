@@ -893,6 +893,10 @@ export component Picture inherits Image {
     in property <image> still;
     in property <[image]> frames;
     in property <int> frame-ms: 100;
-    source: root.frames.length > 1 ? root.frames[mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length)] : root.still;
+    // the clock ticks for every picture, but one is only drawn again when its frame has changed
+    property <int> due: root.frames.length > 1 ? mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length) : 0;
+    property <int> frame: 0;
+    changed due => { self.frame = self.due; }
+    source: root.frames.length > 1 ? root.frames[min(root.frame, root.frames.length - 1)] : root.still;
 }
 

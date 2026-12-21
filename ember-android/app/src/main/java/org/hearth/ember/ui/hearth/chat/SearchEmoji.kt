@@ -145,15 +145,16 @@ fun EmojiPanel(
             if (tabBody != null) Box(Modifier.fillMaxSize()) { tabBody() }
             else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SearchPill(search, onSearch, searchHint)
+                val emojiStyle = H.body.copy(fontSize = 24.sp, lineHeight = 28.sp, textAlign = TextAlign.Center)
                 val cell: @Composable (String) -> Unit = { e ->
                     Box(Modifier.aspectRatio(1f).clickable { onPick(e) }, contentAlignment = Alignment.Center) {
-                        Text(e, style = H.body.copy(fontSize = 24.sp, lineHeight = 28.sp), textAlign = TextAlign.Center)
+                        Text(e, style = emojiStyle)
                     }
                 }
                 val shown = sections?.filter { it.items.isNotEmpty() }
                 if (search.isNotEmpty() || shown.isNullOrEmpty()) {
                     LazyVerticalGrid(GridCells.Adaptive(34.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(items) { cell(it) }
+                        items(items, key = { it }, contentType = { 1 }) { cell(it) }
                     }
                     return@Column
                 }
@@ -173,10 +174,10 @@ fun EmojiPanel(
                 }
                 LazyVerticalGrid(GridCells.Adaptive(34.dp), Modifier.weight(1f), state = grid, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     shown.forEach { sec ->
-                        item(key = "h:" + sec.name, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        item(key = "h:" + sec.name, contentType = 0, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                             Text(sec.name, style = H.bold.copy(fontSize = 13.sp, color = H.Section), modifier = Modifier.padding(top = 6.dp))
                         }
-                        items(sec.items, key = { sec.name + it }) { cell(it) }
+                        items(sec.items, key = { sec.name + it }, contentType = { 1 }) { cell(it) }
                     }
                 }
             }

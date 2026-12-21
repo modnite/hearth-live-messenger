@@ -30,6 +30,9 @@ interface OnlineSource {
 
     /** An empty [query] gives what is popular. */
     suspend fun search(kind: MediaKind, query: String): List<OnlineItem>
+
+    /** The answer if it is already here. */
+    fun known(kind: MediaKind, query: String): List<OnlineItem>? = null
 }
 
 /** Turns what the Hearth server's GIF search answers into [OnlineItem]s. Free of Android, so tested on its own. */
@@ -64,13 +67,26 @@ class HearthSearchSource(private val api: () -> Api) : OnlineSource {
     override val kinds = setOf(MediaKind.Gif, MediaKind.Sticker)
     override fun ready() = true
 
+    /** Answers kept for ten minutes, so trending and a search gone back to show at once. */
+    private val kept = object : LinkedHashMap<String, Pair<Long, List<OnlineItem>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Pair<Long, List<OnlineItem>>>?) = size > 40
+    }
+
+    override fun known(kind: MediaKind, query: String): List<OnlineItem>? = synchronized(kept) {
+        kept["$kind|${query.trim().lowercase()}"]?.takeIf { android.os.SystemClock.elapsedRealtime() - it.first < 10 * 60_000 }?.second
+    }
+
     override suspend fun search(kind: MediaKind, query: String): List<OnlineItem> {
+        known(kind, query)?.let { return it }
+        val server = api().url("")
         val page = try {
             api().gifs(if (kind == MediaKind.Sticker) "sticker" else "gif", query)
         } catch (e: ApiException) {
             throw OnlineException(if (e.status == 503) "GIF search is off on this server." else e.message ?: "The search failed.")
         }
-        return OnlineParsing.hearth(page, kind)
+        val found = OnlineParsing.hearth(page, kind)
+        if (api().url("") == server) synchronized(kept) { kept["$kind|${query.trim().lowercase()}"] = android.os.SystemClock.elapsedRealtime() to found }
+        return found
     }
 }
 
@@ -92,11 +108,23 @@ class OnlineMedia(private val context: Context, private val client: OkHttpClient
         HearthSearchSource { (context.applicationContext as org.hearth.ember.EmberApp).repo.api }, SignalSource(signal),
     )
 
+    /** What is trending, and the first few of its pictures when they are small previews: fetched while the emoji are looked at. */
+    suspend fun preload() {
+        val source = sources.first()
+        if (source.known(MediaKind.Gif, "") != null) return
+        val found = runCatching { source.search(MediaKind.Gif, "") }.getOrNull() ?: return
+        val loader = coil.Coil.imageLoader(context)
+        for (item in found.filter { it.previewUrl != null && it.previewUrl != it.sendUrl }.take(12)) {
+            // Only the file: decoding waits until a tile shows it.
+            loader.enqueue(coil.request.ImageRequest.Builder(context).data(item.previewUrl).size(1).memoryCachePolicy(coil.request.CachePolicy.DISABLED).build())
+        }
+    }
+
     fun sourcesFor(kind: MediaKind) = sources.filter { kind in it.kinds }
 
     /** The picture to send or keep, as bytes. Refuses anything bigger than a chat should carry. */
     suspend fun download(item: OnlineItem, maxBytes: Long = 12L * 1024 * 1024): ByteArray = withContext(Dispatchers.IO) {
-        client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build().newCall(Request.Builder().url(item.sendUrl).header("User-Agent", "Ember/0.2 (Hearth messenger)").build()).execute().use { r ->
+        client.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(true).followSslRedirects(false).build().newCall(Request.Builder().url(item.sendUrl).header("User-Agent", "Ember/0.2 (Hearth messenger)").build()).execute().use { r ->
             if (!r.isSuccessful) throw OnlineException("Could not download that (${r.code}).")
             val body = r.body ?: throw OnlineException("Could not download that.")
             if (body.contentLength() > maxBytes) throw OnlineException("That one is too big to send.")

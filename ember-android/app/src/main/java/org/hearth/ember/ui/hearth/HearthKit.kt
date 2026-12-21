@@ -398,8 +398,8 @@ fun rememberSheetDrag(onDismiss: () -> Unit): SheetDrag {
 
 /** Moves with [drag]. [handle] (the whole drawer, or only its top when the rest scrolls) takes the drag. */
 /**
- * The drawer gives up height as it is dragged down (and takes it as it opens), rather than sliding over a gap: the message box
- * above it follows the drawer's top edge the whole way (che, beta7). Its content stays pinned to the top edge; the bottom is cut.
+ * The drawer gives up height as it is dragged down: its top follows the finger, its content stays pinned to the top edge and the bottom
+ * is cut off by the message box it stands on.
  */
 fun Modifier.sheetOffset(drag: SheetDrag): Modifier = layout { measurable, constraints ->
     val p = measurable.measure(constraints.copy(minHeight = 0))
@@ -416,16 +416,13 @@ fun Modifier.sheetHandle(drag: SheetDrag): Modifier = draggable(
 )
 
 /**
- * Every bottom drawer (emoji, GIFs, stickers, attach) is the same kind (che, Dec 20): docked under the message box, which rises
- * above it, nothing dimmed. Its sheet is the message box's soft gradient with a rounded top and a hairline; [drawerBed] is what sits
- * behind it, the colour the message box ends on, so the rounded corners blend instead of showing a band.
+ * Every bottom drawer (emoji, GIFs, stickers, attach) is the same kind: it stands on the message box, over the dimmed chat (DrawerPlace).
+ * Its sheet is the message box's soft gradient with a rounded top and a hairline.
  */
 fun Modifier.drawerSheet(): Modifier {
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     return clip(shape).background(Brush.verticalGradient(listOf(H.ComposerTop, H.ComposerBottom))).border(1.dp, H.Line, shape)
 }
-
-fun Modifier.drawerBed(): Modifier = background(H.ComposerBottom)
 
 /** A choice among a few (sources, filters): the same pill as the bottom tabs, NavOn when picked. */
 @Composable

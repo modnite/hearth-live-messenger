@@ -13,6 +13,8 @@ use std::time::Instant;
 pub struct Conv {
     pub win: ConversationWindow,
     pub room_id: String,
+    /// what the emoji/sticker/GIF drawer shows
+    pub grid: RefCell<crate::emoji::Grid>,
     model: Rc<VecModel<Msg>>,
     /// The message behind each transcript row (None for day lines and system lines).
     row_ids: RefCell<Vec<Option<String>>>,
@@ -123,6 +125,7 @@ impl Conv {
         let c = Rc::new(Conv {
             win,
             room_id: room_id.to_string(),
+            grid: Default::default(),
             model,
             row_ids: RefCell::new(vec![]),
             messages: RefCell::new(vec![]),
@@ -150,7 +153,6 @@ impl Conv {
         c.wire(app);
         c.refresh_header(app);
         c.call_changed(app);
-        crate::emoji::fill(&c.win);
         c.win.show()?;
         crate::front::raise(c.win.window());
         c.reload(app);
@@ -312,8 +314,18 @@ impl Conv {
         on!(on_mention_picked, |c, app, i| c.mention_picked(&app, i));
         on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
-        on!(on_gif_search, |c, app, q| crate::emoji::gif_search(&app, &c.win, &q));
-        on!(on_stickers_opened, |c, app| crate::emoji::stickers(&app, &c.win));
+        on!(on_emoji_picked, |c, app, e, at| {
+            let _ = &app;
+            let mut text = c.win.get_draft().to_string();
+            let at = Some(at.max(0) as usize).filter(|a| text.is_char_boundary(*a)).unwrap_or(text.len());
+            text.insert_str(at, &e);
+            c.win.set_draft(text.into());
+            c.win.invoke_set_caret((at + e.len()) as i32);
+        });
+        on!(on_drawer_opened, |c, app, kind| crate::emoji::opened(&app, &c, kind));
+        on!(on_drawer_search, |c, app, q| crate::emoji::searched(&app, &c, &q));
+        on!(on_shelf_picked, |c, app| crate::emoji::stickers(&app, &c));
+        on!(on_grid_moved, |c, app, w, top, h| crate::emoji::moved(&app, &c, w, top, h));
         on!(on_message_action, |c, app, i, action| {
             c.clear_picks();
             c.message_action(&app, i as usize, &action)
@@ -324,11 +336,6 @@ impl Conv {
             let _ = &app;
             c.clear_picks()
         });
-        on!(on_emoji_search, |c, app, q| {
-            let _ = &app;
-            crate::emoji::search(&c.win, &q)
-        });
-        self.win.on_emoji_group_y(|gi, cols| crate::emoji::group_y(gi.max(0) as usize, cols.max(1) as usize));
         on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
         on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
         on!(on_offline_folded_changed, |_c, app, folded| {
@@ -632,12 +639,6 @@ impl Conv {
     pub fn pictures_changed(self: &Rc<Self>, app: &Rc<App>) {
         self.refresh_header(app);
         self.rebuild(app);
-        // sticker and GIF pictures arrive after the drawer opens
-        match self.win.get_drawer() {
-            2 => crate::emoji::stickers(app, &self.win),
-            3 => crate::emoji::show_gifs(app, &self.win),
-            _ => {}
-        }
     }
 
     pub fn rebuild(&self, app: &App) {
