@@ -188,6 +188,7 @@ impl App {
         if let Some(c) = self.call.borrow().as_ref() {
             apply(c.win.global::<H>(), c.win.global::<T>());
         }
+        crate::shared::each_window(apply);
     }
 
     /// Puts the chosen chat wallpaper in every open chat window. The doodle tile is drawn once (on another thread) and shared.
@@ -447,11 +448,16 @@ impl App {
             let code = if code.trim().is_empty() { None } else { Some(code.trim().to_string()) };
             match account.sign_in(&user, &pass, code.as_deref(), remember).await {
                 Ok(_) => ui(move |app| app.signed_in(account)),
-                Err(e) if e.needs_two_factor() => ui(|app| {
-                    let s = app.main.global::<MainState>();
-                    s.set_signing_in(false);
-                    s.set_ask_two_step(true);
-                }),
+                Err(e) if e.needs_two_factor() => {
+                    // The first time only the code box appears; after a wrong or used code, say so.
+                    let msg = if code.is_some() { friendly(&e) } else { String::new() };
+                    ui(move |app| {
+                        app.sign_in_failed(msg);
+                        let s = app.main.global::<MainState>();
+                        s.set_two_step_code(SharedString::new());
+                        s.set_ask_two_step(true);
+                    })
+                }
                 Err(e) => {
                     let msg = friendly(&e);
                     ui(move |app| app.sign_in_failed(msg))
@@ -483,6 +489,14 @@ impl App {
         self.events_gen.set(gen);
         let session = account.session().clone();
         let mut rx = session.subscribe();
+        // a key that arrives late opens what could not be opened before
+        if let Some(mut keys) = session.e2ee().map(|e| e.subscribe_changed()) {
+            tokio::spawn(async move {
+                while !matches!(keys.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                    ui(crate::media::keys_changed);
+                }
+            });
+        }
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
@@ -552,6 +566,9 @@ impl App {
         if let Some(o) = self.options.borrow_mut().take() {
             let _ = o.win.hide();
         }
+        crate::shared::close_all();
+        crate::viewer::close();
+        crate::media::signed_out();
         self.events_gen.set(self.events_gen.get() + 1);
         if let Some(acc) = self.account.borrow_mut().take() {
             tokio::spawn(async move { acc.sign_out().await });
@@ -678,6 +695,7 @@ impl App {
                 if let (Some(set), Some(uid)) = (self.list_typing.borrow_mut().get_mut(&room), m.user_id.as_deref()) {
                     set.remove(uid);
                 }
+                crate::media::message_added(self, &m);
                 let mine = m.user_id.as_deref() == Some(self.me_id().as_str());
                 if let Some(c) = self.convs.borrow().get(&room).cloned() {
                     if !mine && !m.is_system_text() {
@@ -696,6 +714,7 @@ impl App {
                 }
             }
             MessageRemoved { room_id, message_id } => {
+                crate::media::message_removed(self, &room_id, &message_id);
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.message_removed(self, &message_id);
                 }

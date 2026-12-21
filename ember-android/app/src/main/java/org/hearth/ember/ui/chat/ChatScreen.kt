@@ -572,7 +572,7 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
                                 onOpenVideo = { videoViewer = it },
                                 onOpenSticker = { stickerSheet = it },
                                 onForward = { forwardingAll = listOf(message) },
-                                onOpenFile = { a -> scope.launch { openFile(context, a) { notice = it } } },
+                                onOpenFile = { a -> scope.launch { openFile(context, a, roomId) { notice = it } } },
                                 onJumpTo = { id ->
                                     val target = timeline.indexOfFirst { it is Message && it.id == id }
                                     if (target >= 0) scope.launch { listState.animateScrollToItem(target); highlight = id; delay(1200); highlight = null }
@@ -700,7 +700,6 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
     }
 
     stickerSheet?.let { a -> StickerSheet(a, roomId, onDismiss = { stickerSheet = null }) }
-    videoViewer?.let { VideoViewer(it, roomId) { videoViewer = null } }
 
     // What the top bar's buttons lead to.
     confirmDelete?.let { list ->
@@ -731,7 +730,7 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
         }
     }
 
-    viewer?.let { ImageViewer(it) { viewer = null } }
+    (viewer ?: videoViewer)?.let { a -> MediaViewer(roomId, org.hearth.ember.data.RoomMediaItem(a.id, a.filename, a.mime, a.size, a.width, a.height, a.encrypted, a.envelope)) { viewer = null; videoViewer = null } }
 }
 
 @Composable
@@ -988,17 +987,17 @@ private fun ForwardSheet(message: Message, onDismiss: () -> Unit, onPick: (Strin
 }
 
 /** Download an attachment and hand it to whatever app opens it. The bubble shows the transfer while it runs. */
-internal suspend fun openFile(context: Context, a: Attachment, fail: (String) -> Unit) {
+internal suspend fun openFile(context: Context, a: Attachment, roomId: String, fail: (String) -> Unit) {
     val app = context.ember
     val relay = Transfers.start(a.id)
     try {
         runCatching {
-            val bytes = app.api.downloadAttachment(a.id, relay::report)
+            val bytes = clearBytes(app, a, roomId, relay::report) ?: error("This phone doesn't have the key for that file yet.")
             val dir = File(context.cacheDir, "shared").also { it.mkdirs() }
             val file = File(dir, a.filename.ifBlank { a.id }.replace('/', '_'))
             file.writeBytes(bytes)
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, a.mime.ifBlank { "*/*" })
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, realMime(app, a).ifBlank { "*/*" })
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(Intent.createChooser(intent, a.filename).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure { fail(it.message ?: "Could not open that file.") }

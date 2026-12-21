@@ -464,7 +464,8 @@ private fun TwoStepBinder(nav: NavHostController) {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     .onFailure { toast(context, "No authenticator app found. Type the key in by hand.") }
             },
-            onCancel = { setup = null; code = "" },
+            onCancel = { setup = null; code = ""; error = null },
+            error = error,
         )
     } else SettingsPage("Two-step sign-in", { nav.back() }) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -500,7 +501,11 @@ private fun TwoStepBinder(nav: NavHostController) {
 
     if (turningOff) HearthDialog(
         "Turn off two-step sign-in", "Turn off",
-        onConfirm = { run { app.api.twoStepDisable(password, code.trim()); password = ""; code = ""; refresh() } },
+        onConfirm = {
+            // Read now: closing the dialog empties both boxes before the request starts.
+            val (pw, c) = password to code.trim()
+            run { app.api.twoStepDisable(pw, c); refresh() }
+        },
         onDismiss = { turningOff = false; password = ""; code = "" },
         danger = true, confirmEnabled = password.isNotEmpty() && code.isNotBlank() && !busy,
     ) {

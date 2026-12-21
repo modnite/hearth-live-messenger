@@ -44,6 +44,20 @@ export component OptionsWindow inherits Window {
     callback picker-moved(int, int);
     callback picker-code-done(string);
     callback picker-close(bool);
+    // Two-step sign-in. State: "" until the server answers, then "on" or "off". Card: "", "setup", "codes", "off".
+    in-out property <string> two-step-state;
+    in-out property <string> two-step-text;
+    in-out property <string> two-step-card;
+    in-out property <image> two-step-qr;
+    in-out property <string> two-step-key;
+    in-out property <string> two-step-code;
+    in-out property <string> two-step-password;
+    in-out property <string> two-step-error;
+    in-out property <string> two-step-done;       // "copied" or "saved": that button says so
+    in-out property <[string]> two-step-codes-left;
+    in-out property <[string]> two-step-codes-right;
+    callback two-step-act(string);   // open, turn-on, turn-off, copy-key, copy-codes, save-codes, close
+    property <string> mono: Platform.os == OperatingSystemType.windows ? "Consolas" : "DejaVu Sans Mono";
 
     title: "Options";
     preferred-width: 706px;
@@ -172,6 +186,15 @@ export component OptionsWindow inherits Window {
                                         VerticalLayout {
                                             alignment: center;
                                             PillButton { text: it.value; kind: it.danger ? PillKind.danger : PillKind.plain; enabled: !root.busy; clicked => { root.act(it.key); } }
+                                        }
+                                    }
+                                    if it.kind == "two-step": HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
+                                        Text { text: root.two-step-text; color: H.text-soft; vertical-alignment: center; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            PillButton { text: root.two-step-state == "on" ? "Turn off" : "Set up"; enabled: !root.busy; clicked => { root.two-step-act("open"); } }
                                         }
                                     }
                                     if it.kind == "link": HorizontalLayout {
@@ -348,6 +371,111 @@ export component OptionsWindow inherits Window {
                 spacing: 8px;
                 PillButton { text: "Cancel"; clicked => { root.picker-close(false); } }
                 PillButton { text: "Use"; kind: PillKind.primary; clicked => { root.picker-close(true); } }
+            }
+        }
+    }
+
+    if root.two-step-card != "": Rectangle {
+        background: T.scrim;
+        property <bool> closable: root.two-step-card != "codes" && !root.busy;   // the codes are shown only once
+        TouchArea { clicked => { if (parent.closable) { root.two-step-act("close"); } } scroll-event(e) => { accept } }
+        FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape && parent.closable) { root.two-step-act("close"); return accept; }
+                reject
+            }
+            TouchArea { x: card.x; y: card.y; width: card.width; height: card.height; }
+            card := DialogCard {
+                width: 400px;
+                x: (root.width - self.width) / 2;
+                y: max(10px, (root.height - self.preferred-height) / 3);
+                height: self.preferred-height;
+                title: root.two-step-card == "setup" ? "Two-step sign-in" : root.two-step-card == "codes" ? "Your recovery codes" : "Turn off two-step sign-in";
+                if root.two-step-card == "setup": VerticalLayout {
+                    spacing: 9px;
+                    Text { text: "1 \u{b7} Add to your authenticator app"; color: H.section; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        Rectangle {
+                            width: 166px;
+                            height: 166px;
+                            background: white;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: H.card-line;
+                            Image {
+                                // whole pixels per square, so every square is the same size
+                                width: root.two-step-qr.width * max(1, floor(162 / max(1, root.two-step-qr.width))) * 1px;
+                                height: self.width;
+                                source: root.two-step-qr;
+                                image-fit: ImageFit.fill;
+                                image-rendering: pixelated;
+                                accessible-label: "QR code";
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 10px;
+                            Text { text: root.two-step-key; color: H.text; font-family: root.mono; font-size: 14px; }
+                            HorizontalLayout {
+                                alignment: start;
+                                PillButton { text: root.two-step-done == "copied" ? "Copied" : "Copy key"; clicked => { root.two-step-act("copy-key"); } }
+                            }
+                        }
+                    }
+                    Text { text: "2 \u{b7} Enter the 6-digit code"; color: H.section; font-weight: 600; }
+                    HorizontalLayout {
+                        alignment: start;
+                        HearthField {
+                            width: 130px;
+                            hint: "123 456";
+                            text <=> root.two-step-code;
+                            init => { self.focus-input(); }
+                            accepted => { if (!root.busy) { root.two-step-act("turn-on"); } }
+                        }
+                    }
+                }
+                if root.two-step-card == "codes": VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 40px;
+                        alignment: start;
+                        VerticalLayout { spacing: 6px; for c in root.two-step-codes-left: Text { text: c; color: H.text; font-family: root.mono; font-size: 15px; } }
+                        VerticalLayout { spacing: 6px; for c in root.two-step-codes-right: Text { text: c; color: H.text; font-family: root.mono; font-size: 15px; } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton { text: root.two-step-done == "copied" ? "Copied" : "Copy"; clicked => { root.two-step-act("copy-codes"); } }
+                        PillButton { text: root.two-step-done == "saved" ? "Saved" : "Save as file"; clicked => { root.two-step-act("save-codes"); } }
+                    }
+                }
+                if root.two-step-card == "off": VerticalLayout {
+                    spacing: 9px;
+                    HearthField {
+                        hint: "Password";
+                        password: true;
+                        text <=> root.two-step-password;
+                        init => { self.focus-input(); }
+                        accepted => { off-code.focus-input(); }
+                    }
+                    off-code := HearthField {
+                        hint: "Code from the app, or a recovery code";
+                        text <=> root.two-step-code;
+                        accepted => { if (!root.busy) { root.two-step-act("turn-off"); } }
+                    }
+                }
+                if root.two-step-error != "": Text { text: root.two-step-error; color: H.danger; font-size: T.small; wrap: word-wrap; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    if root.busy: VerticalLayout { alignment: center; HearthSpinner { size: 18px; } }
+                    if root.two-step-card != "codes": PillButton { text: "Cancel"; enabled: !root.busy; clicked => { root.two-step-act("close"); } }
+                    if root.two-step-card == "setup": PillButton { text: "Turn on"; kind: PillKind.primary; enabled: !root.busy && root.two-step-code != ""; clicked => { root.two-step-act("turn-on"); } }
+                    if root.two-step-card == "off": PillButton { text: "Turn off"; kind: PillKind.danger; enabled: !root.busy && root.two-step-code != "" && root.two-step-password != ""; clicked => { root.two-step-act("turn-off"); } }
+                    if root.two-step-card == "codes": PillButton { text: "I have saved them"; kind: PillKind.primary; clicked => { root.two-step-act("close"); } }
+                }
             }
         }
     }
