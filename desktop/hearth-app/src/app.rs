@@ -453,7 +453,7 @@ impl App {
 
     /// The tray's Open: bring the contact list back.
     pub fn show_main(&self) {
-        crate::front::raise(self.main.window());
+        crate::front::raise_main(self.main.window());
     }
 
     pub fn tray_status(self: &Rc<Self>, st: &str) {

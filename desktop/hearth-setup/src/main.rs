@@ -388,7 +388,9 @@ mod sys {
         for name in [LINK, "Hearth.lnk"] {
             let p = dir.join(name);
             // only our own pin: the older Windows client's pin can have the same name
-            if p.exists() && link_target(&p).is_some_and(|t| t.eq_ignore_ascii_case(&exe.to_string_lossy())) {
+            // (a pin made from a running window points at hearth-app.exe itself)
+            let app = exe.with_file_name("hearth-app.exe");
+            if p.exists() && link_target(&p).is_some_and(|t| t.eq_ignore_ascii_case(&exe.to_string_lossy()) || t.eq_ignore_ascii_case(&app.to_string_lossy())) {
                 let _ = link(exe, &p);
             }
         }
