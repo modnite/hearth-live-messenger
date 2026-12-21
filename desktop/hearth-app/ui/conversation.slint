@@ -815,7 +815,8 @@ export component ConversationWindow inherits Window {
                 Rectangle {
                     property <bool> typed: composer.text != "";
                     // Nudge (che's pick, Dec 20): beside the mic while the box is empty, gone once something is typed, greyed 3 s after each nudge.
-                    property <bool> nudge-shown: !root.is-group && !typed && !root.recording;
+                    // In every chat, groups too, like Android (the server takes a nudge in any room).
+                    property <bool> nudge-shown: !typed && !root.recording;
                     property <bool> nudge-resting: false;
                     nudge-rest := Timer { interval: 3s; running: parent.nudge-resting; triggered => { parent.nudge-resting = false; } }
                     visible: !root.blocked;
