@@ -368,20 +368,20 @@ export global ConvState {
 
 // One line of the Pins popup: letter tile, text, who and when; a pin mark, or ✕ to empty that history entry.
 component PinLine inherits Row {
-    in property <PinRow> row;
+    in property <PinRow> pin;
     in property <bool> pinned: false;
     callback forget();
     min-height: 40px;
     HorizontalLayout {
         padding-left: 6px; padding-right: 4px; spacing: 9px;
         VerticalLayout { alignment: center; Rectangle {
-            width: 28px; height: 28px; border-radius: 6px; background: root.row.fill;
-            Text { text: root.row.letter; color: white; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            width: 28px; height: 28px; border-radius: 6px; background: root.pin.fill;
+            Text { text: root.pin.letter; color: white; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
         } }
         VerticalLayout {
             alignment: center; horizontal-stretch: 1;
-            Text { text: root.row.text; color: H.text; overflow: elide; }
-            Text { text: root.row.meta; color: H.text-soft; font-size: T.small; overflow: elide; }
+            Text { text: root.pin.text; color: H.text; overflow: elide; }
+            Text { text: root.pin.meta; color: H.text-soft; font-size: T.small; overflow: elide; }
         }
         if root.pinned: VerticalLayout { alignment: center; Glyph { data: G.pin; size: 11px; colour: H.text-soft; } }
         if !root.pinned: VerticalLayout { alignment: center; IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.forget(); } } }
@@ -1358,13 +1358,13 @@ export component ConversationWindow inherits Window {
                 alignment: start;
                 spacing: 2px;
                 if root.pins-now.length > 0: Text { text: "Pinned now"; color: H.text-soft; font-size: T.small; font-weight: 600; height: 22px; vertical-alignment: center; }
-                for p in root.pins-now: PinLine { row: p; pinned: true; clicked => { root.pins-open = false; root.pin-show(p.id); } }
+                for p in root.pins-now: PinLine { pin: p; pinned: true; clicked => { root.pins-open = false; root.pin-show(p.id); } }
                 if root.pins-history.length > 0: HorizontalLayout {
                     height: 26px;
                     Text { text: "History"; color: H.text-soft; font-size: T.small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                     VerticalLayout { alignment: center; WordButton { text: "Clear all"; clicked => { root.pins-clear(); } } }
                 }
-                for p in root.pins-history: PinLine { row: p; clicked => { root.pins-open = false; root.pin-show(p.id); } forget => { root.pin-forget(p.id); } }
+                for p in root.pins-history: PinLine { pin: p; clicked => { root.pins-open = false; root.pin-show(p.id); } forget => { root.pin-forget(p.id); } }
                 if root.pins-now.length == 0 && root.pins-history.length == 0: Text { text: "Nothing here yet"; color: H.text-soft; horizontal-alignment: center; }
             }
         }
