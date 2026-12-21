@@ -1471,11 +1471,13 @@ impl Conv {
     fn forget_pins(self: &Rc<Self>, app: &Rc<App>, id: Option<String>) {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
-        let a = app.clone();
-        let c = self.clone();
         tokio::spawn(async move {
             let _ = s.api().purge_pins(&room, id.as_deref()).await;
-            ui(move |_| c.refresh_pin_history(&a));
+            ui(move |app| {
+                if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                    c.refresh_pin_history(app);
+                }
+            });
         });
     }
 
