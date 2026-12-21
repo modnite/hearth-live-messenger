@@ -242,6 +242,12 @@ impl Account {
         self.resume().await
     }
 
+    /// The "Sign me in automatically" box, saved without a password sign-in (signing in with a remembered password).
+    pub fn set_sign_in_automatically(&self, on: bool) {
+        self.settings.lock().sign_in_automatically = on;
+        self.save();
+    }
+
     /// Sign in with the remembered device whether or not automatic sign-in is on (the "resume" button).
     pub async fn resume(&self) -> AutoSignInResult {
         let (id, protected) = {
