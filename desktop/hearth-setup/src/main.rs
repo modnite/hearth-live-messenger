@@ -1,4 +1,4 @@
-//! Hearth Live Messenger installer (Windows). One exe that carries the app (deflate-packed by build.rs), installs it
+//! Hearth Live Messenger installer (Windows). One exe that carries the app (xz-packed by build.rs), installs it
 //! per user (no admin), adds shortcuts and an Apps & features entry, and copies itself in as the uninstaller
 //! (`--uninstall`). Built without a payload (or on Linux) it only plays the screens, for trying the look.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -22,6 +22,13 @@ struct Choice {
 }
 
 fn main() -> anyhow::Result<()> {
+    // the elevated copy the installer starts for the Defender exclusion: `--defender=Add|Remove "<folder>"`
+    #[cfg(windows)]
+    if let Some(method) = std::env::args().find_map(|a| a.strip_prefix("--defender=").map(str::to_string)) {
+        let folder = std::env::args().last().unwrap_or_default();
+        let ok = (method == "Add" || method == "Remove") && !folder.starts_with("--") && sys::defender_exclusion(&method, &folder).is_ok();
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     // `--update [--wait=PID]`: what the app's built-in updater runs. No window: wait for the app to close, install
     // over the earlier install with its earlier choices, start Hearth again.
     if std::env::args().any(|a| a == "--update") {
@@ -194,12 +201,17 @@ fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The packed files: per file a u32 name length, the name, a u64 data length, the data (all deflated).
+/// The packed files: per file a u32 name length, the name, a u64 data length, the data (all xz-compressed).
 fn unpack() -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     if PAYLOAD.is_empty() {
         return Ok(vec![]);
     }
-    let raw = miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("The installer is damaged ({e:?})."))?;
+    let raw = {
+        use std::io::Read;
+        let mut raw = vec![];
+        lzma_rust2::XzReader::new(PAYLOAD, false).read_to_end(&mut raw).map_err(|e| anyhow::anyhow!("The installer is damaged ({e})."))?;
+        raw
+    };
     let mut out = vec![];
     let mut at = 0usize;
     let bad = || anyhow::anyhow!("The installer is damaged.");
@@ -514,16 +526,18 @@ mod sys {
 
     const EXCLUDED: &str = "DefenderExclusion";
 
-    /// Run PowerShell as administrator (the Windows admin prompt) and wait. True when the command succeeded.
-    fn elevated_powershell(command: &str) -> bool {
+    /// Run this installer again as administrator (the one Windows admin prompt, showing Hearth's installer, not
+    /// PowerShell) with `args`, and wait. True when it succeeded.
+    fn elevated_self(args: &str) -> bool {
         use windows::core::{HSTRING, PCWSTR};
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
         use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
         use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        let Ok(me) = std::env::current_exe() else { return false };
         let verb = HSTRING::from("runas");
-        let file = HSTRING::from("powershell.exe");
-        let params = HSTRING::from(format!("-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{command}\""));
+        let file = HSTRING::from(me.as_os_str());
+        let params = HSTRING::from(args);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -546,15 +560,54 @@ mod sys {
         }
     }
 
-    /// Ask once (admin prompt) for a Defender exclusion of the install folder; remembered per folder so updates
+    /// Defender's own API (WMI, ROOT\\Microsoft\\Windows\\Defender, MSFT_MpPreference.Add / .Remove with
+    /// ExclusionPath), as `Add-MpPreference` does underneath. Needs administrator: runs in the elevated copy.
+    pub fn defender_exclusion(method: &str, folder: &str) -> windows::core::Result<()> {
+        use windows::core::{BSTR, PCWSTR, HSTRING};
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoInitializeSecurity, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+            EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE,
+        };
+        use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
+        use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
+        use windows::Win32::System::Variant::{VARIANT, VT_ARRAY, VT_BSTR};
+        use windows::Win32::System::Wmi::{IWbemClassObject, IWbemLocator, WbemLocator, WBEM_FLAG_RETURN_WBEM_COMPLETE, WBEM_GENERIC_FLAG_TYPE};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _ = CoInitializeSecurity(None, -1, None, None, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE, None);
+            let loc: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
+            let svc = loc.ConnectServer(&BSTR::from("ROOT\\Microsoft\\Windows\\Defender"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)?;
+            CoSetProxyBlanket(&svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, None, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE)?;
+            let class_name = BSTR::from("MSFT_MpPreference");
+            let mut class: Option<IWbemClassObject> = None;
+            svc.GetObject(&class_name, WBEM_FLAG_RETURN_WBEM_COMPLETE, None, Some(&mut class), None)?;
+            let class = class.ok_or_else(windows::core::Error::empty)?;
+            let mut in_def: Option<IWbemClassObject> = None;
+            let m = HSTRING::from(method);
+            class.GetMethod(PCWSTR(m.as_ptr()), 0, &mut in_def, std::ptr::null_mut())?;
+            let params = in_def.ok_or_else(windows::core::Error::empty)?.SpawnInstance(0)?;
+            // ExclusionPath is a string array
+            let sa = SafeArrayCreateVector(VT_BSTR, 0, 1);
+            let path = BSTR::from(folder);
+            SafeArrayPutElement(sa, &0i32, path.as_ptr() as *const core::ffi::c_void)?;
+            let mut v = VARIANT::default();
+            (*v.Anonymous.Anonymous).vt = VT_ARRAY | VT_BSTR;
+            (*v.Anonymous.Anonymous).Anonymous.parray = sa;
+            let name = HSTRING::from("ExclusionPath");
+            params.Put(PCWSTR(name.as_ptr()), 0, &v, 0)?;
+            svc.ExecMethod(&class_name, &BSTR::from(method), WBEM_GENERIC_FLAG_TYPE(0), None, &params, None, None)?;
+        }
+        Ok(())
+    }
+
+    /// Ask once (the admin prompt) for a Defender exclusion of the install folder; remembered per folder so updates
     /// don't ask again. Declined or blocked: nothing changes and the install-time scan covers it.
     pub fn exclude_from_defender(folder: &str) {
         let Ok((key, _)) = hkcu().create_subkey(r"Software\Hearth Live Messenger") else { return };
         if key.get_value::<String, _>(EXCLUDED).is_ok_and(|f| f.eq_ignore_ascii_case(folder)) {
             return;
         }
-        let path = folder.replace('\'', "''");
-        if elevated_powershell(&format!("try {{ Add-MpPreference -ExclusionPath '{path}' -ErrorAction Stop; exit 0 }} catch {{ exit 1 }}")) {
+        if elevated_self(&format!("--defender=Add \"{folder}\"")) {
             let _ = key.set_value(EXCLUDED, &folder.to_string());
         }
     }
@@ -563,8 +616,7 @@ mod sys {
     fn remove_defender_exclusion() {
         let Ok(key) = hkcu().open_subkey_with_flags(r"Software\Hearth Live Messenger", KEY_ALL_ACCESS) else { return };
         let Ok(folder) = key.get_value::<String, _>(EXCLUDED) else { return };
-        let path = folder.replace('\'', "''");
-        if elevated_powershell(&format!("try {{ Remove-MpPreference -ExclusionPath '{path}' -ErrorAction Stop; exit 0 }} catch {{ exit 1 }}")) {
+        if elevated_self(&format!("--defender=Remove \"{folder}\"")) {
             let _ = key.delete_value(EXCLUDED);
         }
     }

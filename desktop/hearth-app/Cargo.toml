@@ -8,7 +8,7 @@ license.workspace = true
 cpal = "0.15"
 hound = "3.5"
 rodio = { version = "0.20", default-features = false, features = ["symphonia-aac", "symphonia-isomp4", "symphonia-wav", "symphonia-mp3"] }
-slint = { version = "1.19", features = ["renderer-software", "unstable-winit-030", "unstable-fontique-012"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "accessibility", "renderer-software", "unstable-winit-030", "unstable-fontique-012"] }
 hearth-core = { path = "../hearth-core" }
 hearth-call = { path = "../hearth-call" }
 tokio.workspace = true
@@ -22,7 +22,7 @@ env_logger = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 open = "5"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
-notify-rust = "4"
+notify-rust = "=4.18"  # 4.19 moved to zbus 6; the rest of the app is on zbus 5
 mime_guess = "2"
 arboard = { version = "3", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

@@ -6,20 +6,20 @@ license.workspace = true
 description = "Hearth Live Messenger installer for Windows"
 
 [dependencies]
-slint = { version = "1.19", features = ["renderer-software", "unstable-winit-030"] }
-miniz_oxide = "0.8"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "accessibility", "renderer-software", "unstable-winit-030"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz", "optimization"] }  # pure Rust: no C to cross-build
 image = { version = "0.25", default-features = false, features = ["png"] }
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Storage_EnhancedStorage", "Win32_System_Variant", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }
+windows = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Storage_EnhancedStorage", "Win32_System_Variant", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_Wmi", "Win32_System_Ole", "Win32_System_Rpc", "Win32_Security"] }
 dirs = "6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [build-dependencies]
 slint-build = "1.19"
-miniz_oxide = "0.8"
+xz2 = { version = "0.1", features = ["static"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
