@@ -143,7 +143,7 @@ fun drawEdited(canvas: Canvas, pic: Picture, edit: PhotoEdit, view: Affine, font
             val cover = if (m.kind == HideKind.Pixels) pic.pixels else pic.blur
             canvas.save()
             canvas.clipPath(area)
-            canvas.drawBitmap(cover, (to * Affine.scale(pic.w / cover.width, pic.h / cover.height)).matrix(), if (m.kind == HideKind.Pixels) Paint() else smooth)
+            canvas.drawBitmap(cover, (to * Affine.scale(pic.w / cover.width, pic.h / cover.height)).matrix(), if (m.kind == HideKind.Pixels) Paint().apply { isFilterBitmap = false } else smooth)
             canvas.restore()
         }
     }

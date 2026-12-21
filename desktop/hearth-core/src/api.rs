@@ -866,6 +866,14 @@ impl crate::e2ee::E2eeApi for ApiClient {
     async fn e2ee_wrap(&self, sender_device: &str, recipient_device: &str, key_id: &str, wrapped: &WrapDto) -> Result<()> {
         ApiClient::e2ee_wrap(self, sender_device, recipient_device, key_id, wrapped).await
     }
+    async fn e2ee_wraps_of(&self, device_id: &str) -> Result<Vec<WrapDto>> {
+        #[derive(Default, serde::Deserialize)]
+        #[serde(default)]
+        struct Wraps {
+            wraps: Vec<WrapDto>,
+        }
+        Ok(self.get::<Wraps>(&format!("api/e2ee/wraps?deviceId={}", escape(device_id))).await?.wraps)
+    }
 }
 
 #[cfg(test)]

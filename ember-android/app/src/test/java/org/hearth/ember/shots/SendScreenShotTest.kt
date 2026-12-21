@@ -89,7 +89,7 @@ class SendScreenShotTest {
         capture("$name-text")
         onNodeWithContentDescription("Done").performClick(); settle(100)
         onNodeWithContentDescription("Hide").performClick(); settle(100)
-        drag(0.6f, 0.55f, 0.9f, 0.62f)
+        drag(0.68f, 0.52f, 0.95f, 0.6f)
         capture("$name-hide")
         onNodeWithContentDescription("Done").performClick(); settle(300)
         capture("$name-done")

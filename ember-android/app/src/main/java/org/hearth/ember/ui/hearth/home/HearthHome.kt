@@ -121,6 +121,10 @@ fun HearthHome(nav: NavHostController) {
     LaunchedEffect(tab) { if (tab == 1 && friendCode == null) runCatching { app.api.friendCode() }.onSuccess { friendCode = it.display } }
 
     val header = meHeader(me, server)
+    val connected by app.repo.connected.collectAsState()
+    var wasConnected by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(connected) { if (connected) wasConnected = true }
+    val syncState by app.backup.sync.now.collectAsState()
     val matching = remember(rooms, query, meId) {
         val q = query.trim()
         if (q.isEmpty()) rooms else rooms.filter { it.title(meId).contains(q, true) || (it.lastMessage?.body?.contains(q, true) == true) }
@@ -220,7 +224,15 @@ fun HearthHome(nav: NavHostController) {
         }
     }) {
         val fit = fitFor(maxWidth, maxHeight)
-        ListPane(fit, Modifier.fillMaxSize())
+        Column(Modifier.fillMaxSize().background(H.Surface)) {
+            ListPane(fit, Modifier.weight(1f).fillMaxWidth())
+            val line = homeLine(connected, wasConnected, syncState, server)
+            // Held sideways there is little height, so there the line shows only when it is not simply connected.
+            if (fit != Fit.PhoneLandscape || line.square != org.hearth.ember.ui.hearth.Presence.Online) HomeStatusLine(
+                line,
+                onTap = { app.repo.realtime.nudge() }, onAgain = { app.backup.sync.restoreAgain() },
+            )
+        }
     }
 
     menuRoom?.let { r ->

@@ -36,9 +36,19 @@ Daily, weekly or monthly, at a time of day you pick. A run that could not start 
 - The key is shown under Backup key, for reading a backup on a computer.
 - Backups made before 0.4 were sealed with a passphrase and still open.
 
+## Staying in sync across devices
+
+Android, Windows and Linux share one backup on the Hearth server (Keep in sync with my other devices, on by default).
+
+- Signing in with your password on any client puts it back by itself: the keys that open encrypted chats, files and voice notes, and on a new install the settings, stickers and GIFs. Messages and shared media live on the server and need no restore.
+- Each client saves its own part at most once a day, when the password changes and on Back up now, and passes the other clients' parts on untouched. Nothing is sent when nothing changed.
+- It is an ordinary `ember-backup-<date>.embkup` file, version 3: the server cannot open it.
+- A device keeps its own private key. The backup holds the group keys (`e2eeKeys`), which are then wrapped to the new device.
+- If your password was reset since the backup was made, the client asks for the earlier one, or starts fresh. Until then it writes nothing, so the old backup stays the newest.
+
 ## Restoring
 
-- A new phone: the first sign-in to an existing account offers the newest backup from your Hearth server, from another place, or from a file. It uses the password you just typed.
+- A new device: see above.
 - Later: Settings, Backup and encryption, Restore. Restores keep running when you leave the page.
 
 ## Reading a backup on a computer

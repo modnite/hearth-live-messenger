@@ -94,9 +94,9 @@ fun LoginScreen() {
         scope.launch {
             try {
                 if (joining) app.repo.register(server, invite, username, displayName.ifBlank { username }, password)
-                else { app.repo.signIn(server, username, password, if (needsCode) code.trim() else null); app.backup.offerRestoreAfterSignIn(password) }
-                // The password is in hand: put the backup key under it (a few seconds of work, in the background, for backups to use later).
-                app.scope.launch(kotlinx.coroutines.Dispatchers.Default) { runCatching { app.backup.adoptPassword(password, false) } }
+                else { app.repo.signIn(server, username, password, if (needsCode) code.trim() else null) }
+                // The password is in hand: this account's backup is put back and kept current with it, in the background.
+                app.backup.sync.afterSignIn(password)
             } catch (e: ApiException) {
                 if (e.message?.contains("two-step", ignoreCase = true) == true) needsCode = true
                 // The server wants a code: ask for it now.

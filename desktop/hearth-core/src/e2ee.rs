@@ -112,6 +112,8 @@ pub trait E2eeApi: Send + Sync {
     fn e2ee_register_device(&self, device_id: &str, public_key: &str) -> impl Future<Output = Result<DeviceRegistration>> + Send;
     fn get_e2ee_devices(&self) -> impl Future<Output = Result<Vec<E2eeDevice>>> + Send;
     fn e2ee_wrap(&self, sender_device: &str, recipient_device: &str, key_id: &str, wrapped: &WrapDto) -> impl Future<Output = Result<()>> + Send;
+    /// The wraps of one of this person's own devices (the server refuses anyone else's).
+    fn e2ee_wraps_of(&self, device_id: &str) -> impl Future<Output = Result<Vec<WrapDto>>> + Send;
 }
 
 /// Where this device keeps its private key (base64) and its own device id. Platform code decides how it is
@@ -291,6 +293,12 @@ impl<A: E2eeApi> E2ee<A> {
             }
         }
         let has_group_key = reg.has_group_key;
+        // A device whose private key came out of an older backup: the server keeps its keys under the id of the device that made the
+        // backup, so they are read from there and handed to this one.
+        if !added && has_group_key {
+            let found = self.keys_behind(&secret).await;
+            added = self.keep(found).await > 0;
+        }
         if !added && create_if_missing && !has_group_key {
             let group: [u8; 32] = random_bytes(32).try_into().unwrap();
             let kid = key_id_of(&group);
@@ -315,6 +323,71 @@ impl<A: E2eeApi> E2ee<A> {
             self.approve_others().await;
         }
         let _ = self.changed.send(());
+        Ok(())
+    }
+
+    /// The group keys the server holds for whichever of this person's devices has (or had) the private key `secret`.
+    async fn keys_behind(&self, secret: &[u8]) -> Vec<(String, [u8; 32])> {
+        let Ok(public) = public_from_private(secret) else { return Vec::new() };
+        let Ok(devices) = self.api.get_e2ee_devices().await else { return Vec::new() };
+        let mut found = Vec::new();
+        for d in devices {
+            let same = d.public_key.as_deref().and_then(|p| unb64(p).ok()).map(|p| p == public).unwrap_or(false);
+            let Some(id) = d.id.filter(|_| same) else { continue };
+            for w in self.api.e2ee_wraps_of(&id).await.unwrap_or_default() {
+                let Some(key) = unwrap(secret, &w).and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok()) else { continue };
+                found.push((w.key_id.clone().unwrap_or_default(), key));
+            }
+        }
+        found
+    }
+
+    /// Take these group keys and have the server keep them for this device too, so they are still here after a restart.
+    /// Returns how many were taken.
+    async fn keep(&self, found: Vec<(String, [u8; 32])>) -> usize {
+        let device = self.store.device_id();
+        let Ok(public) = self.public_key() else { return 0 };
+        let mut taken = 0;
+        for (kid, group) in found {
+            // The id is made from the key, so a damaged or mislabelled one is noticed.
+            if key_id_of(&group) != kid || self.state.lock().keys.contains_key(&kid) {
+                continue;
+            }
+            let Ok(w) = wrap(&public, &group) else { continue };
+            if self.api.e2ee_wrap(&device, &device, &kid, &w).await.is_err() {
+                continue;
+            }
+            let mut st = self.state.lock();
+            st.keys.insert(kid.clone(), group);
+            if st.latest.is_none() {
+                st.latest = Some(kid);
+            }
+            taken += 1;
+        }
+        taken
+    }
+
+    /// The group keys this device holds, for a backup: key id to base64.
+    pub fn export_keys(&self) -> std::collections::BTreeMap<String, String> {
+        self.state.lock().keys.iter().map(|(k, v)| (k.clone(), b64(v))).collect()
+    }
+
+    /// Open the encrypted chats with what a backup holds: its group keys, and for older backups the private key of the device that made
+    /// it. This device keeps its own private key: taking over the other one's would leave it unable to read what the server holds for it.
+    pub async fn restore(&self, secret: Option<&str>, keys: &std::collections::BTreeMap<String, String>) -> Result<()> {
+        // Registers this device first, so the server knows who the keys are for.
+        self.init(false).await?;
+        let _gate = self.init_gate.lock().await;
+        let mut found: Vec<(String, [u8; 32])> =
+            keys.iter().filter_map(|(k, v)| Some((k.clone(), <[u8; 32]>::try_from(unb64(v).ok()?.as_slice()).ok()?))).collect();
+        if let Some(secret) = secret.filter(|s| !s.is_empty()).and_then(|s| unb64(s).ok()) {
+            found.extend(self.keys_behind(&secret).await);
+        }
+        if self.keep(found).await > 0 {
+            self.state.lock().status = E2eeStatus::Ready;
+            self.approve_others().await;
+            let _ = self.changed.send(());
+        }
         Ok(())
     }
 
@@ -492,6 +565,10 @@ mod tests {
             ));
             Ok(())
         }
+
+        async fn e2ee_wraps_of(&self, device: &str) -> Result<Vec<WrapDto>> {
+            Ok(self.wraps.lock().iter().filter(|(d, _)| d == device).map(|(_, w)| w.clone()).collect())
+        }
     }
 
     fn hex(h: &str) -> Vec<u8> {
@@ -612,6 +689,48 @@ mod tests {
         assert!(json.ends_with(",\"mime\":\"image/png\"}"), "{json}");
         let (_, no_mime) = a.seal_file("room1", &data, None).unwrap();
         assert!(!String::from_utf8(B64.decode(&no_mime).unwrap()).unwrap().contains("mime"));
+    }
+
+    #[tokio::test]
+    async fn a_backup_opens_the_chats_on_a_new_device_and_still_after_a_restart() {
+        for with_keys in [true, false] {
+            let server = Arc::new(FakeServer::default());
+            let phone = device(&server, "phone");
+            phone.init(true).await.unwrap();
+            let sealed = phone.encrypt_text("room1", "hello").unwrap();
+            let secret = phone.export_secret();
+            let keys = if with_keys { phone.export_keys() } else { Default::default() };
+
+            // The phone is gone: nobody is there to let the new computer in.
+            let store = Arc::new(MemoryKeyStore::new("pc"));
+            let pc = E2ee::new(server.clone(), store.clone());
+            pc.init(false).await.unwrap();
+            assert_eq!(pc.status(), E2eeStatus::Waiting);
+            let own = store.secret();
+            pc.restore(secret.as_deref(), &keys).await.unwrap();
+            assert_eq!(pc.status(), E2eeStatus::Ready);
+            assert_eq!(pc.decrypt_text("room1", &sealed).as_deref(), Some("hello"));
+            assert_eq!(store.secret(), own, "the computer keeps its own private key");
+
+            let again = E2ee::new(server.clone(), store);
+            again.init(false).await.unwrap();
+            assert_eq!(again.decrypt_text("room1", &sealed).as_deref(), Some("hello"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_that_took_over_an_old_private_key_finds_its_way_back_in() {
+        let server = Arc::new(FakeServer::default());
+        let phone = device(&server, "phone");
+        phone.init(true).await.unwrap();
+        let sealed = phone.encrypt_text("room1", "hello").unwrap();
+        let store = Arc::new(MemoryKeyStore::new("new-phone"));
+        E2ee::new(server.clone(), store.clone()).init(false).await.unwrap();
+        phone.init(false).await.unwrap(); // lets the new phone in, under the private key it is about to lose
+        store.set_secret(phone.export_secret().as_deref());
+        let stuck = E2ee::new(server.clone(), store);
+        stuck.init(false).await.unwrap();
+        assert_eq!(stuck.decrypt_text("room1", &sealed).as_deref(), Some("hello"));
     }
 
     #[tokio::test]

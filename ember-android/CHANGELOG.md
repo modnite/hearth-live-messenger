@@ -7,6 +7,10 @@ One entry per release. All dates are 2026.
 - Videos can be trimmed and sent without their sound. On Windows and Linux a cut starts on a key frame and nothing is encoded again.
 - Several photos, videos and files wait together in one full-screen view with a caption. A copied picture can be pasted into the message box.
 - HD and Standard: shared photos and videos follow the setting too, and a video that can't be made smaller says so instead of quietly going at full size. Windows and Linux have HD and Standard for photos now; they always sent the original before.
+- Backups restore by themselves: sign in with your password on a phone or a computer and your keys, settings, stickers and GIFs come back, so encrypted chats, shared media and voice messages open there too. One backup is shared by Android, Windows and Linux and kept in sync (Backup and encryption, on by default).
+- Fixed: a phone that restored a backup could lose access to its encrypted chats after a restart.
+- A line under the list says whether you are connected, as on the desktop, and shows a backup being restored, with Try again if that fails.
+- The backup page shows a sync while it runs or when it fails, and a running backup with its progress and Cancel at the top.
 - Message formatting, the same on Android, Windows and Linux: *bold*, _italic_, ~struck out~, `code`, headings, lists, quotes and named links. Text copied from a page or a document keeps its formatting when pasted.
 - The message box scrolls when a long text is pasted or typed, and follows the cursor.
 - Shared media is a browser: Photos and videos, Files and Voice, by month. Photos and videos open in one viewer (swipe, or tap in the strip along the bottom), PDFs and text files open in it too, and each can be saved or shown in the chat. Voice messages play in the list.

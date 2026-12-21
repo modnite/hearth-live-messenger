@@ -125,9 +125,17 @@ impl Options {
         self.show_page(app);
     }
 
+    /// Show how the backup stands, if its page is the one up.
+    pub fn backup_changed(&self, app: &App) {
+        if PAGES.get(self.win.get_page() as usize) == Some(&"Files and backup") {
+            self.show_page(app);
+        }
+    }
+
     fn show_page(&self, app: &App) {
         let page = self.win.get_page() as usize;
         let p = app.prefs.borrow().clone();
+        let backup = app.backup.sync();
         let me = app.account.borrow().as_ref().and_then(|a| a.me()).unwrap_or_default();
         let name = me.name().to_string();
         self.win.set_letter(letter(&name).into());
@@ -182,6 +190,9 @@ impl Options {
             "Files and backup" => vec![
                 value("Save downloads to", &hearth_core::store::data_dir().join("downloads").display().to_string()),
                 action("open-downloads", "", "Open folder", false),
+                item("title", "", "Backup"),
+                switch("backup-sync", "Keep in sync with my other devices", backup.as_ref().map(|b| b.enabled()).unwrap_or(false)),
+                app.backup.row(),
             ],
             "Appearance" => vec![
                 choice("theme", "Theme", &["Light", "Dark", "Black"], p.theme),
@@ -241,6 +252,15 @@ impl Options {
     }
 
     fn switched(&self, app: &Rc<App>, key: &str, v: bool) {
+        if key == "backup-sync" {
+            if let Some(b) = app.backup.sync() {
+                b.set_enabled(v);
+                if v {
+                    crate::backup::save(app, false);
+                }
+            }
+            return;
+        }
         {
             let mut p = app.prefs.borrow_mut();
             match key {
@@ -445,7 +465,18 @@ impl Options {
                     return;
                 }
                 let cb = self.busy_then(|_, _| {});
-                tokio::spawn(async move { cb(api.change_password(&cur, &a).await.map(|_| "Password changed.".to_string()).map_err(|e| friendly(&e))) });
+                let sync = app.backup.sync();
+                tokio::spawn(async move {
+                    let r = api.change_password(&cur, &a).await;
+                    let ok = r.is_ok();
+                    cb(r.map(|_| "Password changed.".to_string()).map_err(|e| friendly(&e)));
+                    // The backup opens with the account password, so it goes under the new one.
+                    if let Some(sync) = sync.filter(|_| ok) {
+                        if let Err(e) = sync.password_changed(&a).await {
+                            log::warn!("backup after the password change: {e}");
+                        }
+                    }
+                });
             }
             "change-username" => {
                 let (cur, name) = (self.field("current-password"), self.field("new-username"));
@@ -495,6 +526,9 @@ impl Options {
                 }
                 let cb = self.busy_then(|app, o| o.show_page(app));
                 tokio::spawn(async move { cb(api.purge_all_pins().await.map(|_| "Pinned history cleared.".to_string()).map_err(|e| friendly(&e))) });
+            }
+            "backup-now" => {
+                crate::backup::save(app, true);
             }
             "open-downloads" => {
                 let dir = hearth_core::store::data_dir().join("downloads");

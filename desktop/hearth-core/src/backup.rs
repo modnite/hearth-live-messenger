@@ -221,6 +221,19 @@ pub mod format {
         }
     }
 
+    /// The version 3 file with an envelope made earlier, so the password is not needed again.
+    pub fn seal_keyed_with_envelope(data: &str, key: &[u8], key_id: &str, envelope: &Value) -> BackupResult<Vec<u8>> {
+        let mut doc: Map<String, Value> = serde_json::from_slice(&seal_keyed(data, key, key_id)?).expect("just written");
+        doc.insert("ember_backup".into(), json!(3));
+        doc.insert("pw".into(), envelope.clone());
+        Ok(serde_json::to_vec(&Value::Object(doc)).expect("a JSON value always serializes"))
+    }
+
+    /// The password envelope of a version 3 file.
+    pub fn envelope_of(file: &[u8]) -> BackupResult<Option<Value>> {
+        Ok(parse(file)?.get("pw").filter(|v| v.is_object()).cloned())
+    }
+
     /// The id of the key a file was sealed with.
     pub fn key_id_of(file: &[u8]) -> BackupResult<Option<String>> {
         Ok(parse(file)?.get("keyId").and_then(Value::as_str).map(str::to_string))
@@ -311,6 +324,13 @@ pub mod names {
     }
     pub fn is_core(name: &str) -> bool {
         name.starts_with(CORE_PREFIX) && name.ends_with(CORE_SUFFIX)
+    }
+    /// Ember's name, which every released client recognises: what a synced backup is called whichever client makes it.
+    pub fn shared_core<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
+    where
+        Tz::Offset: std::fmt::Display,
+    {
+        format!("{EMBER_CORE_PREFIX}{}{EMBER_CORE_SUFFIX}", stamp(when))
     }
     pub fn is_ember_core(name: &str) -> bool {
         name.starts_with(EMBER_CORE_PREFIX) && name.ends_with(EMBER_CORE_SUFFIX)

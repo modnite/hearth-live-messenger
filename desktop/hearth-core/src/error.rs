@@ -119,6 +119,9 @@ impl Error {
     pub fn is_unauthorized(&self) -> bool {
         self.api().map(ApiError::is_unauthorized).unwrap_or(false)
     }
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Error::Api(e) if e.is_not_found())
+    }
     pub fn needs_two_factor(&self) -> bool {
         self.api().map(ApiError::needs_two_factor).unwrap_or(false)
     }

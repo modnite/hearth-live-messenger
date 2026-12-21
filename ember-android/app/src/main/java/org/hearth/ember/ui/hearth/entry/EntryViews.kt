@@ -264,18 +264,18 @@ fun RestoreView(
             if (state.found) HearthCard {
                 Text("Unlock with", style = H.bold.copy(color = H.Section))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton("Your account password", if (!state.usePassphrase) ButtonKind.Primary else ButtonKind.Plain, onClick = onUseAccountPassword)
+                    PillButton("Earlier password", if (!state.usePassphrase) ButtonKind.Primary else ButtonKind.Plain, onClick = onUseAccountPassword)
                     PillButton("A passphrase", if (state.usePassphrase) ButtonKind.Primary else ButtonKind.Plain, onClick = onUsePassphrase)
                 }
                 HearthField(
-                    state.secret, onSecret, if (state.usePassphrase) "Passphrase" else "Password",
+                    state.secret, onSecret, if (state.usePassphrase) "Passphrase" else "The password you had before",
                     visual = PasswordVisualTransformation(), keyboard = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
             }
             if (state.error != null) Text(state.error, style = H.small.copy(color = H.Danger))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton(state.restoreLabel, ButtonKind.Primary, Modifier.widthIn(min = 106.dp).heightIn(min = 39.dp), enabled = !state.busy, onClick = onRestore)
-                PillButton("Skip for now", ButtonKind.Plain, Modifier.widthIn(min = 137.dp).heightIn(min = 39.dp), onClick = onSkip)
+                PillButton("Start fresh", ButtonKind.Plain, Modifier.widthIn(min = 137.dp).heightIn(min = 39.dp), onClick = onSkip)
             }
             if (onOtherSource != null) PillButton("Another source", ButtonKind.Plain, Modifier.heightIn(min = 39.dp), enabled = !state.busy, onClick = onOtherSource)
             footer()
