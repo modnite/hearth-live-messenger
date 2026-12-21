@@ -5,6 +5,9 @@ One entry per release. All dates are 2026.
 ## Next
 - Your colour: an accent of your own from Appearance, with a Colour and a Strength slider or a colour code, previewed live (the same colours as the desktop app). A sheet on the phone, a card in DeX.
 - About names the server's version as such.
+- Drawers (emoji, GIFs, stickers, attach) grow up from the message box. The message box stays lit and in reach, and the chat stays still behind the drawer.
+- Emoji look the same in the picker, the message box and the chat, and the same as on the desktop: the app brings its own set (Noto) and no longer uses the phone's (Android 10 and later).
+- GIFs, stickers and emoji open and search faster: popular ones load ahead, and results already seen come back at once.
 
 ## 1.20.10 (21 Dec)
 - The app is about a third of its old size (43.6 MB down to 12.7 MB): unused code and pictures are left out, it is built for 64-bit phones only, and the call engine is stored compressed.

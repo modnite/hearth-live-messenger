@@ -35,6 +35,8 @@ android {
             keyPassword = keystore.getProperty("keyPassword")
         }
     }
+    // The emoji font is read straight from the APK instead of being unpacked into memory.
+    androidResources { noCompress += "ttf" }
     packaging {
         // BouncyCastle, JSch and others each ship the same OSGi manifest; one copy is enough.
         resources.excludes += setOf("META-INF/versions/*/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*",

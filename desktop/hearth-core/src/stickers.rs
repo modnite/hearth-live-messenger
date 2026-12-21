@@ -281,10 +281,13 @@ impl ApiClient {
 
 const MAX_WEB_BYTES: usize = 12 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 400;
+/// All kept pictures together: web GIFs can be megabytes each.
+const CACHE_BYTES: usize = 48 * 1024 * 1024;
 
 struct Cache {
     bytes: HashMap<String, Arc<Vec<u8>>>,
     order: VecDeque<String>,
+    size: usize,
 }
 
 /// One account's stickers, kept current: call [`StickerService::refresh`] on start and whenever the server says
@@ -322,7 +325,7 @@ impl StickerService {
             supported: AtomicBool::new(true),
             loaded: AtomicBool::new(false),
             gifs: Mutex::new(None),
-            cache: Mutex::new(Cache { bytes: HashMap::new(), order: VecDeque::new() }),
+            cache: Mutex::new(Cache { bytes: HashMap::new(), order: VecDeque::new(), size: 0 }),
             changed,
         })
     }
@@ -364,7 +367,7 @@ impl StickerService {
         re.captures(file_name?).map(|c| c[1].to_string())
     }
 
-    /// A picture's bytes, kept for a while (400 pictures). Server paths (`/api/...`) go with the account's session;
+    /// A picture's bytes, kept for a while (400 pictures, 48 MB). Server paths (`/api/...`) go with the account's session;
     /// `https` addresses (GIF results on other sites) go without any cookie and are refused past 12 MB.
     pub async fn picture(&self, url: &str) -> Result<Option<Arc<Vec<u8>>>> {
         if url.is_empty() {
@@ -393,9 +396,11 @@ impl StickerService {
         if !cache.bytes.contains_key(url) {
             cache.bytes.insert(url.to_string(), data.clone());
             cache.order.push_back(url.to_string());
-            while cache.order.len() > CACHE_ENTRIES {
-                if let Some(old) = cache.order.pop_front() {
-                    cache.bytes.remove(&old);
+            cache.size += data.len();
+            while cache.order.len() > CACHE_ENTRIES || (cache.size > CACHE_BYTES && cache.order.len() > 1) {
+                let Some(old) = cache.order.pop_front() else { break };
+                if let Some(b) = cache.bytes.remove(&old) {
+                    cache.size -= b.len();
                 }
             }
         }

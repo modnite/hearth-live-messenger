@@ -12,7 +12,6 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContent
 import org.hearth.ember.ui.back
 import org.hearth.ember.ui.hearth.sky
-import org.hearth.ember.ui.hearth.drawerBed
 import org.hearth.ember.ui.hearth.hearthClick
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -242,7 +241,6 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     var attachOpen by remember { mutableStateOf(false) }
     val drawerKind = if (attachOpen) 2 else if (panel) 1 else 0
     val drawerOpen = drawerKind != 0
-    val dim by androidx.compose.animation.core.animateFloatAsState(if (drawerOpen) 1f else 0f, tween(220), label = "dim")
     var attachHd by remember(hdByDefault) { mutableStateOf(hdByDefault) }
     var attachCaption by remember(roomId) { mutableStateOf("") }
     var moreMenu by remember { mutableStateOf(false) }
@@ -255,13 +253,15 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
-    // The drawer is as tall as the keyboard was, so switching between them does not move the message box.
+    // The drawer is at least as tall as the keyboard was.
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
     var keyboardDp by rememberSaveable { mutableStateOf(300f) }
     // Only the settled height counts: while the keyboard slides in, the in-between heights would make the drawer
     // briefly short enough for its sideways layout, which drops the search box that was just tapped.
     LaunchedEffect(imeBottom) { kotlinx.coroutines.delay(150); val dp = with(density) { imeBottom.toDp().value }; if (dp > 150f) keyboardDp = dp }
+
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { EmojiData.load(context) } }
 
     BackHandler(enabled = picked.isNotEmpty()) { picked = emptyList() }
     BackHandler(enabled = panel || reactFor != null) { panel = false; reactFor = null }
@@ -659,7 +659,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                     behind = { TranscriptArea(Modifier.fillMaxSize()) },
                 )
             } else {
-                // Everything above the message box dims while a drawer is open (che, Dec 20); a tap on it closes the drawer.
+                // A drawer opens over this box: it stands on the message box, and the chat behind it does not move (che, Dec 21).
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.fillMaxSize()) {
                     if (head != null) {
@@ -679,29 +679,57 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         }
                         Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip(text, if (mineElsewhere) "Switch" else "Join", onAction = { call() }) }
                     }
-                    // In landscape an open drawer needs every line it can get: the pinned strip steps aside.
-                    room?.pinBanner?.takeIf { !(short && drawerOpen) }?.let { p ->
+                    room?.pinBanner?.let { p ->
                         val text = if (p.body.isBlank()) "Attachment" else app.repo.textOf(roomId, p.body)?.replace('\n', ' ') ?: "Encrypted message"
                         Box(Modifier.padding(top = 6.dp, start = sideEdges().first, end = sideEdges().second)) { NoticeStrip("📌 $text", "Show", onAction = { jumpTo(p.id) }, onClose = { scope.launch { runCatching { app.repo.closePin(roomId, p.id) } } }) }
                     }
                     TranscriptArea(Modifier.weight(1f))
                 }
-                if (dim > 0f) Box(
-                    Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(H.Scrim)
-                        .pointerInput(Unit) { detectTapGestures { panel = false; reactFor = null; attachOpen = false } },
-                )
+                // Both drawers share one height, tall enough to show the whole attach drawer without scrolling (che, Dec 20). A window too short
+                // for that (a phone on its side, the keyboard up for a search) caps it and the drawer scrolls.
+                val panelHeight = maxOf(keyboardDp, AttachDrawerHeight.value).coerceAtMost(viewportHeight.value * (if (short) 0.8f else 0.7f)).dp
+                DrawerPlace(drawerKind, onClose = { panel = false; reactFor = null; attachOpen = false }) { kind, drag ->
+                    when (kind) {
+                      1 -> DrawerPanel(
+                          drag = drag, height = panelHeight, tab = panelTab, onTab = { panelTab = it }, reacting = reactFor != null,
+                          onEmoji = { e ->
+                              val target = reactFor
+                              if (target != null) { reactFor = null; panel = false; scope.launch { runCatching { reactWith(target, e) } } }
+                              else draft += e
+                          },
+                          onSticker = { sendFavourite(it, "image/webp") }, onGif = { sendFavourite(it, "image/gif") },
+                          onServerSticker = { sendServerSticker(it) },
+                          onOnline = { item, kind -> sendOnline(item, kind) }, onBytes = { b, n, m -> sendReady(b, n, m) },
+                          onSettings = { panel = false; nav.navigate("settings/online") },
+                          onClose = { panel = false; reactFor = null },
+                      )
+                      2 -> AttachDrawer(
+                          SendPreview(attachHd, attachCaption),
+                          onPick = { k ->
+                              attachOpen = false
+                              when (k) {
+                                  AttachKind.Photos -> pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                  AttachKind.Camera -> capture(false)
+                                  AttachKind.Video -> capture(true)
+                                  AttachKind.File -> pickFile.launch(arrayOf("*/*"))
+                                  AttachKind.Voice -> record()
+                                  AttachKind.Nudge -> sendNudge()
+                                  AttachKind.Gifs -> openPanelOn(1)
+                                  AttachKind.Stickers -> openPanelOn(2)
+                              }
+                          },
+                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag,
+                          )
+                    }
+                }
                 }
             }
 
             notice?.let { Box(Modifier.padding(start = sideEdges().first, end = sideEdges().second)) { NoticeStrip(it, onClose = { notice = null }) } }
 
-            // Both drawers share one height, tall enough to show the whole attach drawer without scrolling (che, Dec 20).
-            // Only a window too short for that (a phone on its side) caps it and lets the drawer scroll.
-            val navBottom = with(LocalDensity.current) { androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(this).toDp() }
-            val panelHeight = maxOf(keyboardDp, (AttachDrawerHeight + navBottom).value)
-                .coerceAtMost(viewportHeight.value * (if (short) 0.55f else 0.7f)).coerceAtLeast(if (short) 190f else 260f).dp
             when {
-                reactFor != null && panel -> Unit
+                // Sideways with the keyboard up for a search in the drawer there is no room for both.
+                short && drawerOpen && imeBottom > 0 -> Unit
                 room?.encrypted == true && e2eeStatus != org.hearth.ember.data.E2eeStatus.Ready -> EncryptionGate(e2eeStatus) { create ->
                     scope.launch { runCatching { app.e2ee.init(createIfMissing = create) }.onFailure { notice = it.message } }
                 }
@@ -727,7 +755,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                     val cancelContext = { if (editing != null) draft = ""; replyTo = null; editing = null }
                     if (short) {
                         if (replying != null) ShortContextRow(if (editing != null) "Editing" else "Replying to", replying, cancelContext)
-                        Box(Modifier.then(if (panel || attachOpen) Modifier else Modifier.navigationBarsPadding())) {
+                        Box(Modifier.navigationBarsPadding()) {
                             ShortComposer(
                                 draft, { draft = it }, onSend = { send() }, onEmoji = { toggleEmoji() }, onSticker = { openPanelOn(2) },
                                 onAttach = { focusManager.clearFocus(); keyboard?.hide(); panel = false; reactFor = null; attachOpen = true }, onMic = { record() }, field = field, drawerOpen = panel,
@@ -738,58 +766,11 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         draft, { draft = it }, onSend = { send() }, onEmoji = { toggleEmoji() }, onSticker = { openPanelOn(2) },
                         onAttach = { focusManager.clearFocus(); keyboard?.hide(); panel = false; reactFor = null; attachOpen = true }, onMic = { record() },
                         replying = replying, onCancelReply = cancelContext, enabled = !sending, field = field,
-                        replyLabel = if (editing != null) "Editing" else "Replying to", bottomInset = !panel && !attachOpen, drawerOpen = panel,
+                        replyLabel = if (editing != null) "Editing" else "Replying to", drawerOpen = panel,
                         onNudge = if (nudgeInBar) sendNudge else null,
                     )
                     }
                 }
-            }
-            // One drawer place: opening grows it up from the message box, switching cross-fades while the height eases to the new
-            // drawer's, closing shrinks it away. Nothing jumps (che, Dec 20).
-            AnimatedContent(
-                targetState = drawerKind, label = "drawer",
-                transitionSpec = {
-                    val size = SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow) }
-                    when {
-                        initialState == 0 -> (fadeIn(tween(160)) + slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { it / 3 }) togetherWith fadeOut(tween(1))
-                        targetState == 0 -> fadeIn(tween(1)) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 3 })
-                        else -> (fadeIn(tween(200)) togetherWith fadeOut(tween(120, delayMillis = 180))).apply { targetContentZIndex = 1f }
-                    } using size
-                },
-            ) { kind ->
-              when (kind) {
-                1 -> DrawerPanel(
-                    height = panelHeight - navBottom, tab = panelTab, onTab = { panelTab = it }, reacting = reactFor != null,
-                    onEmoji = { e ->
-                        val target = reactFor
-                        if (target != null) { reactFor = null; panel = false; scope.launch { runCatching { reactWith(target, e) } } }
-                        else draft += e
-                    },
-                    onSticker = { sendFavourite(it, "image/webp") }, onGif = { sendFavourite(it, "image/gif") },
-                    onServerSticker = { sendServerSticker(it) },
-                    onOnline = { item, kind -> sendOnline(item, kind) }, onBytes = { b, n, m -> sendReady(b, n, m) },
-                    onSettings = { panel = false; nav.navigate("settings/online") },
-                    onClose = { panel = false; reactFor = null },
-                )
-                2 -> AttachDrawer(
-                    SendPreview(attachHd, attachCaption),
-                    onPick = { k ->
-                        attachOpen = false
-                        when (k) {
-                            AttachKind.Photos -> pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            AttachKind.Camera -> capture(false)
-                            AttachKind.Video -> capture(true)
-                            AttachKind.File -> pickFile.launch(arrayOf("*/*"))
-                            AttachKind.Voice -> record()
-                            AttachKind.Nudge -> sendNudge()
-                            AttachKind.Gifs -> openPanelOn(1)
-                            AttachKind.Stickers -> openPanelOn(2)
-                        }
-                    },
-                    onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight,
-                    )
-                else -> Box(Modifier.fillMaxWidth())
-              }
             }
         }
 
@@ -1322,7 +1303,7 @@ private fun MessageField(
     )
 }
 
-/** Emoji, GIFs and stickers where the keyboard was. Reacting shows the emoji only. */
+/** Emoji, GIFs and stickers above the message box. Reacting shows the emoji only. */
 @Composable
 private fun DrawerPanel(
     height: Dp, tab: Int, onTab: (Int) -> Unit, reacting: Boolean, onEmoji: (String) -> Unit,
@@ -1330,14 +1311,16 @@ private fun DrawerPanel(
     onBytes: (ByteArray, String, String) -> Unit, onSettings: () -> Unit,
     onServerSticker: (org.hearth.ember.data.Sticker) -> Unit = {},
     onClose: () -> Unit = {},
-) {
     // Dragging the drawer's top down moves it with the finger and closes it, like the attach sheet.
-    val drag = rememberSheetDrag(onClose)
+    drag: org.hearth.ember.ui.hearth.SheetDrag = rememberSheetDrag(onClose),
+) {
     val context = LocalContext.current
     val recentPrefs = remember { context.getSharedPreferences("ember_emoji", Context.MODE_PRIVATE) }
     val recents = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll((recentPrefs.getString("recent", "") ?: "").split(' ').filter { it.isNotEmpty() }.take(24)) } }
     var query by remember { mutableStateOf("") }
     val catalog = remember { EmojiData.load(context) }
+    // While you look at the emoji, the other two tabs get ready.
+    LaunchedEffect(Unit) { if (!reacting) { context.ember.serverStickers.start(); context.ember.online.preload() } }
     val items = remember(query, recents.size) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) emptyList() else catalog.flatMap { it.second }.filter { it.second.contains(q) }.map { it.first }.distinct().take(120)
@@ -1354,7 +1337,7 @@ private fun DrawerPanel(
     }
     val tabs = if (reacting) listOf("Emoji") else listOf("Emoji", "GIFs", "Stickers")
     val current = if (reacting) 0 else tab
-    Box(Modifier.fillMaxWidth().drawerBed().navigationBarsPadding().clipToBounds()) {
+    Box(Modifier.fillMaxWidth().clipToBounds()) {
         EmojiPanel(
             tabs, current, onTab, query, { query = it }, items, pick, modifier = Modifier.sheetOffset(drag).height(height), sections = sections,
             handle = Modifier.sheetHandle(drag),
@@ -1371,14 +1354,13 @@ private fun DrawerPanel(
 
 /**
  * Every emoji in its Unicode group (res/raw/emoji_groups.txt, made from Unicode's emoji-test.txt by
- * tools/emoji/make_groups.py), with its Unicode name for search. Emoji the phone's font cannot draw are left out.
+ * tools/emoji/make_groups.py), with its Unicode name for search. The list is the one the bundled Noto Color Emoji draws.
  */
-private object EmojiData {
+internal object EmojiData {
     @Volatile private var cache: List<Pair<String, List<Pair<String, String>>>>? = null
 
     fun load(context: Context): List<Pair<String, List<Pair<String, String>>>> = cache ?: synchronized(this) {
         cache ?: run {
-            val paint = android.graphics.Paint()
             val out = ArrayList<Pair<String, MutableList<Pair<String, String>>>>()
             context.resources.openRawResource(org.hearth.ember.R.raw.emoji_groups).bufferedReader().useLines { lines ->
                 for (line in lines) when {
@@ -1387,7 +1369,7 @@ private object EmojiData {
                     else -> {
                         val tab = line.indexOf('\t')
                         val e = if (tab < 0) line else line.substring(0, tab)
-                        if (out.isNotEmpty() && paint.hasGlyph(e)) out.last().second.add(e to (if (tab < 0) "" else line.substring(tab + 1)))
+                        if (out.isNotEmpty()) out.last().second.add(e to (if (tab < 0) "" else line.substring(tab + 1)))
                     }
                 }
             }
