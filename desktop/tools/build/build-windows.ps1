@@ -22,7 +22,9 @@ try {
     New-Item -ItemType Directory -Force $Out | Out-Null
     $setup = Join-Path $Out "Hearth-Live-Messenger-Setup.exe"
     Copy-Item target\release\hearth-setup.exe $setup -Force
-    if (Get-Command python -ErrorAction SilentlyContinue) {
+    # skip the icon check where "python" is only the Microsoft Store placeholder (WindowsApps)
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py -and $py.Source -notmatch "WindowsApps") {
         python -m pip install --quiet pefile 2>$null
         python tools\check_icons.py target\release\hearth-app.exe target\release\hearth-launch.exe $setup
         if ($LASTEXITCODE) { throw "icon check failed" }
