@@ -147,3 +147,29 @@ pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<Call
     Ok(c)
 }
 
+
+/// `--demo-options=appearance|about`: the Options window with the dimming slider / the Updates rows.
+pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
+    let w = OptionsWindow::new()?;
+    let it = |kind: &str, key: &str, label: &str| SettingItem { kind: kind.into(), key: key.into(), label: label.into(), selected: -1, progress: -1.0, ..Default::default() };
+    let items = if page == "about" {
+        w.set_page(7);
+        vec![
+            SettingItem { value: "Hearth Live Messenger 2.1.2".into(), ..it("value", "", "Software") },
+            SettingItem { value: "https://cdsrv.example".into(), ..it("value", "", "Address") },
+            SettingItem { value: "Native (LiveKit)".into(), ..it("value", "", "Calls") },
+            it("title", "", "Updates"),
+            SettingItem { value: "Install 2.1.3".into(), ..it("action", "update", "Update available") },
+            SettingItem { on: true, ..it("switch", "update-notify", "Tell me about updates") },
+        ]
+    } else {
+        w.set_page(6);
+        vec![
+            SettingItem { on: true, ..it("switch", "doodles", "Doodles") },
+            SettingItem { selected: 30, progress: 70.0, ..it("slider", "wallpaper-dim", "Dimming") },
+            SettingItem { on: true, ..it("switch", "footer", "Connection line under the list") },
+        ]
+    };
+    w.set_items(slint::ModelRc::new(slint::VecModel::from(items)));
+    Ok(w)
+}

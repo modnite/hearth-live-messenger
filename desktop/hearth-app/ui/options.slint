@@ -1,10 +1,10 @@
 // Options: page list on the left (Ember's page names), one card of rows on the right.
 import { H, T } from "theme.slint";
 import { G, Glyph, PillButton, PillKind, WordButton, Row, SearchPill, HearthField, HearthSwitch, FramedTile, HScroll,
-         HearthSpinner, HearthProgress } from "parts.slint";
+         HearthSpinner, HearthProgress, HearthSlider } from "parts.slint";
 
 export struct SettingItem {
-    kind: string,        // title, switch, choice, value, action, field, password, swatches, picture, progress, line
+    kind: string,        // title, switch, choice, slider (selected = value, progress = max), value, action, field, password, swatches, picture, progress, line
     key: string,
     label: string,
     value: string,       // value text, field text, or button word
@@ -29,6 +29,7 @@ export component OptionsWindow inherits Window {
     callback search(string);
     callback switched(string, bool);
     callback chose(string, int);
+    callback previewed(string, int);   // a slider moving (not saved yet)
     callback act(string);
     callback field-done(string, string);
     callback done();
@@ -165,6 +166,23 @@ export component OptionsWindow inherits Window {
                                             accepted(t) => { root.field-done(it.key, t); }
                                             edited(t) => { root.field-done(it.key + ":edit", t); }
                                         }
+                                    }
+                                    if it.kind == "slider": HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: it.label; color: H.text; vertical-alignment: center; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            sl := HearthSlider {
+                                                minimum: 0;
+                                                maximum: round(it.progress);
+                                                step: 5;
+                                                value: it.selected;
+                                                moving(v) => { root.previewed(it.key, v); }
+                                                changed-to(v) => { root.chose(it.key, v); }
+                                            }
+                                        }
+                                        Text { text: sl.value == 0 ? "Off" : sl.value + "%"; color: H.text-soft; vertical-alignment: center; horizontal-alignment: right; min-width: 34px; }
                                     }
                                     if it.kind == "progress": VerticalLayout {
                                         alignment: center;

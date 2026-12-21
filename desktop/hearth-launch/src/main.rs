@@ -4,6 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 slint::include_modules!();
@@ -11,12 +12,35 @@ slint::include_modules!();
 const APP: &str = if cfg!(windows) { "hearth-app.exe" } else { "hearth-app" };
 
 fn main() {
+    // the installer runs it once so the antivirus scans it during the install
+    if std::env::args().any(|a| a == "--warmup") {
+        return;
+    }
     let ready = std::env::temp_dir().join(format!("hearth-ready-{}", std::process::id()));
     let _ = std::fs::remove_file(&ready);
     let app = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(APP))).unwrap_or_else(|| PathBuf::from(APP));
-    let mut child = match std::process::Command::new(&app).args(std::env::args_os().skip(1)).env("HEARTH_READY_FILE", &ready).spawn() {
-        Ok(c) => c,
-        Err(_) => return,
+    // Start the app on a thread: on Windows, creating the process waits for the antivirus to scan the large app exe
+    // (15 s and more on a fresh install), and the splash has to be on screen during that wait, not after it.
+    // None = not started yet, Some(None) = could not start, Some(Some(child)) = running.
+    let child: Arc<Mutex<Option<Option<std::process::Child>>>> = Arc::new(Mutex::new(None));
+    {
+        let child = child.clone();
+        let ready = ready.clone();
+        std::thread::spawn(move || {
+            let c = std::process::Command::new(&app).args(std::env::args_os().skip(1)).env("HEARTH_READY_FILE", &ready).spawn().ok();
+            *child.lock().unwrap() = Some(c);
+        });
+    }
+    let wait_child = |child: &Arc<Mutex<Option<Option<std::process::Child>>>>| loop {
+        match &mut *child.lock().unwrap() {
+            Some(Some(c)) => {
+                let _ = c.wait();
+                return;
+            }
+            Some(None) => return,
+            None => {}
+        }
+        std::thread::sleep(Duration::from_millis(100));
     };
 
     let mut sel = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into());
@@ -35,11 +59,11 @@ fn main() {
         a
     });
     if sel.select().is_err() {
-        let _ = child.wait();
+        wait_child(&child);
         return;
     }
     let Ok(splash) = Splash::new() else {
-        let _ = child.wait();
+        wait_child(&child);
         return;
     };
     let started = Instant::now();
@@ -48,7 +72,12 @@ fn main() {
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
         let Some(s) = w.upgrade() else { return };
         s.set_level((started.elapsed().as_millis() as f32 / 600.0).min(1.0));
-        let done = ready.exists() || !matches!(child.try_wait(), Ok(None)) || started.elapsed() > Duration::from_secs(120);
+        let gone = match &mut *child.lock().unwrap() {
+            Some(Some(c)) => !matches!(c.try_wait(), Ok(None)),
+            Some(None) => true,
+            None => false,
+        };
+        let done = ready.exists() || gone || started.elapsed() > Duration::from_secs(120);
         if done {
             let _ = std::fs::remove_file(&ready);
             let _ = slint::quit_event_loop();

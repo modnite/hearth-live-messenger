@@ -3,7 +3,7 @@ import { H, T } from "theme.slint";
 
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, Row, SearchPill, HearthField, HearthCheck,
          SectionTitle, Card, SkyBand, PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine,
-         DialogCard, HearthSpinner } from "parts.slint";
+         DialogCard, HearthSpinner, HearthProgress } from "parts.slint";
 
 export struct ListRow {
     kind: string,        // "header", "contact", "group", "request", "empty", "chat", "archived"
@@ -53,6 +53,8 @@ export global MainState {
     in-out property <string> dialog-hint2;         // second field (new group)
     in-out property <string> dialog-text2;
     in-out property <string> dialog-confirm: "OK";
+    in-out property <string> dialog-cancel: "Cancel";
+    in-out property <float> dialog-progress: -2;   // >= 0: a download's bar (the confirm button hides)
     in-out property <bool> dialog-danger: false;
     in-out property <bool> dialog-busy: false;
     in-out property <string> dialog-error;
@@ -808,6 +810,7 @@ export component MainWindow inherits Window {
                 color: H.text;
                 wrap: word-wrap;
             }
+            if MainState.dialog-progress > -1.5: HearthProgress { progress: MainState.dialog-progress; }
             if MainState.dialog-hint != "": f1 := HearthField {
                 hint: MainState.dialog-hint;
                 text <=> MainState.dialog-text;
@@ -839,11 +842,11 @@ export component MainWindow inherits Window {
                 spacing: 8px;
                 if MainState.dialog-busy: VerticalLayout { alignment: center; HearthSpinner { size: 18px; } }
                 if MainState.dialog-confirm != "": PillButton {
-                    text: "Cancel";
+                    text: MainState.dialog-cancel;
                     enabled: !MainState.dialog-busy;
                     clicked => { MainState.dialog-open = false; }
                 }
-                PillButton {
+                if MainState.dialog-progress < -1.5: PillButton {
                     text: MainState.dialog-confirm == "" ? "Close" : MainState.dialog-confirm;
                     kind: MainState.dialog-danger ? PillKind.danger : PillKind.primary;
                     enabled: !MainState.dialog-busy;

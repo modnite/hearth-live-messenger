@@ -1,4 +1,4 @@
-//! Packs the app exe named by HEARTH_PAYLOAD (deflate-compressed) into the installer. Without it the installer
+//! Packs the app exe named by HEARTH_PAYLOAD (xz-compressed) into the installer. Without it the installer
 //! builds with an empty payload, for trying the screens.
 use std::path::PathBuf;
 
@@ -22,7 +22,15 @@ fn main() {
             data.extend_from_slice(&bytes);
         }
     }
-    let packed = if data.is_empty() { vec![] } else { miniz_oxide::deflate::compress_to_vec(&data, 9) };
+    // xz (LZMA2, preset 9 extreme): about a quarter smaller than deflate for the app
+    let packed = if data.is_empty() {
+        vec![]
+    } else {
+        use std::io::Write;
+        let mut e = xz2::write::XzEncoder::new(vec![], 9 | 0x8000_0000);
+        e.write_all(&data).unwrap();
+        e.finish().unwrap()
+    };
     std::fs::write(&out, packed).unwrap();
     #[cfg(windows)]
     {

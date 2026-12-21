@@ -745,6 +745,61 @@ export component HearthProgress inherits Rectangle {
     }
 }
 
+// The one slider: HearthProgress's track (6 px, Sky3, accent fill) with a round accent thumb. Steps of `step`;
+// `moving` follows the drag, `changed-to` fires once on release (or a click on the track).
+export component HearthSlider inherits Rectangle {
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 5;
+    in-out property <int> value: 0;
+    callback moving(int);
+    callback changed-to(int);
+    property <float> frac: (root.value - root.minimum) / max(1, root.maximum - root.minimum);
+    pure function at(x: length) -> int {
+        return clamp(round((x - 8px) / max(1px, root.width - 16px) * (root.maximum - root.minimum) / root.step) * root.step + root.minimum,
+            root.minimum, root.maximum);
+    }
+    height: 22px;
+    min-width: 120px;
+    Rectangle {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 16px;
+        height: 6px;
+        border-radius: 3px;
+        background: H.sky3;
+        Rectangle { x: 0; width: parent.width * root.frac; border-radius: 3px; background: H.accent; }
+    }
+    Rectangle {
+        x: 8px + (parent.width - 16px) * root.frac - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: H.accent;
+        border-width: 2px;
+        border-color: H.menu;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #00000040;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.value = root.at(self.mouse-x);
+                root.moving(root.value);
+            }
+            if (e.kind == PointerEventKind.up) { root.changed-to(root.value); }
+        }
+        moved => {
+            if (self.pressed) {
+                root.value = root.at(self.mouse-x);
+                root.moving(root.value);
+            }
+        }
+    }
+}
+
 // Thin custom scroll view: Flickable with a slim thumb, as on the boards.
 export component HScroll inherits Rectangle {
     in property <length> content-height;

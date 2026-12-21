@@ -152,6 +152,7 @@ impl Conv {
         c.call_changed(app);
         crate::emoji::fill(&c.win);
         c.win.show()?;
+        crate::front::raise(c.win.window());
         c.reload(app);
         // the typing line fades by itself
         let w = Rc::downgrade(&c);

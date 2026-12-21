@@ -49,7 +49,7 @@ russh = { version = "0.54", default-features = false, features = ["ring", "flate
 russh-sftp = "2"
 
 # Saved sign-in and per-user data.
-keyring = { version = "3", features = ["windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust"] }  # sync: libdbus instead of a third zbus
 directories = "6"
 gethostname = "1"
 

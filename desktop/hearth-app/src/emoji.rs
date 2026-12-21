@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// Every emoji in its Unicode group with its name for search: Ember Android's list (res/raw/emoji_groups.txt),
-/// kept to what the bundled Noto Color Emoji draws.
+/// kept to what Noto Color Emoji draws (emoji_font.rs).
 const GROUPS: &str = include_str!("../res/emoji_groups.txt");
 
 fn groups() -> &'static Vec<(String, Vec<(String, String)>)> {

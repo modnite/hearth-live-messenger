@@ -8,6 +8,8 @@ mod clipboard;
 mod convo;
 mod demo;
 mod emoji;
+mod emoji_font;
+mod front;
 mod idle;
 mod mentions;
 mod notify;
@@ -18,6 +20,7 @@ mod shake;
 mod sounds;
 mod startup;
 mod tray;
+mod updater;
 mod voice;
 mod video;
 mod viewer;
@@ -26,6 +29,11 @@ mod wallpaper;
 use slint::ComponentHandle;
 
 fn main() -> anyhow::Result<()> {
+    // `--warmup`: the installer runs the new exe once and waits, so the antivirus scans it during the install's
+    // progress instead of at the first real start
+    if std::env::args().any(|a| a == "--warmup") {
+        return Ok(());
+    }
     startup::mark("main");
     notify::register();
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
@@ -38,6 +46,7 @@ fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
     select_backend();
+    emoji_font::load();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     if has("--demo-call") || has("--demo-group-call") {
@@ -47,6 +56,8 @@ fn main() -> anyhow::Result<()> {
         let bytes = std::fs::read(path)?;
         viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes, path.ends_with(".mp4"));
         slint::run_event_loop_until_quit()?;
+    } else if let Some(page) = args.iter().find_map(|a| a.strip_prefix("--demo-options=")) {
+        demo::demo_options(page)?.run()?;
     } else if has("--demo-conv") || has("--demo-group") {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
@@ -57,8 +68,23 @@ fn main() -> anyhow::Result<()> {
             w.global::<H>().set_sat_scale(scale);
         }
         demo::demo(&w, has("--demo-list"));
+        // `--demo-update[=PERCENT]`: the update popup, or its download at PERCENT
+        if let Some(a) = args.iter().find(|a| a.starts_with("--demo-update")) {
+            let s = w.global::<MainState>();
+            s.set_dialog_key("update".into());
+            s.set_dialog_title("Hearth 2.1.3 is available".into());
+            s.set_dialog_confirm("Update".into());
+            s.set_dialog_cancel("Later".into());
+            s.set_dialog_body("Updates install from inside the app\nWallpaper dimming is a slider\n\nDownload: 52 MB".into());
+            if let Some(p) = a.strip_prefix("--demo-update=").and_then(|p| p.parse::<i32>().ok()) {
+                s.set_dialog_progress(p as f32 / 100.0);
+                s.set_dialog_body(format!("Downloading {p}%").into());
+                s.set_dialog_cancel("Cancel".into());
+            }
+            s.set_dialog_open(true);
+        }
         w.run()?;
-    } else {
+    } else if front::claim() {
         app::run()?;
     }
     rt.shutdown_timeout(std::time::Duration::from_secs(2));

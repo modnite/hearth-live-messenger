@@ -68,8 +68,7 @@ fn window(video: bool) -> Rc<Viewer> {
     v.win.set_pos_text("0:00".into());
     v.win.set_len_text("0:00".into());
     v.win.set_picture(Image::default());
-    v.win.window().set_minimized(false);
-    let _ = v.win.show();
+    crate::front::raise(v.win.window());
     v
 }
 

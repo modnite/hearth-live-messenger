@@ -115,6 +115,7 @@ pub fn run() -> anyhow::Result<()> {
     crate::startup::mark("window shown");
     crate::startup::watch_first_frame(app.main.window());
     crate::tray::start();
+    crate::updater::start(&app);
     {
         // closing the contact list keeps Hearth in the tray (when a tray is showing and "Keep running" is on)
         let a = Rc::downgrade(&app);
@@ -148,6 +149,21 @@ impl App {
     pub fn apply_look(&self) {
         self.apply_theme();
         self.apply_wallpaper();
+    }
+
+    /// A font arrived (the emoji font, first start): lay text out again in every window.
+    pub fn fonts_changed(&self) {
+        let bump = |t: T| {
+            let f = t.get_emoji_font();
+            t.set_emoji_font("".into());
+            t.set_emoji_font(f);
+        };
+        bump(self.main.global::<T>());
+        self.main.window().request_redraw();
+        for c in self.convs.borrow().values() {
+            bump(c.win.global::<T>());
+            c.win.window().request_redraw();
+        }
     }
 
     fn apply_theme(&self) {
@@ -437,8 +453,7 @@ impl App {
 
     /// The tray's Open: bring the contact list back.
     pub fn show_main(&self) {
-        let _ = self.main.show();
-        self.main.window().set_minimized(false);
+        crate::front::raise(self.main.window());
     }
 
     pub fn tray_status(self: &Rc<Self>, st: &str) {
@@ -1237,8 +1252,7 @@ impl App {
     /// Opens (or brings forward) the conversation window for a room.
     pub fn open_room(self: &Rc<Self>, room_id: &str) -> Option<Rc<Conv>> {
         if let Some(c) = self.convs.borrow().get(room_id).cloned() {
-            let _ = c.win.show();
-            c.win.window().set_minimized(false);
+            crate::front::raise(c.win.window());
             return Some(c);
         }
         let c = Conv::open(self, room_id).ok()?;
@@ -1368,6 +1382,8 @@ impl App {
         s.set_dialog_busy(false);
         s.set_dialog_error(SharedString::new());
         s.set_dialog_checks(ModelRc::default());
+        s.set_dialog_cancel("Cancel".into());
+        s.set_dialog_progress(-2.0);
         s.set_dialog_open(true);
         let _ = self.main.show();
     }
@@ -1411,6 +1427,10 @@ impl App {
     fn dialog_done(self: &Rc<Self>, key: &str) {
         let s = self.main.global::<MainState>();
         let text = s.get_dialog_text().trim().to_string();
+        if key == crate::updater::KEY {
+            crate::updater::install(self);
+            return;
+        }
         let Some(session) = self.session() else {
             s.set_dialog_open(false);
             return;
