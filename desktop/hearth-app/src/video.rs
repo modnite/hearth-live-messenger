@@ -3,7 +3,7 @@
 //! its AAC sound is decoded with Symphonia (already here for voice notes) and played through rodio. The sound is the clock.
 //! Frames are scaled straight to the size the window shows them at, so a big video costs no more than a small window needs.
 use slint::{Rgba8Pixel, SharedPixelBuffer};
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -256,48 +256,83 @@ struct Sample {
     data: Vec<u8>, // Annex B
 }
 
-/// The video track's pictures in decode order, turned into Annex B with SPS/PPS before every key frame.
+/// What is needed to read the pictures of a video's H.264 track.
+struct Track {
+    id: u32,
+    scale: f64,
+    /// SPS and PPS, as Annex B
+    head: Vec<u8>,
+    turn: i32,
+    count: u32,
+    length: f64,
+}
+
+fn track<R: Read + Seek>(r: &mp4::Mp4Reader<R>) -> anyhow::Result<Track> {
+    let (id, track) = r
+        .tracks()
+        .iter()
+        .find(|(_, t)| matches!(t.media_type(), Ok(mp4::MediaType::H264)))
+        .ok_or_else(|| anyhow::anyhow!("no H.264 track"))?;
+    let mut head = vec![];
+    for ps in [track.sequence_parameter_set().ok(), track.picture_parameter_set().ok()].into_iter().flatten() {
+        head.extend_from_slice(&[0, 0, 0, 1]);
+        head.extend_from_slice(ps);
+    }
+    // turned the way the phone was held (tkhd matrix: b = 65536 is 90°, a = -65536 is 180°, b = -65536 is 270°)
+    let m = &track.trak.tkhd.matrix;
+    let turn = if m.b == 0x10000 { 90 } else if m.a == -0x10000 { 180 } else if m.b == -0x10000 { 270 } else { 0 };
+    Ok(Track { id: *id, scale: track.timescale() as f64, head, turn, count: track.sample_count(), length: track.duration().as_secs_f64() })
+}
+
+/// Picture number [i] (from 1) as Annex B, with SPS/PPS before a key frame.
+fn read_sample<R: Read + Seek>(r: &mut mp4::Mp4Reader<R>, t: &Track, i: u32) -> anyhow::Result<Option<Sample>> {
+    let Some(s) = r.read_sample(t.id, i)? else { return Ok(None) };
+    let mut data = Vec::with_capacity(s.bytes.len() + t.head.len() + 16);
+    if s.is_sync {
+        data.extend_from_slice(&t.head);
+    }
+    // AVCC (4-byte lengths) to Annex B start codes
+    let b = &s.bytes[..];
+    let mut p = 0;
+    while p + 4 <= b.len() {
+        let n = u32::from_be_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]) as usize;
+        p += 4;
+        if p + n > b.len() {
+            break;
+        }
+        data.extend_from_slice(&[0, 0, 0, 1]);
+        data.extend_from_slice(&b[p..p + n]);
+        p += n;
+    }
+    Ok(Some(Sample { time: (s.start_time as f64 + s.rendering_offset as f64) / t.scale, sync: s.is_sync, data }))
+}
+
+/// The video track's pictures in decode order.
 fn read_video(bytes: &[u8]) -> anyhow::Result<(Vec<Sample>, f64, i32)> {
     let mut r = mp4::Mp4Reader::read_header(Cursor::new(bytes), bytes.len() as u64)?;
-    let (id, scale, head, turn, count, length) = {
-        let (id, track) = r
-            .tracks()
-            .iter()
-            .find(|(_, t)| matches!(t.media_type(), Ok(mp4::MediaType::H264)))
-            .ok_or_else(|| anyhow::anyhow!("no H.264 track"))?;
-        let mut head = vec![];
-        for ps in [track.sequence_parameter_set().ok(), track.picture_parameter_set().ok()].into_iter().flatten() {
-            head.extend_from_slice(&[0, 0, 0, 1]);
-            head.extend_from_slice(ps);
-        }
-        // turned the way the phone was held (tkhd matrix: b = 65536 is 90°, a = -65536 is 180°, b = -65536 is 270°)
-        let m = &track.trak.tkhd.matrix;
-        let turn = if m.b == 0x10000 { 90 } else if m.a == -0x10000 { 180 } else if m.b == -0x10000 { 270 } else { 0 };
-        (*id, track.timescale() as f64, head, turn, track.sample_count(), track.duration().as_secs_f64())
-    };
+    let t = track(&r)?;
     let mut samples = vec![];
-    for i in 1..=count {
-        let Some(s) = r.read_sample(id, i)? else { continue };
-        let mut data = Vec::with_capacity(s.bytes.len() + head.len() + 16);
-        if s.is_sync {
-            data.extend_from_slice(&head);
-        }
-        // AVCC (4-byte lengths) to Annex B start codes
-        let b = &s.bytes[..];
-        let mut p = 0;
-        while p + 4 <= b.len() {
-            let n = u32::from_be_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]) as usize;
-            p += 4;
-            if p + n > b.len() {
-                break;
-            }
-            data.extend_from_slice(&[0, 0, 0, 1]);
-            data.extend_from_slice(&b[p..p + n]);
-            p += n;
-        }
-        samples.push(Sample { time: (s.start_time as f64 + s.rendering_offset as f64) / scale, sync: s.is_sync, data });
+    for i in 1..=t.count {
+        samples.extend(read_sample(&mut r, &t, i)?);
     }
-    Ok((samples, length, turn))
+    Ok((samples, t.length, t.turn))
+}
+
+/// The first picture of a video, no bigger than [side], and how long the video runs. Reads only the parts it needs.
+pub fn still<R: Read + Seek>(from: R, len: u64, side: u32) -> anyhow::Result<(SharedPixelBuffer<Rgba8Pixel>, f64)> {
+    let mut r = mp4::Mp4Reader::read_header(from, len)?;
+    let t = track(&r)?;
+    let mut dec = H264::new().ok_or_else(|| anyhow::anyhow!("no H.264 decoder"))?;
+    let mut got = None;
+    for i in 1..=t.count.min(6) {
+        let Some(s) = read_sample(&mut r, &t, i)? else { continue };
+        got = dec.decode(&s.data, i as i64).into_iter().next();
+        if got.is_some() {
+            break;
+        }
+    }
+    let y = got.or_else(|| dec.drain().into_iter().next()).ok_or_else(|| anyhow::anyhow!("no picture"))?;
+    Ok((to_rgba(&y, (side, side), t.turn), t.length))
 }
 
 /// The sound as interleaved 16-bit samples, if there is an AAC track.

@@ -96,7 +96,12 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         voice(false, "Mira says:", false, 0.0, "0:14"),
     ];
     c.set_pinned_text("The usual place, 7pm".into());
-    crate::emoji::fill(&c);
+    let (grid, w) = (std::cell::RefCell::new(crate::emoji::Grid::default()), c.as_weak());
+    c.on_grid_moved(move |width, top, height| {
+        if let Some(c) = w.upgrade() {
+            crate::emoji::demo(&c, &mut grid.borrow_mut(), width, top, height);
+        }
+    });
     if let Some(d) = std::env::args().find_map(|a| a.strip_prefix("--drawer=").and_then(|n| n.parse::<i32>().ok())) {
         c.set_drawer(d);
     }
@@ -119,9 +124,6 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         c.set_first_offline(4);
     }
     c.set_typing_line("Mira is typing...".into());
-    let emoji: Vec<PickItem> = "😀 😃 😄 😁 😆 😅 😂 🙂 😉 😊 😇 😍 😘 😋 😎 🤔 😐 😴 😢 😭 😡 👍 👎 👏 🙏 ❤️ 🔥 🎉".split(' ')
-        .map(|e| PickItem { key: e.into(), label: e.into(), ..Default::default() }).collect();
-    c.global::<ConvState>().set_emoji(ModelRc::new(VecModel::from(emoji)));
     Ok(c)
 }
 

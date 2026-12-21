@@ -68,7 +68,7 @@ class ComposerMockShotTest {
             TitleBar("mira", {}) {}
             Transcript(listOf(Line.Msg("1", false, "mira says:", "Send me a photo?", "9:39"), Line.Msg("2", true, "You say:", "One sec", "9:40")), null, modifier = Modifier.weight(1f))
             MockComposer(text, drawerOpen)
-            if (drawerOpen) Box(Modifier.fillMaxWidth().drawerBed()) {
+            if (drawerOpen) Box(Modifier.fillMaxWidth()) {
                 EmojiPanel(
                     listOf("Emoji", "GIFs", "Stickers"), 0, {}, "", {}, emptyList(), {}, Modifier.drawerSheet().height(300.dp),
                     sections = listOf(EmojiSection("Smileys & Emotion", "😀", listOf("😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "😚", "😙", "😋", "😛", "😜", "🤪"))),

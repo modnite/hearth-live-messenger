@@ -3,7 +3,7 @@ import { H, T } from "theme.slint";
 
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, Row, SearchPill, HearthField, HearthCheck,
          SectionTitle, Card, SkyBand, PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine,
-         DialogCard, HearthSpinner, HearthProgress } from "parts.slint";
+         DialogCard, HearthSpinner, HearthProgress, HeaderTab } from "parts.slint";
 
 export struct ListRow {
     kind: string,        // "header", "contact", "group", "request", "empty", "chat", "archived"
@@ -286,22 +286,6 @@ component SignInView inherits Rectangle {
             WordButton { text: "Server status"; link: true; font-size: T.tiny; clicked => { MainState.open-link("status"); } }
         }
     }
-}
-
-// A tab in the sky header: the chosen one is a white pill with a pale edge, so it stands out on the blue.
-component HeaderTab inherits Rectangle {
-    in property <string> text;
-    in property <bool> on;
-    callback clicked();
-    height: 26px;
-    min-width: l.preferred-width + 26px;
-    horizontal-stretch: 0;
-    border-radius: 13px;
-    background: on ? H.surface : ta.has-hover ? T.glow : transparent;
-    border-width: on ? 1px : 0;
-    border-color: H.input-line;
-    l := Text { text: root.text; font-family: T.font; font-size: T.body; font-weight: 600; color: on ? H.nav-on-text : H.section; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // .chat: one conversation in the Chats tab (Ember ChatRow): framed tile, name, last message, time, unread count.

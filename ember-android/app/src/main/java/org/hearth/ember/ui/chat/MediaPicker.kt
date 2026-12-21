@@ -82,13 +82,15 @@ fun MediaPicker(
     // Start on what you keep, or on the first place that can be searched when nothing is kept yet.
     var selected by remember(kind) { mutableStateOf(if (favourites.isNotEmpty()) "saved" else sources.firstOrNull { it.ready() }?.id ?: "saved") }
     var query by remember(kind) { mutableStateOf("") }
-    var results by remember(kind) { mutableStateOf<Results>(Results.Found(emptyList())) }
+    var results by remember(kind) { mutableStateOf<Results>(sources.firstOrNull { it.id == selected }?.known(kind, "")?.let { Results.Found(it) } ?: Results.Loading) }
     val source = sources.firstOrNull { it.id == selected }
 
     LaunchedEffect(selected, query, source) {
         if (source == null || !source.ready() || source is org.hearth.ember.data.SignalSource) return@LaunchedEffect
-        results = Results.Loading
-        if (query.isNotBlank()) delay(400)
+        // An answer that is already here shows at once. Otherwise the last results stay up until the new ones are in.
+        source.known(kind, query)?.let { results = Results.Found(it); return@LaunchedEffect }
+        if ((results as? Results.Found)?.items.isNullOrEmpty()) results = Results.Loading
+        if (query.isNotBlank()) delay(300)
         results = try {
             Results.Found(source.search(kind, query.trim()))
         } catch (e: CancellationException) {
