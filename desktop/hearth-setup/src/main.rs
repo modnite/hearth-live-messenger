@@ -178,6 +178,9 @@ fn install(c: &Choice, report: &dyn Fn(f32)) -> anyhow::Result<()> {
         anyhow::bail!("Pick a folder to install into.");
     }
     sys::close_running();
+    // one Windows admin prompt on the first install: Defender skips the install folder from then on, so neither the
+    // install nor each start waits for a scan of the large app (declined: the scan runs during warm_up below)
+    sys::exclude_from_defender(&c.folder);
     pace(0.05);
     let files = unpack()?;
     pace(0.3);
@@ -238,6 +241,7 @@ mod sys {
     pub fn launch(_folder: &str) {}
     pub fn wait_for(_pid: u32) {}
     pub fn close_running() {}
+    pub fn exclude_from_defender(_folder: &str) {}
     pub fn warm_up(_folder: &str, report: &dyn Fn(f32)) {
         report(1.0);
     }
@@ -508,6 +512,63 @@ mod sys {
         report(1.0);
     }
 
+    const EXCLUDED: &str = "DefenderExclusion";
+
+    /// Run PowerShell as administrator (the Windows admin prompt) and wait. True when the command succeeded.
+    fn elevated_powershell(command: &str) -> bool {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        let verb = HSTRING::from("runas");
+        let file = HSTRING::from("powershell.exe");
+        let params = HSTRING::from(format!("-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{command}\""));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(params.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        unsafe {
+            // declining the prompt fails here
+            if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+                return false;
+            }
+            WaitForSingleObject(info.hProcess, INFINITE);
+            let mut code = 1u32;
+            let ok = GetExitCodeProcess(info.hProcess, &mut code).is_ok() && code == 0;
+            let _ = CloseHandle(info.hProcess);
+            ok
+        }
+    }
+
+    /// Ask once (admin prompt) for a Defender exclusion of the install folder; remembered per folder so updates
+    /// don't ask again. Declined or blocked: nothing changes and the install-time scan covers it.
+    pub fn exclude_from_defender(folder: &str) {
+        let Ok((key, _)) = hkcu().create_subkey(r"Software\Hearth Live Messenger") else { return };
+        if key.get_value::<String, _>(EXCLUDED).is_ok_and(|f| f.eq_ignore_ascii_case(folder)) {
+            return;
+        }
+        let path = folder.replace('\'', "''");
+        if elevated_powershell(&format!("try {{ Add-MpPreference -ExclusionPath '{path}' -ErrorAction Stop; exit 0 }} catch {{ exit 1 }}")) {
+            let _ = key.set_value(EXCLUDED, &folder.to_string());
+        }
+    }
+
+    /// The uninstaller takes the exclusion away again (another admin prompt), if the install added one.
+    fn remove_defender_exclusion() {
+        let Ok(key) = hkcu().open_subkey_with_flags(r"Software\Hearth Live Messenger", KEY_ALL_ACCESS) else { return };
+        let Ok(folder) = key.get_value::<String, _>(EXCLUDED) else { return };
+        let path = folder.replace('\'', "''");
+        if elevated_powershell(&format!("try {{ Remove-MpPreference -ExclusionPath '{path}' -ErrorAction Stop; exit 0 }} catch {{ exit 1 }}")) {
+            let _ = key.delete_value(EXCLUDED);
+        }
+    }
+
     /// Wait (at most 20 s) for the app that started the update to close.
     pub fn wait_for(pid: u32) {
         use windows_sys::Win32::Foundation::CloseHandle;
@@ -549,6 +610,7 @@ mod sys {
             let _ = run.delete_value(RUN_NAME);
         }
         let _ = hkcu().delete_subkey_all(KEY);
+        remove_defender_exclusion();
         Ok(())
     }
 
