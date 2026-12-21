@@ -15,8 +15,12 @@ mod idle;
 mod mentions;
 mod notify;
 mod options;
+mod photo_draw;
+mod photo_edit;
+mod photo_words;
 mod pictures;
 mod prefs;
+mod send;
 mod shake;
 mod sounds;
 mod startup;
@@ -24,6 +28,7 @@ mod tray;
 mod updater;
 mod voice;
 mod video;
+mod video_cut;
 mod media;
 mod shared;
 mod viewer;
@@ -58,6 +63,10 @@ fn main() -> anyhow::Result<()> {
     } else if let Some(path) = args.iter().find_map(|a| a.strip_prefix("--demo-viewer=")) {
         let bytes = std::fs::read(path)?;
         viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes);
+        slint::run_event_loop_until_quit()?;
+    } else if args.iter().any(|a| a.starts_with("--demo-send=")) {
+        let l: Vec<_> = args.iter().filter_map(|a| a.strip_prefix("--demo-send=")).map(Into::into).collect();
+        send::open("demo", "Rosa", send::files(l), false);
         slint::run_event_loop_until_quit()?;
     } else if let Some(page) = args.iter().find_map(|a| a.strip_prefix("--demo-options=")) {
         demo::demo_options(page)?.run()?;

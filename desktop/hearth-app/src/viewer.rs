@@ -285,7 +285,7 @@ impl Viewer {
 
     fn start_video(&self, turn: u64, bytes: Vec<u8>) {
         let size = self.win.window().size();
-        let player = Player::start(bytes, (size.width, size.height), move |frame: Option<SharedPixelBuffer<Rgba8Pixel>>, st: State| {
+        let player = Player::start(bytes, (size.width, size.height), true, move |frame: Option<SharedPixelBuffer<Rgba8Pixel>>, st: State| {
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(v) = current().filter(|v| v.turn.get() == turn) else { return };
                 let w = &v.win;

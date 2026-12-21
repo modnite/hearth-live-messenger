@@ -9,19 +9,22 @@ import { MediaCell, ShCell } from "shared.slint";
 export struct DocPage { y: length, h: length, page: int, picture: image, has: bool, text: string }
 
 // A round glass button over a photo or video (Android's ViewerButton): dark glass, a white glyph, the same in every theme.
-component ViewerButton inherits Rectangle {
+export component ViewerButton inherits Rectangle {
     in property <length> size: 42px;
     in property <string> glyph;
     in property <length> glyph-size: 18px;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
     callback clicked();
     width: size;
     height: size;
     border-radius: size / 2;
-    background: touch.has-hover ? #000000A0 : #00000073;
+    background: root.on ? #2F93C4 : touch.has-hover ? #000000A0 : #00000073;
+    opacity: root.enabled ? 1 : 0.4;
     border-width: 1px;
     border-color: #FFFFFF2E;
     Glyph { data: root.glyph; size: root.glyph-size; colour: white; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 export component ViewerWindow inherits Window {

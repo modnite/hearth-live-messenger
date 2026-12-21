@@ -1,0 +1,629 @@
+// What is about to be sent, the same as Android's SendScreen: photos, videos and files one after another, a caption, and for photos the
+// editor (crop, draw, text, hide), for videos the trim bar and the sound. The photo itself is drawn in send.rs.
+import { H, T } from "theme.slint";
+import { DialogCard, G, Glyph, HearthSlider, HearthSpinner, PillButton, PillKind } from "parts.slint";
+import { ViewerButton } from "viewer.slint";
+
+export struct SendCell { picture: image, has: bool, file: bool }
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    width: label.preferred-width + 24px;
+    height: 28px;
+    border-radius: 14px;
+    background: root.on ? white : touch.has-hover ? #FFFFFF26 : transparent;
+    label := Text { text: root.text; color: root.on ? #0A4A6B : white; font-size: T.body; font-weight: 600; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Chips inherits HorizontalLayout {
+    in property <[string]> names;
+    in property <int> on;
+    callback pick(int);
+    spacing: 2px;
+    alignment: center;
+    for n[i] in root.names: VerticalLayout {
+        alignment: center;
+        Chip { text: n; on: i == root.on; clicked => { root.pick(i); } }
+    }
+}
+
+component Dots inherits HorizontalLayout {
+    in property <[color]> colours;
+    in property <int> on;
+    callback pick(int);
+    spacing: 1px;
+    alignment: center;
+    for c[i] in root.colours: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            border-width: 2px;
+            border-color: i == root.on ? white : transparent;
+            Rectangle { width: 22px; height: 22px; border-radius: 11px; background: c; border-width: 1.5px; border-color: #FFFFFF61; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
+        }
+    }
+}
+
+component Size inherits HorizontalLayout {
+    in property <int> value;
+    callback moving(int);
+    callback done();
+    spacing: 6px;
+    alignment: center;
+    VerticalLayout { alignment: center; Rectangle { width: 5px; height: 5px; border-radius: 2.5px; background: white; } }
+    VerticalLayout {
+        alignment: center;
+        slider := HearthSlider {
+            width: 120px;
+            step: 1;
+            value: root.value;
+            track: #FFFFFF59;
+            knob: white;
+            moving(v) => { root.moving(v); }
+            changed-to(v) => { root.moving(v); root.done(); }
+        }
+    }
+    VerticalLayout { alignment: center; Rectangle { width: 15px; height: 15px; border-radius: 7.5px; background: white; } }
+    // dragging the knob breaks the slider's own binding
+    property <int> given: root.value;
+    changed given => { slider.value = root.given; }
+}
+
+component Pens inherits Rectangle {
+    in property <int> on;
+    callback pick(int);
+    width: 5 * 38px + 6px;
+    height: 40px;
+    border-radius: 20px;
+    background: #1E2226;
+    border-width: 1px;
+    border-color: #FFFFFF30;
+    for g[i] in [G.pencil, G.marker, G.arrow, G.box, G.ring]: Rectangle {
+        x: 3px + i * 38px;
+        y: 3px;
+        width: 38px;
+        height: 34px;
+        border-radius: 17px;
+        background: i == root.on ? #2F93C4 : touch.has-hover ? #FFFFFF26 : transparent;
+        Glyph { data: g; size: 18px; colour: white; }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
+    }
+}
+
+// Straightening: drag the ruler; the angle above it goes back to 0 with a click.
+component Ruler inherits Rectangle {
+    in property <float> angle;
+    callback turn(float);
+    callback done();
+    property <length> gap: 7px;
+    width: 320px;
+    height: 46px;
+    Text {
+        y: 0;
+        text: round(root.angle) + "°";
+        color: white;
+        font-size: T.small;
+        TouchArea { mouse-cursor: pointer; clicked => { root.turn(0); root.done(); } }
+    }
+    Rectangle {
+        y: 18px;
+        height: 28px;
+        clip: true;
+        for i in 91: Rectangle {
+            property <length> at: parent.width / 2 + (i - 45 - root.angle) * root.gap;
+            visible: self.at > 0 && self.at < parent.width;
+            x: self.at - 0.75px;
+            y: parent.height - self.height;
+            width: 1.5px;
+            height: mod(i, 10) == 5 ? 14px : 9px;
+            background: white;
+            opacity: 0.55 * (1 - 0.75 * abs((self.at - parent.width / 2) / (parent.width / 2)));
+        }
+        Rectangle { y: 4px; width: 2.5px; height: parent.height - 4px; background: #5CB8E2; }
+        TouchArea {
+            property <length> from-x;
+            property <float> from;
+            mouse-cursor: ew-resize;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { self.from-x = self.mouse-x; self.from = root.angle; }
+                if (e.kind == PointerEventKind.up) { root.done(); }
+            }
+            moved => {
+                root.turn(clamp(self.from - (self.mouse-x - self.from-x) / root.gap, -45, 45));
+            }
+        }
+    }
+}
+
+export component SendWindow inherits Window {
+    in property <[SendCell]> strip;
+    in property <int> current;
+    in property <image> canvas;                // the photo, or the video's picture
+    in property <string> kind: "photo";         // photo, video or file
+    in property <string> name;
+    in property <bool> loading;
+    in property <bool> can-edit;
+    in property <bool> show-hd;
+    in-out property <bool> hd;
+    in-out property <string> caption;
+    in property <string> to;                    // who gets it
+    // the tool at work: "", crop, draw, text or hide
+    in property <string> tool;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <[color]> colours;
+    in property <int> colour;
+    in property <int> pen;
+    in property <int> size;
+    in property <int> boxed;
+    in property <int> hiding;
+    in property <int> ratio;
+    in property <float> angle;
+    // the words being typed, where they will be
+    in property <bool> typing;
+    in-out property <string> typed;
+    in property <length> typed-x;
+    in property <length> typed-y;
+    in property <length> typed-size;
+    in property <length> typed-widest;
+    in property <color> typed-colour;
+    in property <color> typed-box;
+    // the video's part, from 0 to 1
+    in property <bool> can-cut;
+    in property <bool> has-sound;
+    in property <bool> muted;
+    in property <bool> playing;
+    in property <float> from;
+    in property <float> until: 1;
+    in property <float> position;
+    in property <string> kept-text;
+    in property <string> whole-text;
+    in property <[image]> film;
+    in-out property <bool> asking;
+
+    callback laid-out(length, length);
+    callback touched(int, length, length);      // 0 down, 1 moved, 2 up
+    callback wheel(float, length, length);
+    callback open-tool(string);
+    callback end-tool(bool);                    // whether what it did is kept
+    callback undo();
+    callback redo();
+    callback turn-left();
+    callback flip();
+    callback pick-ratio(int);
+    callback turn(float);
+    callback turned();
+    callback pick-colour(int);
+    callback pick-pen(int);
+    callback pick-size(int);
+    callback size-picked();
+    callback pick-boxed(int);
+    callback pick-hiding(int);
+    callback typed-changed(string);
+    callback typing-done();
+    callback remove-picked();
+    callback pick(int);
+    callback drop(int);
+    callback add();
+    callback send();
+    callback leave();
+    callback discard();
+    callback toggle-play();
+    callback seek(float);
+    callback cut-moved(int, float);
+    callback cut-done();
+    callback mute();
+
+    property <length> top: 64px;
+    property <bool> wide: root.width >= 640px;
+    property <length> caption-h: clamp(words.preferred-height + 26px, 46px, 106px);
+    property <length> foot: root.tool == "crop" ? 116px
+        : root.tool == "draw" || root.tool == "text" ? (root.wide ? 72px : 112px)
+        : root.tool == "hide" ? 60px
+        : (root.can-cut ? 76px : 0px) + 68px + root.caption-h + 12px;
+    property <length> room: root.height - root.top - root.foot;
+
+    title: root.to == "" ? "Hearth" : "Send to " + root.to;
+    background: black;
+    default-font-family: T.font;
+    preferred-width: 860px;
+    preferred-height: 700px;
+    min-width: 420px;
+    min-height: 420px;
+
+    changed width => { root.laid-out(root.width, root.room); }
+    changed room => { root.laid-out(root.width, root.room); }
+    changed typing => { if (root.typing) { typing-words.focus(); typing-words.set-selection-offsets(10000, 10000); } else { keys.focus(); } }
+    changed asking => { if (root.asking) { keys.focus(); } }
+    public function to-caption() { words.focus(); }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (root.asking) {
+                if (e.text == Key.Escape) { root.asking = false; return accept; }
+                if (e.text == Key.Return) { root.discard(); return accept; }
+                return accept;
+            }
+            if (e.text == Key.Escape && root.typing) { root.typing-done(); return accept; }
+            if (e.text == Key.Escape) { root.leave(); return accept; }
+            if (root.tool != "") {
+                if (e.text == Key.Return) { root.end-tool(true); return accept; }
+                if (e.modifiers.control && (e.text == "y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")))) { root.redo(); return accept; }
+                if (e.modifiers.control && e.text == "z") { root.undo(); return accept; }
+                if (e.text == Key.Delete || e.text == Key.Backspace) { root.remove-picked(); return accept; }
+                return accept;
+            }
+            if (e.text == Key.LeftArrow && root.current > 0) { root.pick(root.current - 1); return accept; }
+            if (e.text == Key.RightArrow && root.current + 1 < root.strip.length) { root.pick(root.current + 1); return accept; }
+            if (e.text == " " && root.kind == "video") { root.toggle-play(); return accept; }
+            // Enter only sends from the caption, so one too many after a tool sends nothing
+            if (e.text == Key.Return) { words.focus(); return accept; }
+            return reject;
+        }
+
+        // ---------------------------------------------------------------- the photo, the video or the file's name
+        Rectangle {
+            y: root.top;
+            height: root.room;
+            clip: true;
+            if root.kind != "file" && !root.loading: Image { width: 100%; height: 100%; source: root.canvas; image-fit: contain; }
+            if root.loading: HearthSpinner { size: 36px; colour: white; }
+            if root.kind == "file": VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                padding: 24px;
+                HorizontalLayout { alignment: center; Glyph { data: G.file; size: 60px; colour: white; } }
+                Text { text: root.name; color: white; font-size: 14px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            TouchArea {
+                property <bool> down;
+                mouse-cursor: root.tool == "draw" || root.tool == "hide" ? crosshair : root.tool == "crop" ? move : root.kind == "video" && root.can-cut ? pointer : default;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        self.down = true;
+                        if (!root.typing) { keys.focus(); }
+                        root.touched(0, self.mouse-x, self.mouse-y);
+                    }
+                    if ((e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.down) { self.down = false; root.touched(2, self.mouse-x, self.mouse-y); }
+                }
+                moved => { if (self.down) { root.touched(1, self.mouse-x, self.mouse-y); } }
+                clicked => { if (root.kind == "video") { root.toggle-play(); } }
+                scroll-event(e) => {
+                    if (root.tool == "" || root.tool == "crop") { return reject; }
+                    root.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y);
+                    return accept;
+                }
+            }
+            if root.kind == "video" && root.can-cut && !root.playing && !root.loading: ViewerButton { size: 64px; glyph: G.play; glyph-size: 30px; clicked => { root.toggle-play(); } }
+            Rectangle {
+                property <length> pad: root.typed-size * 0.4;
+                property <length> w: min(root.typed-widest, typing-words.preferred-width + 2px);
+                visible: root.typing;
+                x: root.typed-x - self.width / 2;
+                y: clamp(root.typed-y - self.height / 2, 0px, max(0px, parent.height - self.height));
+                width: self.w + 2 * self.pad;
+                height: typing-words.preferred-height + root.typed-size * 0.36;
+                border-radius: root.typed-size * 0.3;
+                background: root.typed-box;
+                typing-words := TextInput {
+                    // the text lies in the middle whatever its width, so the field is as wide as it may get
+                    x: (parent.width - self.width) / 2;
+                    y: root.typed-size * 0.18;
+                    width: root.typed-widest;
+                    height: self.preferred-height;
+                    text <=> root.typed;
+                    enabled: root.typing;
+                    font-size: max(1px, root.typed-size);
+                    font-weight: 600;
+                    color: root.typed-colour;
+                    text-cursor-width: 2px;
+                    selection-background-color: #2F93C4A0;
+                    horizontal-alignment: center;
+                    single-line: false;
+                    wrap: word-wrap;
+                    edited => { root.typed-changed(self.text); }
+                    key-pressed(e) => {
+                        if (e.text == Key.Escape) { root.typing-done(); return accept; }
+                        return reject;
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- the top
+        ViewerButton { x: 14px; y: 11px; glyph: G.close; clicked => { root.leave(); } }
+        if root.tool == "" && root.can-edit: HorizontalLayout {
+            x: parent.width - self.preferred-width - 14px;
+            y: 11px;
+            width: self.preferred-width;
+            height: 42px;
+            spacing: 10px;
+            ViewerButton { glyph: G.crop; clicked => { root.open-tool("crop"); } }
+            ViewerButton { glyph: G.pencil; clicked => { root.open-tool("draw"); } }
+            ViewerButton { glyph: G.words; clicked => { root.open-tool("text"); } }
+            ViewerButton { glyph: G.hide; glyph-size: 17px; clicked => { root.open-tool("hide"); } }
+        }
+        if root.tool == "" && root.can-cut && root.has-sound: ViewerButton {
+            x: parent.width - 56px;
+            y: 11px;
+            glyph: root.muted ? G.sound-off : G.sound;
+            glyph-size: 20px;
+            on: root.muted;
+            clicked => { root.mute(); }
+        }
+        if root.tool != "": HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            y: 11px;
+            width: 94px;
+            height: 42px;
+            spacing: 10px;
+            ViewerButton { glyph: G.undo; glyph-size: 20px; enabled: root.can-undo; clicked => { root.undo(); } }
+            ViewerButton { glyph: G.redo; glyph-size: 20px; enabled: root.can-redo; clicked => { root.redo(); } }
+        }
+        if root.tool != "": Rectangle {
+            x: parent.width - 56px;
+            y: 11px;
+            width: 42px;
+            height: 42px;
+            border-radius: 21px;
+            background: @linear-gradient(180deg, #5CB8E2 0%, #2F93C4 100%);
+            border-width: 1px;
+            border-color: #8FD0EE;
+            Glyph { data: G.tick; size: 22px; colour: white; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.end-tool(true); } }
+        }
+
+        // ---------------------------------------------------------------- the tools
+        if root.tool == "crop": VerticalLayout {
+            y: parent.height - root.foot;
+            height: root.foot;
+            padding-top: 8px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            HorizontalLayout { alignment: center; Ruler { angle: root.angle; turn(a) => { root.turn(a); } done => { root.turned(); } } }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 14px;
+                ViewerButton { glyph: G.turn-left; glyph-size: 20px; clicked => { root.turn-left(); } }
+                Chips { names: ["Free", "Square", "4:3", "16:9"]; on: root.ratio; pick(i) => { root.pick-ratio(i); } }
+                ViewerButton { glyph: G.flip; glyph-size: 20px; clicked => { root.flip(); } }
+            }
+        }
+        if (root.tool == "draw" || root.tool == "text") && root.wide: HorizontalLayout {
+            y: parent.height - root.foot;
+            height: root.foot;
+            alignment: center;
+            spacing: 14px;
+            if root.tool == "draw": VerticalLayout { alignment: center; Pens { on: root.pen; pick(i) => { root.pick-pen(i); } } }
+            Dots { colours: root.colours; on: root.colour; pick(i) => { root.pick-colour(i); } }
+            if root.tool == "text": Chips { names: ["Plain", "Boxed"]; on: root.boxed; pick(i) => { root.pick-boxed(i); } }
+            Size { value: root.size; moving(v) => { root.pick-size(v); } done => { root.size-picked(); } }
+        }
+        if (root.tool == "draw" || root.tool == "text") && !root.wide: VerticalLayout {
+            y: parent.height - root.foot;
+            height: root.foot;
+            alignment: center;
+            spacing: 10px;
+            Dots { colours: root.colours; on: root.colour; pick(i) => { root.pick-colour(i); } }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 14px;
+                if root.tool == "draw": Pens { on: root.pen; pick(i) => { root.pick-pen(i); } }
+                if root.tool == "text": Chips { names: ["Plain", "Boxed"]; on: root.boxed; pick(i) => { root.pick-boxed(i); } }
+                Size { value: root.size; moving(v) => { root.pick-size(v); } done => { root.size-picked(); } }
+            }
+        }
+        if root.tool == "hide": Chips {
+            y: parent.height - root.foot;
+            height: root.foot;
+            names: ["Pixels", "Blur", "Black"];
+            on: root.hiding;
+            pick(i) => { root.pick-hiding(i); }
+        }
+
+        // ---------------------------------------------------------------- the video's part
+        if root.tool == "" && root.can-cut: Rectangle {
+            x: 16px;
+            y: parent.height - root.foot + 6px;
+            width: parent.width - 32px;
+            height: 70px;
+            bar := Rectangle {
+                y: 0;
+                height: 46px;
+                property <length> a: self.width * root.from;
+                property <length> e: self.width * root.until;
+                Rectangle {
+                    border-radius: 6px;
+                    clip: true;
+                    background: #1E2226;
+                    for f[i] in root.film: Image {
+                        x: i * parent.width / 10;
+                        width: parent.width / 10 + 1px;
+                        height: parent.height;
+                        source: f;
+                        image-fit: cover;
+                    }
+                    Rectangle { x: 0; width: bar.a; background: #000000A6; }
+                    Rectangle { x: bar.e; width: parent.width - bar.e; background: #000000A6; }
+                }
+                Rectangle { x: bar.a; width: max(24px, bar.e - bar.a); border-radius: 6px; border-width: 3px; border-color: #2F93C4; }
+                for right in [false, true]: Rectangle {
+                    x: right ? max(bar.a + 12px, bar.e - 12px) : bar.a;
+                    width: 12px;
+                    border-top-left-radius: right ? 0px : 6px;
+                    border-bottom-left-radius: right ? 0px : 6px;
+                    border-top-right-radius: right ? 6px : 0px;
+                    border-bottom-right-radius: right ? 6px : 0px;
+                    background: #2F93C4;
+                    Rectangle { width: 2px; height: 18px; border-radius: 1px; background: white; }
+                }
+                if root.position > root.from + 0.001 && root.position < root.until: Rectangle {
+                    x: clamp(parent.width * root.position - 1.5px, 0px, parent.width - 3px);
+                    y: -3px;
+                    width: 3px;
+                    height: parent.height + 6px;
+                    border-radius: 1.5px;
+                    background: white;
+                }
+                TouchArea {
+                    property <int> held;
+                    mouse-cursor: ew-resize;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            self.held = min(abs(self.mouse-x - bar.a - 6px), abs(self.mouse-x - bar.e + 6px)) > 16px ? 2
+                                : abs(self.mouse-x - bar.a - 6px) < abs(self.mouse-x - bar.e + 6px) ? 0 : 1;
+                            if (self.held == 2) { root.seek(clamp(self.mouse-x / self.width, 0, 1)); }
+                            keys.focus();
+                        }
+                        if (e.kind == PointerEventKind.up && self.held < 2) { root.cut-done(); }
+                    }
+                    moved => {
+                        if (self.held == 2) { root.seek(clamp(self.mouse-x / self.width, 0, 1)); }
+                        else { root.cut-moved(self.held, clamp(self.mouse-x / self.width, 0, 1)); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                y: 50px;
+                height: 18px;
+                alignment: center;
+                spacing: 5px;
+                Text { text: root.kept-text; color: white; font-size: T.small; }
+                if root.whole-text != "": Text { text: "of " + root.whole-text; color: #FFFFFFA0; font-size: T.small; }
+            }
+        }
+
+        // ---------------------------------------------------------------- the strip, the caption and Send
+        if root.tool == "": Flickable {
+            property <length> full: root.strip.length * 54px + 48px;
+            width: min(parent.width - 24px, self.full);
+            x: (parent.width - self.width) / 2;
+            y: parent.height - root.caption-h - 12px - 58px;
+            height: 48px;
+            content-width: self.full;
+            property <int> now: root.current;
+            changed now => { self.content-x = clamp(self.width / 2 - self.now * 54px - 24px, min(0px, self.width - self.full), 0px); }
+            for c[i] in root.strip: Rectangle {
+                x: i * 54px;
+                width: 48px;
+                height: 48px;
+                border-radius: 5px;
+                clip: true;
+                background: #1E2226;
+                opacity: i == root.current ? 1 : 0.65;
+                if c.has: Image { width: 100%; height: 100%; source: c.picture; image-fit: cover; }
+                if c.file: Glyph { data: G.file; size: 22px; colour: white; }
+                if i == root.current: Rectangle { border-radius: 5px; border-width: 2px; border-color: white; }
+                TouchArea { mouse-cursor: pointer; clicked => { if (i != root.current) { root.pick(i); } } }
+                if i == root.current && root.strip.length > 1: Rectangle {
+                    x: parent.width - 21px;
+                    y: 4px;
+                    width: 17px;
+                    height: 17px;
+                    border-radius: 8.5px;
+                    background: #000000B3;
+                    Glyph { data: G.close; size: 11px; colour: white; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.drop(i); } }
+                }
+            }
+            Rectangle {
+                x: root.strip.length * 54px;
+                width: 48px;
+                height: 48px;
+                border-radius: 5px;
+                background: plus.has-hover ? #2C3238 : #1E2226;
+                border-width: 1px;
+                border-color: #FFFFFF30;
+                Glyph { data: G.plus; size: 20px; colour: white; }
+                plus := TouchArea { mouse-cursor: pointer; clicked => { root.add(); } }
+            }
+        }
+        Rectangle {
+            visible: root.tool == "";
+            x: 14px;
+            y: parent.height - root.caption-h - 12px;
+            width: parent.width - 28px - 54px;
+            height: root.caption-h;
+            border-radius: 23px;
+            background: #1E2226;
+            border-width: 1px;
+            border-color: #FFFFFF30;
+            if words.text == "": Text { x: 18px; text: "Add a caption…"; color: #FFFFFF99; font-size: 14px; }
+            scroll := Flickable {
+                x: 18px;
+                y: 12px;
+                width: parent.width - 36px - (root.show-hd ? 52px : 0px);
+                height: parent.height - 24px;
+                content-height: max(self.height, words.preferred-height);
+                words := TextInput {
+                    width: parent.width;
+                    height: max(scroll.height, self.preferred-height);
+                    text <=> root.caption;
+                    enabled: root.tool == "";
+                    color: white;
+                    font-size: 14px;
+                    selection-background-color: #2F93C4A0;
+                    single-line: false;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    cursor-position-changed(p) => {
+                        if (p.y + scroll.content-y < 0) { scroll.content-y = -p.y; }
+                        if (p.y + 20px + scroll.content-y > scroll.height) { scroll.content-y = min(0px, scroll.height - p.y - 20px); }
+                    }
+                    key-pressed(e) => {
+                        if (e.text == Key.Return && !e.modifiers.shift) { root.send(); return accept; }
+                        if (e.text == Key.Escape) { root.leave(); return accept; }
+                        return reject;
+                    }
+                }
+            }
+            if root.show-hd: Rectangle {
+                x: parent.width - self.width - 9px;
+                y: parent.height - self.height - 10px;
+                width: 42px;
+                height: 25px;
+                border-radius: 12.5px;
+                background: root.hd ? white : transparent;
+                border-width: 1px;
+                border-color: root.hd ? white : #FFFFFF80;
+                Text { text: "HD"; color: root.hd ? #0A4A6B : white; font-size: 12.5px; font-weight: 600; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.hd = !root.hd; } }
+            }
+        }
+        if root.tool == "": Rectangle {
+            x: parent.width - 14px - 46px;
+            y: parent.height - 12px - 46px;
+            width: 46px;
+            height: 46px;
+            border-radius: 23px;
+            background: @linear-gradient(180deg, #D8F0FB 0%, #6FC3E8 100%);
+            border-width: 1px;
+            border-color: #8FD0EE;
+            Glyph { x: 13px; data: G.send; size: 22px; colour: #0A4A6B; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.send(); } }
+        }
+
+        if root.asking: Rectangle {
+            background: #00000099;
+            TouchArea { clicked => { root.asking = false; } }
+            DialogCard {
+                width: 320px;
+                height: self.min-height;
+                title: "Discard your changes?";
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PillButton { text: "Cancel"; clicked => { root.asking = false; } }
+                    PillButton { text: "Discard"; kind: PillKind.danger; clicked => { root.discard(); } }
+                }
+            }
+        }
+    }
+}

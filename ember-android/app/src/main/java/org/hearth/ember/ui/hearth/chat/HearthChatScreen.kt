@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContent
 import org.hearth.ember.ui.back
+import org.hearth.ember.ui.send.sendOutgoing
 import org.hearth.ember.ui.hearth.sky
 import org.hearth.ember.ui.hearth.hearthClick
 import android.content.ClipData
@@ -745,6 +746,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         MessageField(
                             tfv, { tfv = it; if (it.text != draft) draft = it.text }, box, enterSends, onSend = { send() }, focus = fieldFocus,
                             onFocused = { panel = false; attachOpen = false }, hint = if (editing != null) "Edit message" else "Message", short = short,
+                            onPicture = { uri -> scope.launch { keepPasted(context, uri)?.let { outgoing = listOf(it) } ?: run { notice = "That picture could not be pasted." } } },
                         )
                     }
                     val context2 = replyTo ?: editing
@@ -776,59 +778,24 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
 
     }
 
-    // Before pictures, videos or files go: a look, HD or standard, and a caption (it goes with the first).
+    // Before pictures, videos or files go: a look, the editor, HD or standard, and a caption (it goes with the first).
     outgoing?.let { list ->
-        val first = list.first()
-        val mime = remember(first) { context.contentResolver.getType(first).orEmpty() }
-        val visual = (mime.startsWith("image/") && mime != "image/gif") || mime.startsWith("video/")
-        var caption by remember(list) { mutableStateOf(attachCaption) }
-        var hd by remember(list) { mutableStateOf(attachHd) }
-        HearthDialog(
-            title = if (list.size == 1) "Send" else "Send ${list.size}", confirm = "Send",
-            onConfirm = {
-                val quality = if (!visual) null else if (hd) Quality.HD else Quality.Standard
-                val words = caption.trim()
-                attachCaption = ""
-                scope.launch {
-                    sending = true
-                    for ((i, uri) in list.withIndex()) {
-                        beginUpload()
-                        runCatching { app.repo.sendUri(roomId, uri, if (i == 0) words else "", quality, onProgress = onUpload) }
-                            .onSuccess { app.sounds.play(SoundPlayer.Kind.Out) }.onFailure { notice = it.message }
-                        endUpload()
-                    }
-                    sending = false
+        val font = org.hearth.ember.ui.send.wordsFont()
+        org.hearth.ember.ui.send.SendScreen(list, attachCaption, attachHd, onClose = { outgoing = null }, onSend = { items, words, hd ->
+            outgoing = null
+            attachCaption = ""
+            val quality = if (hd) Quality.HD else Quality.Standard
+            scope.launch {
+                sending = true
+                for ((i, item) in items.withIndex()) {
+                    beginUpload()
+                    runCatching { app.repo.sendOutgoing(context, roomId, item, if (i == 0) words else "", quality, font, onFullSize = { notice = "${item.name} could not be made smaller, so it was sent at full size." }, onProgress = onUpload) }
+                        .onSuccess { app.sounds.play(SoundPlayer.Kind.Out) }.onFailure { notice = it.message }
+                    endUpload()
                 }
-            },
-            onDismiss = { outgoing = null },
-        ) {
-            if (mime.startsWith("image/")) AsyncImage(model = first, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(10.dp)))
-            else if (mime.startsWith("video/")) {
-                val still by produceState<android.graphics.Bitmap?>(null, first) {
-                    value = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val r = android.media.MediaMetadataRetriever()
-                            try { r.setDataSource(context, first); r.getFrameAtTime(500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) } finally { r.release() }
-                        }.getOrNull()
-                    }
-                }
-                still?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(10.dp))) }
-            } else {
-                val name = remember(first) {
-                    runCatching {
-                        context.contentResolver.query(first, null, null, null, null)?.use { c ->
-                            if (c.moveToFirst()) c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { c.getString(it) } else null
-                        }
-                    }.getOrNull() ?: "File"
-                }
-                Text(name, style = H.bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                sending = false
             }
-            if (visual) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("HD", if (hd) ButtonKind.Primary else ButtonKind.Plain) { hd = true }
-                PillButton("Standard", if (hd) ButtonKind.Plain else ButtonKind.Primary) { hd = false }
-            }
-            HearthField(caption, { caption = it }, "Add a caption…")
-        }
+        })
     }
 
     if (moreMenu) HearthMenu(head?.title, listOfNotNull(
@@ -1260,14 +1227,16 @@ private fun rememberSpell(text: String): SpellState {
 @Composable
 private fun MessageField(
     tfv: TextFieldValue, onValue: (TextFieldValue) -> Unit, box: Modifier, enterSends: Boolean, onSend: () -> Unit,
-    focus: FocusRequester, onFocused: () -> Unit, hint: String, short: Boolean,
+    focus: FocusRequester, onFocused: () -> Unit, hint: String, short: Boolean, onPicture: (Uri) -> Unit,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val spell = LocalSpell.current
     val ignored = spell?.ignored.orEmpty()
     val errors = spell?.errors.orEmpty().filter { it.end <= tfv.text.length && tfv.text.substring(it.start, it.end).lowercase() !in ignored }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalClipboardManager provides remember(clipboard) { FormattedClipboard(clipboard) }) {
+    val latestPicture by androidx.compose.runtime.rememberUpdatedState(onPicture)
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalClipboardManager provides remember(clipboard) { FormattedClipboard(clipboard) { latestPicture(it) } }) {
+    TakesPictures(onPicture) {
     // The box around the field scrolls (finger, wheel, and along with the cursor), so the squiggles and the thumb move with the words.
     ScrollingField(if (short) 3 else 6, { layout?.caretOf(tfv) }) {
     BasicTextField(
@@ -1285,6 +1254,7 @@ private fun MessageField(
             }
         },
     )
+    }
     }
     }
 }

@@ -113,7 +113,7 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     } else {
         msgs
     };
-    crate::convo::wire_paste(&c);
+    crate::convo::wire_paste(&c, "demo");
     c.set_pinned_text("The usual place, 7pm".into());
     let (grid, w) = (std::cell::RefCell::new(crate::emoji::Grid::default()), c.as_weak());
     c.on_grid_moved(move |width, top, height| {

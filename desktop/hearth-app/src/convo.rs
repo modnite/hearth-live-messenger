@@ -314,7 +314,7 @@ impl Conv {
         on!(on_mention_picked, |c, app, i| c.mention_picked(&app, i));
         on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
-        wire_paste(&self.win);
+        wire_paste(&self.win, &self.room_id);
         on!(on_emoji_picked, |c, app, e, at| {
             let _ = &app;
             let mut text = c.win.get_draft().to_string();
@@ -996,32 +996,10 @@ impl Conv {
     }
 
     fn attach(self: &Rc<Self>, app: &Rc<App>, photos: bool) {
-        let Some(s) = app.session() else { return };
-        let room = self.room_id.clone();
+        let (room, to, hd) = (self.room_id.clone(), self.win.get_peer_name().to_string(), app.prefs.borrow().send_hd);
         tokio::spawn(async move {
-            let mut dialog = rfd::AsyncFileDialog::new().set_title(if photos { "Send photos and videos" } else { "Send a file" });
-            if photos {
-                dialog = dialog.add_filter("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v"]);
-            }
-            let Some(files) = dialog.pick_files().await else { return };
-            for f in files {
-                let path = f.path().to_path_buf();
-                let name = f.file_name();
-                let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-                let r = s.send_file(&room, path, &name, &mime, None).await;
-                if r.is_ok() {
-                    crate::sounds::play(crate::sounds::Kind::Out);
-                }
-                if let Err(e) = r {
-                    let msg = friendly(&e);
-                    ui(move |app| {
-                        if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                            c.win.set_notice(format!("{name} was not sent: {msg}").into());
-                        }
-                    });
-                    return;
-                }
-            }
+            let l = crate::send::choose(photos).await;
+            ui(move |_| crate::send::open(&room, &to, l, hd));
         });
     }
 
@@ -1757,8 +1735,17 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Pasting text copied from a page or a document keeps its formatting; false leaves the paste to the text field.
-pub fn wire_paste(win: &ConversationWindow) {
+/// Pasting text copied from a page or a document keeps its formatting, and a copied picture opens in the send window; false leaves the
+/// paste to the text field.
+pub fn wire_paste(win: &ConversationWindow, room: &str) {
+    let (w, id) = (win.as_weak(), room.to_string());
+    win.on_paste_picture(move || {
+        let (Some(win), Some(p)) = (w.upgrade(), crate::clipboard::picture()) else { return false };
+        let (room, to) = (id.clone(), win.get_peer_name().to_string());
+        // the window that opens takes the focus, so not while this key is still handled
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || crate::send::open(&room, &to, vec![crate::send::pasted(p)], crate::prefs::Prefs::load().send_hd));
+        true
+    });
     let w = win.as_weak();
     win.on_paste_formatted(move |from, to| {
         let (Some(win), Some(t)) = (w.upgrade(), crate::clipboard::formatted()) else { return false };

@@ -32,6 +32,9 @@ import kotlinx.coroutines.withContext
 /** How a picture or video is sent: Standard is smaller and sends faster, HD keeps much more detail. Neither is the untouched original. */
 enum class Quality { Standard, HD }
 
+/** The part of a video that is sent, in milliseconds, and whether its sound stays behind. */
+data class Clip(val from: Long, val to: Long, val mute: Boolean)
+
 /** What goes to the server. */
 class Prepared(val bytes: ByteArray, val name: String, val mime: String)
 
@@ -70,9 +73,9 @@ object MediaPlan {
  * smaller) is sent as it is.
  */
 class MediaCompressor(private val context: Context) {
-    suspend fun prepare(uri: Uri, name: String, mime: String, quality: Quality): Prepared? = when {
+    suspend fun prepare(uri: Uri, name: String, mime: String, quality: Quality, clip: Clip? = null): Prepared? = when {
         mime == "image/jpeg" || mime == "image/heic" || mime == "image/heif" || mime == "image/png" || mime == "image/webp" -> photo(uri, name, mime, quality)
-        mime.startsWith("video/") -> video(uri, name, mime, quality)
+        mime.startsWith("video/") -> video(uri, name, mime, quality, clip)
         else -> null
     }
 
@@ -130,14 +133,18 @@ class MediaCompressor(private val context: Context) {
     }
 
     @OptIn(UnstableApi::class)
-    private suspend fun video(uri: Uri, name: String, mime: String, q: Quality): Prepared? {
+    private suspend fun video(uri: Uri, name: String, mime: String, q: Quality, clip: Clip?): Prepared? {
         val size = shown(uri)
         val height = size?.let { MediaPlan.videoHeight(it, q) }
         val out = File(context.cacheDir, "send-" + System.nanoTime() + ".mp4")
         try {
             val effects = ArrayList<Effect>()
             if (height != null) effects.add(Presentation.createForHeight(height))
-            val edited = EditedMediaItem.Builder(MediaItem.fromUri(uri)).setEffects(Effects(emptyList(), effects)).build()
+            val edited = EditedMediaItem.Builder(
+                MediaItem.Builder().setUri(uri).apply {
+                    if (clip != null) setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.from).setEndPositionMs(clip.to).build())
+                }.build(),
+            ).setRemoveAudio(clip?.mute == true).setEffects(Effects(emptyList(), effects)).build()
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     val transformer = Transformer.Builder(context)
@@ -160,7 +167,8 @@ class MediaCompressor(private val context: Context) {
             }
             val original = withContext(Dispatchers.IO) { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L }
             // A video that comes out no smaller than it went in is sent as it was.
-            if (!out.exists() || out.length() == 0L || (original > 0 && out.length() >= original)) return null
+            if (!out.exists() || out.length() == 0L) throw java.io.IOException("The video came out empty.")
+            if (clip == null && original > 0 && out.length() >= original) return null
             val bytes = withContext(Dispatchers.IO) { out.readBytes() }
             return Prepared(bytes, name.substringBeforeLast('.', name) + ".mp4", "video/mp4")
         } finally {
