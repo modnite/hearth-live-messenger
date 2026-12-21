@@ -162,6 +162,27 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
             SettingItem { value: "Install 2.1.3".into(), ..it("action", "update", "Update available") },
             SettingItem { on: true, ..it("switch", "update-notify", "Tell me about updates") },
         ]
+    } else if page.starts_with("accent") {
+        // --demo-options=accent (picker open) / accent-row (just the swatches)
+        w.set_page(6);
+        let rgb = crate::app::picker_colour(20, 80);
+        let code = format!("#{rgb:06X}");
+        let (turn, scale) = crate::app::accent_tint(9, &code);
+        w.global::<crate::H>().set_hue_turn(turn);
+        w.global::<crate::H>().set_sat_scale(scale);
+        let c = slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+        w.set_custom_accent(c);
+        let full = crate::app::picker_colour(20, 100);
+        w.set_picker_full(slint::Color::from_rgb_u8((full >> 16) as u8, (full >> 8) as u8, full as u8));
+        w.set_picker_hue(20);
+        w.set_picker_strength(80);
+        w.set_picker_code(code.into());
+        w.set_picker_open(page == "accent");
+        let sw: Vec<slint::SharedString> = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite", "custom"].iter().map(|s| (*s).into()).collect();
+        vec![
+            SettingItem { options: slint::ModelRc::new(slint::VecModel::from(sw)), selected: 9, ..it("swatches", "accent", "Accent colour") },
+            SettingItem { on: true, ..it("switch", "doodles", "Doodles") },
+        ]
     } else {
         w.set_page(6);
         vec![

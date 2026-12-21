@@ -752,6 +752,10 @@ export component HearthSlider inherits Rectangle {
     in property <int> maximum: 100;
     in property <int> step: 5;
     in-out property <int> value: 0;
+    // the track's look: the accent fill over Sky3 by default; a picture track (the colour picker) has no fill
+    in property <brush> track: H.sky3;
+    in property <bool> filled: true;
+    in property <brush> knob: H.accent;
     callback moving(int);
     callback changed-to(int);
     property <float> frac: (root.value - root.minimum) / max(1, root.maximum - root.minimum);
@@ -767,8 +771,8 @@ export component HearthSlider inherits Rectangle {
         width: parent.width - 16px;
         height: 6px;
         border-radius: 3px;
-        background: H.sky3;
-        Rectangle { x: 0; width: parent.width * root.frac; border-radius: 3px; background: H.accent; }
+        background: root.track;
+        if root.filled: Rectangle { x: 0; width: parent.width * root.frac; border-radius: 3px; background: H.accent; }
     }
     Rectangle {
         x: 8px + (parent.width - 16px) * root.frac - self.width / 2;
@@ -776,7 +780,7 @@ export component HearthSlider inherits Rectangle {
         width: 16px;
         height: 16px;
         border-radius: 8px;
-        background: H.accent;
+        background: root.knob;
         border-width: 2px;
         border-color: H.menu;
         drop-shadow-blur: 3px;
