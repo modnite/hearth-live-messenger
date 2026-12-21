@@ -30,15 +30,21 @@ class BackupService(private val app: EmberApp, private val context: Context) {
 
     private val favouriteLimit = 6L * 1024 * 1024
 
-    private fun content(): String = buildJsonObject {
-        put("createdWith", "Ember")
+    val sync by lazy { BackupSync(app, this) }
+
+    /** What this phone puts in a backup, over [base]: the parts of the shared backup that belong to the other clients are passed on untouched. */
+    internal fun content(base: JsonObject = JsonObject(emptyMap())): JsonObject = JsonObject(base + buildJsonObject {
+        put("createdWith", base["createdWith"] ?: JsonPrimitive("Ember"))
         put("server", app.store.server)
         put("userId", app.store.userId)
-        put("e2eeSecret", app.store.e2eeSecret)
+        // Kept from the device that wrote it first: any one device's opens the chats, and swapping it every time would make each device's
+        // backup look changed to the next.
+        put("e2eeSecret", base["e2eeSecret"]?.takeIf { it.jsonPrimitive.content.isNotEmpty() } ?: JsonPrimitive(app.store.e2eeSecret))
+        put("e2eeKeys", JsonObject((base["e2eeKeys"] as? JsonObject).orEmpty() + app.e2ee.exportKeys().mapValues { JsonPrimitive(it.value) }))
         put("settings", app.prefs.dump())
         put("stickers", favourites(app.stickers))
         put("gifs", favourites(app.gifs))
-    }.toString()
+    })
 
     private fun favourites(store: Favourites): JsonArray {
         var total = 0L
@@ -51,7 +57,7 @@ class BackupService(private val app: EmberApp, private val context: Context) {
         }
     }
 
-    fun make(key: BackupKey): ByteArray = BackupFormat.sealKeyed(content(), key.bytes, key.id, envelopeFor(key))
+    fun make(key: BackupKey, base: JsonObject = JsonObject(emptyMap())): ByteArray = BackupFormat.sealKeyed(content(base).toString(), key.bytes, key.id, envelopeFor(key))
 
     /** The password envelope goes into a backup only when the key being used is the one it holds. */
     private fun envelopeFor(key: BackupKey): JsonObject? = settings.envelope?.takeIf { settings.localKey()?.id == key.id }
@@ -93,11 +99,8 @@ class BackupService(private val app: EmberApp, private val context: Context) {
 
     private var activeJob: kotlinx.coroutines.Job? = null
 
-    /** The password just typed at a fresh install's first sign-in, while the offer to restore a backup is waiting to be shown (null otherwise). */
+    /** The password just typed, while the screen that asks for an earlier one is up: this account's backup is not under the one typed (null otherwise). */
     val firstLoginOffer = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-
-    /** Called after someone signs in to an existing account: on the first sign-in of this install, offer to restore a backup. */
-    fun offerRestoreAfterSignIn(password: String) { if (!app.store.restoreOffered) firstLoginOffer.value = password }
 
     /** Stop the backup that is running (a restore cannot be stopped half way). */
     fun cancel() { activeJob?.cancel() }
@@ -118,19 +121,27 @@ class BackupService(private val app: EmberApp, private val context: Context) {
             }
         }
         val secret = data["e2eeSecret"]?.jsonPrimitive?.content.orEmpty()
-        if (secret.isNotEmpty()) app.store.e2eeSecret = secret
-        (data["settings"] as? JsonObject)?.let { app.prefs.restore(it) }
-        var kept = 0
-        for ((key, store) in listOf("stickers" to app.stickers, "gifs" to app.gifs)) (data[key] as? JsonArray)?.forEach {
-            runCatching { store.add(Base64.decode(it.jsonPrimitive.content, Base64.NO_WRAP)); kept++ }
-        }
-        app.notifier.createChannels()
-        runCatching { app.e2ee.init(false) }
+        putBack(data, settingsToo = true)
+        val kept = (data["stickers"] as? JsonArray).orEmpty().size + (data["gifs"] as? JsonArray).orEmpty().size
         return buildString {
             append(if (secret.isNotEmpty()) "Restored your encryption key and settings" else "Restored your settings")
             if (kept == 1) append(" and 1 sticker or GIF") else if (kept > 1) append(" and $kept stickers and GIFs")
             append(".")
         }
+    }
+
+    /** The keys that open the encrypted chats, files and voice notes, and with [settingsToo] the settings, stickers and GIFs. */
+    internal suspend fun putBack(data: JsonObject, settingsToo: Boolean) {
+        val secret = data["e2eeSecret"]?.jsonPrimitive?.content.orEmpty()
+        val keys = (data["e2eeKeys"] as? JsonObject).orEmpty().mapValues { it.value.jsonPrimitive.content }
+        // Not signed in: nothing can be asked of the server yet, so the old private key itself is kept and the next sign-in finds the keys with it.
+        if (app.store.signedIn) app.e2ee.restore(secret, keys) else if (secret.isNotEmpty()) app.store.e2eeSecret = secret
+        if (!settingsToo) return
+        (data["settings"] as? JsonObject)?.let { app.prefs.restore(it) }
+        for ((key, store) in listOf("stickers" to app.stickers, "gifs" to app.gifs)) (data[key] as? JsonArray)?.forEach {
+            runCatching { store.add(Base64.decode(it.jsonPrimitive.content, Base64.NO_WRAP)) }
+        }
+        app.notifier.createChannels()
     }
 
     fun readUri(uri: Uri): ByteArray = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw BackupException("Could not read that file.")
@@ -165,7 +176,7 @@ class BackupService(private val app: EmberApp, private val context: Context) {
         try {
             val key = key()
             progress("Preparing\u2026")
-            val core = File(dir, BackupNames.core(now)).also { it.writeBytes(make(key)) }
+            val core = File(dir, BackupNames.core(now)).also { it.writeBytes(make(key, sync.othersPart())) }
             // The archive (the chats as text) is made again only when a chat has something new since the last complete one (or a week went by),
             // or a place has not had a good backup yet.
             val stamp = archiveStamp()
@@ -259,7 +270,10 @@ class BackupService(private val app: EmberApp, private val context: Context) {
 
     /** The backups found in a destination, newest first. */
     suspend fun backupsIn(d: Destination): List<RemoteEntry> = withContext(Dispatchers.IO) {
-        target(d).list().filter { BackupNames.isCore(it.name) }.sortedByDescending { it.name }
+        // On the server by its own clock: several devices write there, and the names carry each one's local time.
+        target(d).list().filter { BackupNames.isCore(it.name) }.let { all ->
+            if (d.kind == Destination.KIND_SERVER) all.sortedByDescending { it.modified } else all.sortedByDescending { it.name }
+        }
     }
 
     suspend fun restoreFrom(d: Destination, name: String, passphrase: String?, password: String? = null): String {

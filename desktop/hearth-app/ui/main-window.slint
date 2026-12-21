@@ -50,6 +50,7 @@ export global MainState {
     in-out property <string> dialog-body;
     in-out property <string> dialog-hint;          // field label; empty = no field
     in-out property <string> dialog-text;
+    in-out property <bool> dialog-secret: false;   // the field holds a password
     in-out property <string> dialog-hint2;         // second field (new group)
     in-out property <string> dialog-text2;
     in-out property <string> dialog-confirm: "OK";
@@ -58,8 +59,10 @@ export global MainState {
     in-out property <bool> dialog-danger: false;
     in-out property <bool> dialog-busy: false;
     in-out property <string> dialog-error;
+    in-out property <string> dialog-working;      // what the popup is doing, over a sliding bar
     in-out property <[CheckRow]> dialog-checks;
     callback dialog-done(string);   // key
+    callback dialog-cancelled(string);   // key; the cancel button itself, not Escape or a click outside
     callback dialog-check(int, bool);
     in-out property <bool> signed-in: false;
     in-out property <bool> signing-in: false;
@@ -80,6 +83,7 @@ export global MainState {
     in-out property <string> notice-action;
     in-out property <string> footer: "Connected";
     in-out property <string> footer-status: "online";
+    in-out property <int> restore-state: 0;       // the line under the list: 0 the connection, 1 restoring the backup, 2 that failed
     in-out property <string> search;
     in-out property <int> tab: 0;             // 0 Chats, 1 Contacts
     in-out property <bool> show-archived: false;
@@ -105,6 +109,7 @@ export global MainState {
     callback sign-out();
     callback quit();
     callback footer-clicked();
+    callback restore-again();
     callback accept-request(int);
     callback ignore-request(int);
     public pure function status-label(s: string) -> string {
@@ -682,7 +687,29 @@ export component MainWindow inherits Window {
             height: 26px;
             background: T.nav;
             Rectangle { y: 0; height: 1px; background: H.line; }
-            HorizontalLayout {
+            if MainState.restore-state == 1: HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 9px;
+                Text { text: "Restoring your backup"; font-size: T.tiny; color: H.text-soft; vertical-alignment: center; }
+                VerticalLayout { alignment: center; horizontal-stretch: 1; HearthProgress { } }
+            }
+            if MainState.restore-state == 2: HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 7px;
+                VerticalLayout { alignment: center; PresenceSquare { size: 9px; status: "busy"; } }
+                Text { text: "Couldn't restore your backup"; font-size: T.tiny; color: H.danger; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Text {
+                    text: "Try again";
+                    font-size: T.tiny;
+                    font-weight: 600;
+                    color: H.link;
+                    vertical-alignment: center;
+                    TouchArea { mouse-cursor: pointer; clicked => { MainState.restore-again(); } }
+                }
+            }
+            if MainState.restore-state == 0: HorizontalLayout {
                 padding-left: 10px;
                 spacing: 7px;
                 VerticalLayout { alignment: center; PresenceSquare { size: 9px; status: MainState.footer-status; } }
@@ -797,6 +824,7 @@ export component MainWindow inherits Window {
             if MainState.dialog-progress > -1.5: HearthProgress { progress: MainState.dialog-progress; }
             if MainState.dialog-hint != "": f1 := HearthField {
                 hint: MainState.dialog-hint;
+                password: MainState.dialog-secret;
                 text <=> MainState.dialog-text;
                 enabled: !MainState.dialog-busy;
                 init => { self.focus-input(); }
@@ -821,14 +849,19 @@ export component MainWindow inherits Window {
                 }
             }
             if MainState.dialog-error != "": Text { text: MainState.dialog-error; color: H.danger; font-size: T.small; wrap: word-wrap; }
+            if MainState.dialog-working != "": VerticalLayout {
+                spacing: 6px;
+                Text { text: MainState.dialog-working; color: H.text; }
+                HearthProgress { }
+            }
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                if MainState.dialog-busy: VerticalLayout { alignment: center; HearthSpinner { size: 18px; } }
+                if MainState.dialog-busy && MainState.dialog-working == "": VerticalLayout { alignment: center; HearthSpinner { size: 18px; } }
                 if MainState.dialog-confirm != "": PillButton {
                     text: MainState.dialog-cancel;
                     enabled: !MainState.dialog-busy;
-                    clicked => { MainState.dialog-open = false; }
+                    clicked => { MainState.dialog-open = false; MainState.dialog-cancelled(MainState.dialog-key); }
                 }
                 if MainState.dialog-progress < -1.5: PillButton {
                     text: MainState.dialog-confirm == "" ? "Close" : MainState.dialog-confirm;

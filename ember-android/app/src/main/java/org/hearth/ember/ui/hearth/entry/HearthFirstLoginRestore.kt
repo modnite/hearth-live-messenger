@@ -29,9 +29,9 @@ import org.hearth.ember.ui.hearth.MenuItem
 import org.hearth.ember.ui.settings.REMOTE_KINDS
 
 /**
- * The first sign-in on a fresh install, drawn with RestoreView. Same logic as the old FirstLoginRestore: look for this account's backup on the
- * server and offer it; or pick another place (a file, a folder or cloud drive, WebDAV or Nextcloud, S3, FTP, SFTP). The password just typed
- * opens a backup sealed under it; an older backup sealed with a passphrase asks for that instead. Asked once per install.
+ * Signing in found a backup that the password just typed does not open (it was reset, or the backup is an old one under a passphrase). A backup
+ * that does open is put back by BackupSync without this screen. Asks for the earlier password, offers another place (a file, a folder or cloud
+ * drive, WebDAV or Nextcloud, S3, FTP, SFTP), or starts fresh.
  */
 @Composable
 fun HearthFirstLoginRestore(password: String, onClose: () -> Unit) {
@@ -42,13 +42,13 @@ fun HearthFirstLoginRestore(password: String, onClose: () -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     var form by remember { mutableStateOf<String?>(null) }
     var usePassphrase by remember { mutableStateOf(false) }
-    var secret by remember { mutableStateOf(password) }
+    var secret by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val serverPlace = remember { Destination("server", Destination.KIND_SERVER, app.store.server.removePrefix("https://").removePrefix("http://"), app.store.server) }
 
     fun say(text: String) = Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
-    fun finish() { app.store.restoreOffered = true; app.backup.firstLoginOffer.value = null; onClose() }
+    fun finish(fresh: Boolean) { app.store.restoreOffered = true; app.backup.firstLoginOffer.value = null; app.backup.sync.settled(password, fresh); onClose() }
     // The account password opens a backup sealed under it; a passphrase opens an older one.
     fun accountPassword() = if (usePassphrase) password else secret.ifEmpty { password }
     fun passphrase() = if (usePassphrase) secret.takeIf { it.isNotEmpty() } else null
@@ -66,7 +66,7 @@ fun HearthFirstLoginRestore(password: String, onClose: () -> Unit) {
             runCatching {
                 val e = entry ?: app.backup.backupsIn(dest).firstOrNull() ?: throw BackupException("No backup found in ${dest.label}.")
                 app.backup.restoreFrom(dest, e.name, pass, pw)
-            }.onSuccess { say(it); finish() }.onFailure { failed(it, "Something went wrong.") }
+            }.onSuccess { say(it); finish(fresh = false) }.onFailure { failed(it, "Something went wrong.") }
             busy = false
         }
     }
@@ -89,7 +89,7 @@ fun HearthFirstLoginRestore(password: String, onClose: () -> Unit) {
             runCatching {
                 val bytes = withContext(Dispatchers.IO) { app.backup.readUri(uri) }
                 app.backup.apply(bytes, pass, pw)
-            }.onSuccess { say(it); finish() }.onFailure { failed(it, "Could not read that file.") }
+            }.onSuccess { say(it); finish(fresh = false) }.onFailure { failed(it, "Could not read that file.") }
             busy = false
         }
     }
@@ -106,7 +106,8 @@ fun HearthFirstLoginRestore(password: String, onClose: () -> Unit) {
         return
     }
 
-    BackHandler { finish() }
+    // Going back leaves things as they are: the next sign-in with a password asks again.
+    BackHandler { app.backup.firstLoginOffer.value = null; onClose() }
     if (checking || found == null && !choosing) return
     val when_ = found?.second?.modified?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
     val size = found?.second?.size?.takeIf { it > 0 }?.let { " \u00B7 " + android.text.format.Formatter.formatShortFileSize(context, it) } ?: ""
@@ -125,11 +126,11 @@ fun HearthFirstLoginRestore(password: String, onClose: () -> Unit) {
             busy = busy || checking,
             error = error,
         ),
-        onUseAccountPassword = { if (usePassphrase) { usePassphrase = false; secret = password } },
+        onUseAccountPassword = { if (usePassphrase) { usePassphrase = false; secret = "" } },
         onUsePassphrase = { if (!usePassphrase) { usePassphrase = true; secret = "" } },
         onSecret = { secret = it },
         onRestore = { val f = found; if (f != null) restore(f.first, f.second) else choosing = true },
-        onSkip = { finish() },
+        onSkip = { finish(fresh = true) },
         onOtherSource = if (found != null) ({ choosing = true }) else null,
         footer = { org.hearth.ember.ui.settings.ActivityLine() },
     )

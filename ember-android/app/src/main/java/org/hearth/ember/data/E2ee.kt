@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -28,6 +31,9 @@ data class DeviceDto(val id: String, val userId: String = "", val displayName: S
 data class DevicesResponse(val devices: List<DeviceDto> = emptyList())
 
 @Serializable
+data class WrapsResponse(val wraps: List<WrapDto> = emptyList())
+
+@Serializable
 data class FileEnvelope(val v: Int = 2, val kid: String = "", val n: String = "", val mime: String? = null)
 
 /**
@@ -45,7 +51,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision.asStateFlow()
 
-    private val keys = HashMap<String, ByteArray>() // key id -> group key
+    private val keys = java.util.concurrent.ConcurrentHashMap<String, ByteArray>() // key id -> group key
     private var latest: String? = null
     val latestKeyId: String? get() = latest
 
@@ -81,13 +87,18 @@ class E2ee(private val store: SessionStore, private val api: Api) {
         return WrapDto(eph = b64(X25519.publicFromPrivate(eph)), n = b64(nonce), ct = b64(ct))
     }
 
-    private fun unwrap(w: WrapDto): ByteArray? = runCatching {
-        val shared = X25519.computeSharedSecret(secret(), ub64(w.eph))
+    private fun unwrap(w: WrapDto, secret: ByteArray = secret()): ByteArray? = runCatching {
+        val shared = X25519.computeSharedSecret(secret, ub64(w.eph))
         open(hkdf(shared, "hearth:wrap"), ub64(w.n), ub64(w.ct))
     }.getOrNull()
 
     /** Tell the server about this phone and learn which group keys it can open. Safe to call often. */
-    suspend fun init(createIfMissing: Boolean = false) {
+    suspend fun init(createIfMissing: Boolean = false) = withContext(Dispatchers.Default) { gate.withLock { initLocked(createIfMissing) } }
+
+    /** One at a time: starting up and restoring a backup both read and add keys. Never held while waiting for the main thread. */
+    private val gate = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun initLocked(createIfMissing: Boolean) {
         val reg = api.e2eeRegister(store.deviceId, b64(publicKey()))
         var added = false
         for (w in reg.wraps) {
@@ -96,6 +107,9 @@ class E2ee(private val store: SessionStore, private val api: Api) {
             latest = w.keyId
             added = true
         }
+        // A phone whose private key came out of an older backup: the server keeps its keys under the id of the device that made the backup, so
+        // they are read from there and handed to this one. Without this such a phone was locked out of the encrypted chats for good.
+        if (!added && keys.isEmpty() && reg.hasGroupKey) added = keep(keysBehind(secret())) > 0
         if (!added && createIfMissing && !reg.hasGroupKey) {
             val group = ByteArray(32).also { random.nextBytes(it) }
             val kid = keyId(group)
@@ -112,6 +126,50 @@ class E2ee(private val store: SessionStore, private val api: Api) {
         if (keys.isNotEmpty()) approveOthers()
         _revision.value++
     }
+
+    /** The group keys the server holds for whichever of this person's devices has (or had) this private key. */
+    private suspend fun keysBehind(secret: ByteArray): Map<String, ByteArray> {
+        val public = runCatching { X25519.publicFromPrivate(secret) }.getOrNull() ?: return emptyMap()
+        val found = LinkedHashMap<String, ByteArray>()
+        for (d in runCatching { api.e2eeDevices() }.getOrDefault(emptyList())) {
+            if (runCatching { ub64(d.publicKey).contentEquals(public) }.getOrDefault(false).not()) continue
+            for (w in runCatching { api.e2eeWraps(d.id) }.getOrDefault(emptyList())) unwrap(w, secret)?.let { found[w.keyId] = it }
+        }
+        return found
+    }
+
+    /** Take these group keys and have the server keep them for this phone too, so they are still here after a restart. Returns how many. */
+    private suspend fun keep(found: Map<String, ByteArray>): Int {
+        var taken = 0
+        for ((kid, group) in found) {
+            // The id is made from the key, so a damaged or mislabelled one is noticed.
+            if (keys.containsKey(kid) || keyId(group) != kid) continue
+            if (runCatching { api.e2eeWrap(store.deviceId, store.deviceId, kid, wrap(publicKey(), group)) }.isFailure) continue
+            keys[kid] = group
+            if (latest == null) latest = kid
+            taken++
+        }
+        return taken
+    }
+
+    /** The group keys this phone holds, for a backup: key id to base64. */
+    fun exportKeys(): Map<String, String> = keys.toSortedMap().mapValues { b64(it.value) }
+
+    /**
+     * Open the encrypted chats with what a backup holds: its group keys, and for older backups the private key of the device that made it. This
+     * phone keeps its own private key: taking over the other one's would leave it unable to read what the server holds for it.
+     */
+    suspend fun restore(oldSecret: String?, saved: Map<String, String>) = withContext(Dispatchers.Default) { gate.withLock {
+        initLocked(false) // registers this phone first, so the server knows who the keys are for
+        val found = LinkedHashMap<String, ByteArray>()
+        for ((kid, key) in saved) runCatching { ub64(key) }.getOrNull()?.takeIf { it.size == 32 }?.let { found[kid] = it }
+        if (!oldSecret.isNullOrEmpty()) runCatching { ub64(oldSecret) }.getOrNull()?.let { found.putAll(keysBehind(it)) }
+        if (keep(found) > 0) {
+            _status.value = E2eeStatus.Ready
+            approveOthers()
+            _revision.value++
+        }
+    } }
 
     /** Hand the key to any of this person's other devices that does not have it yet (a new phone being let in). */
     private suspend fun approveOthers() {

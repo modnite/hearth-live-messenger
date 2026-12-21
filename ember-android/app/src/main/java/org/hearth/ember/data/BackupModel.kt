@@ -183,10 +183,35 @@ class BackupSettings(context: Context) {
     val envelope: JsonObject?
         get() = prefs.getString("envelope", null)?.let { runCatching { EmberJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
 
-    fun setLocal(key: BackupKey, envelope: JsonObject) {
-        prefs.edit().putString("localKey", java.util.Base64.getEncoder().encodeToString(key.bytes)).putString("envelope", envelope.toString()).apply()
+    /** [isNew]: this envelope was made here (a password typed or changed) and is not in the server's copy yet. */
+    fun setLocal(key: BackupKey, envelope: JsonObject, isNew: Boolean = true) {
+        prefs.edit().putBoolean("envelopeIsNew", isNew).putString("localKey", java.util.Base64.getEncoder().encodeToString(key.bytes)).putString("envelope", envelope.toString()).apply()
         changed()
     }
+
+    var envelopeIsNew: Boolean
+        get() = prefs.getBoolean("envelopeIsNew", false)
+        set(v) { prefs.edit().putBoolean("envelopeIsNew", v).apply() }
+
+    /** Whose key [localKey] is; another person signing in on this phone gets their own. */
+    var localOwner: String
+        get() = prefs.getString("localOwner", "") ?: ""
+        set(v) { prefs.edit().putString("localOwner", v).apply() }
+
+    fun forgetLocal() { prefs.edit().remove("localKey").remove("envelope").remove("envelopeIsNew").apply(); changed() }
+
+    /** "Keep in sync with my other devices": the backup on the Hearth server that every client shares (see BackupSync). */
+    var syncOn: Boolean
+        get() = prefs.getBoolean("syncOn", true)
+        set(v) { prefs.edit().putBoolean("syncOn", v).apply(); changed() }
+
+    /** When the shared backup was last known to be up to date, and for whom. */
+    fun syncAt(userId: String): Long = prefs.getLong("syncAt:$userId", 0L)
+    fun setSyncAt(userId: String, at: Long) { prefs.edit().putLong("syncAt:$userId", at).apply() }
+
+    /** Whether this person's settings are already on this phone, so signing in again does not put older ones back. */
+    fun settingsHere(userId: String): Boolean = prefs.getBoolean("settingsHere:$userId", false)
+    fun noteSettingsHere(userId: String) { prefs.edit().putBoolean("settingsHere:$userId", true).apply() }
 
     /** The account's backup key, as last fetched from the server, with who it belongs to ("server|user"), so a backup can run without the server. */
     fun cachedKey(owner: String): BackupKey? {
