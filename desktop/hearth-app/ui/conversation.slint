@@ -27,6 +27,17 @@ export struct Attachment {
     frame-ms: int,
 }
 
+// A piece of a formatted message (hearth-core format.rs)
+export struct MsgBlock {
+    kind: int,          // 0 text, 1..3 heading, 4 list line, 5 quote, 6 code, 7 line across
+    marker: string,     // "•" or "1."
+    level: int,
+    gap: bool,          // an empty line stood before it
+    rich: styled-text,
+    code: string,
+    mono: string,       // the font for code
+}
+
 export struct Msg {
     id: string,
     kind: string,       // msg, system, day
@@ -46,8 +57,8 @@ export struct Msg {
     deleted: bool,      // "This message was deleted." stays in place (Android)
     ticks: string,      // my messages: "✓" sent, "✓✓" read
     jump: bool,         // scroll this row into view (Show original, pinned Show, search hit)
-    has-link: bool,     // the body holds a web link: shown as rich text with clickable links
-    rich: styled-text,
+    formatted: bool,    // the body has links, names or formatting: drawn from its blocks
+    blocks: [MsgBlock],
 }
 
 export struct Member { id: string, name: string, status: string, letter: string, fill: color, picture: image, has-picture: bool, role: string }
@@ -75,6 +86,44 @@ component ReactionChip inherits Rectangle {
     TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+component BlockView inherits VerticalLayout {
+    in property <MsgBlock> b;
+    in property <bool> first;
+    in property <color> ink;
+    in property <color> link;
+    callback open-link(string);
+    padding-top: first ? 0 : b.gap ? 8px : b.kind >= 1 && b.kind <= 3 ? 6px : 2px;
+    if b.kind < 6: HorizontalLayout {
+        padding-left: b.kind == 4 ? b.level * 14px : 0;
+        spacing: b.kind == 5 ? 8px : 6px;
+        if b.kind == 5: Rectangle { width: 3px; background: H.reply-bar; }
+        if b.kind == 4: Text { text: b.marker; font-size: 13px; color: root.ink; min-width: 10px; horizontal-stretch: 0; vertical-alignment: top; }
+        StyledText {
+            horizontal-stretch: 1;
+            text: b.rich;
+            default-font-size: b.kind == 1 ? 17px : b.kind == 2 ? 15.5px : b.kind == 3 ? 14.5px : 13px;
+            default-color: root.ink;
+            link-color: root.link;
+            link-clicked(u) => { root.open-link(u); }
+        }
+    }
+    if b.kind == 6: Rectangle {
+        border-radius: 7px;
+        background: root.ink.with-alpha(0.08);
+        VerticalLayout {
+            padding: 7px;
+            padding-left: 9px;
+            padding-right: 9px;
+            Text { text: b.code; font-family: b.mono; font-size: 11.5px; color: root.ink; wrap: word-wrap; }
+        }
+    }
+    if b.kind == 7: VerticalLayout {
+        padding-top: 5px;
+        padding-bottom: 5px;
+        Rectangle { height: 1px; min-width: 60px; background: root.ink.with-alpha(0.25); }
+    }
+}
+
 component Bubble inherits Rectangle {
     in property <Msg> m;
     in property <length> max-w;
@@ -84,7 +133,7 @@ component Bubble inherits Rectangle {
     callback open-link(string);
     property <length> pad-x: 13px;
     property <bool> has-meta: m.own || m.edited || m.pinned;
-    width: min(max-w, max(body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width, meta.preferred-width + 10px) + 2 * pad-x);
+    width: min(max-w, max(m.formatted ? fmt.preferred-width : body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width, meta.preferred-width + 10px) + 2 * pad-x);
     height: lay.preferred-height;
     border-width: m.highlight ? 2px : 1px;
     border-color: m.highlight ? H.accent : m.own ? H.out-line : H.in-line;
@@ -124,9 +173,10 @@ component Bubble inherits Rectangle {
         }
         quote := Text { visible: false; height: 0; text: m.reply; font-size: T.small; }
         body := Text {
-            text: m.body;
+            text: m.formatted ? "" : m.body;
+            height: m.formatted ? fmt.preferred-height : self.preferred-height;
             font-size: 13px;
-            color: m.has-link ? transparent : (m.own ? H.out-text : H.text).with-alpha(m.deleted ? 0.6 : 1);
+            color: (m.own ? H.out-text : H.text).with-alpha(m.deleted ? 0.6 : 1);
             wrap: word-wrap;
         }
         // pin, "edited", and on my messages the time with ✓ sent / ✓✓ read (Android's bubble meta)
@@ -153,17 +203,19 @@ component Bubble inherits Rectangle {
             }
         }
     }
-    // links in the text open in the browser; the rest of the bubble still picks the message
-    if m.has-link: StyledText {
+    // above the touch area so links open; the rest of the bubble still picks the message
+    fmt := VerticalLayout {
         x: lay.x + body.x;
         y: lay.y + body.y;
-        width: body.width;
+        width: root.width - 2 * pad-x;
         height: body.height;
-        text: m.rich;
-        default-font-size: 13px;
-        default-color: m.own ? H.out-text : H.text;
-        link-color: m.own ? H.out-text : H.link;
-        link-clicked(u) => { root.open-link(u); }
+        for b[i] in m.blocks: BlockView {
+            b: b;
+            first: i == 0;
+            ink: m.own ? H.out-text : H.text;
+            link: m.own ? H.out-text : H.link;
+            open-link(u) => { root.open-link(u); }
+        }
     }
 }
 
@@ -467,6 +519,7 @@ export component ConversationWindow inherits Window {
     in-out property <[Member]> mention-options;
     in-out property <int> mention-index: 0;
     callback composer-edited(string, int);
+    callback paste-formatted(int, int) -> bool;
     callback mention-picked(int);
     public function set-caret(at: int) { composer.set-selection-offsets(at, at); composer.focus(); }
     callback call();
@@ -939,39 +992,60 @@ export component ConversationWindow inherits Window {
                         visible: !root.recording;
                         cut => { composer.cut(); }
                         copy => { composer.copy(); }
-                        paste => { composer.paste(); composer.focus(); }
+                        paste => { box.paste(); composer.focus(); }
                         select-all => { composer.select-all(); composer.focus(); }
                     }
-                    composer := TextInput {
+                    // long text scrolls: wheel, the thumb, and always along with the caret
+                    box := HScroll {
                         x: 48px;
                         y: 11px;
                         width: parent.width - 48px - (parent.nudge-shown ? 136px : 96px);
                         height: parent.height - 22px;
                         visible: !root.recording;
-                        font-size: T.body + 1px;
-                        color: H.text;
-                        wrap: word-wrap;
-                        single-line: false;
-                        vertical-alignment: center;
-                        selection-background-color: T.selection;
-                        edited => { root.typing(); root.composer-edited(self.text, self.cursor-position-byte-offset); }
-                        key-pressed(e) => {
-                            if (root.mention-options.length > 0) {
-                                if (e.text == Key.UpArrow) { root.mention-index = Math.max(0, root.mention-index - 1); return accept; }
-                                if (e.text == Key.DownArrow) { root.mention-index = Math.min(root.mention-options.length - 1, root.mention-index + 1); return accept; }
-                                if (e.text == Key.Tab || (e.text == Key.Return && !e.modifiers.shift)) { root.mention-picked(root.mention-index); return accept; }
-                                if (e.text == Key.Escape) { root.mention-options = []; return accept; }
+                        drag: false;
+                        content-height: composer.preferred-height;
+                        property <length> caret-y;
+                        // copied web text keeps its bullets, bold and links
+                        function paste() {
+                            if (!root.paste-formatted(min(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset), max(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset))) { composer.paste(); }
+                        }
+                        function show-caret(y: length) {
+                            self.caret-y = y;
+                            if (y + self.viewport-y < 0) { self.viewport-y = -y; }
+                            if (y + 20px + self.viewport-y > self.height) { self.viewport-y = max(min(0px, self.height - self.content-height), self.height - y - 20px); }
+                        }
+                        // text removed, or a paste laid out after the caret moved
+                        changed content-height => { self.viewport-y = min(0px, max(self.viewport-y, self.height - self.content-height)); self.show-caret(self.caret-y); }
+                        composer := TextInput {
+                            width: parent.width;
+                            height: max(box.height, self.preferred-height);
+                            cursor-position-changed(p) => { box.show-caret(p.y); }
+                            font-size: T.body + 1px;
+                            color: H.text;
+                            wrap: word-wrap;
+                            single-line: false;
+                            vertical-alignment: center;
+                            selection-background-color: T.selection;
+                            edited => { root.typing(); root.composer-edited(self.text, self.cursor-position-byte-offset); }
+                            key-pressed(e) => {
+                                if (root.mention-options.length > 0) {
+                                    if (e.text == Key.UpArrow) { root.mention-index = Math.max(0, root.mention-index - 1); return accept; }
+                                    if (e.text == Key.DownArrow) { root.mention-index = Math.min(root.mention-options.length - 1, root.mention-index + 1); return accept; }
+                                    if (e.text == Key.Tab || (e.text == Key.Return && !e.modifiers.shift)) { root.mention-picked(root.mention-index); return accept; }
+                                    if (e.text == Key.Escape) { root.mention-options = []; return accept; }
+                                }
+                                if (e.text == "v" && e.modifiers.control && !e.modifiers.alt) { box.paste(); return accept; }
+                                if (e.text == Key.Return && !e.modifiers.shift) {
+                                    if (self.text != "") { root.send(self.text); }
+                                    return accept;
+                                }
+                                if (e.text == Key.Escape) {
+                                    if (root.picked-count > 0 || root.menu-index >= 0) { root.clear-picks(); root.menu-index = -1; return accept; }
+                                    if (root.drawer != 0) { root.drawer = 0; root.react-index = -1; return accept; }
+                                    if (root.reply-line != "") { root.cancel-reply(); return accept; }
+                                }
+                                reject
                             }
-                            if (e.text == Key.Return && !e.modifiers.shift) {
-                                if (self.text != "") { root.send(self.text); }
-                                return accept;
-                            }
-                            if (e.text == Key.Escape) {
-                                if (root.picked-count > 0 || root.menu-index >= 0) { root.clear-picks(); root.menu-index = -1; return accept; }
-                                if (root.drawer != 0) { root.drawer = 0; root.react-index = -1; return accept; }
-                                if (root.reply-line != "") { root.cancel-reply(); return accept; }
-                            }
-                            reject
                         }
                     }
                     // paperclip

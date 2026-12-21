@@ -170,7 +170,7 @@ class Notifier(private val context: Context) {
         val who = Person.Builder().setName(payload.title.ifBlank { "Hearth" }).setKey(roomId).build()
         val style = NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
         val previous = lines[roomId].orEmpty()
-        val text = if (showText) payload.body else "New message"
+        val text = if (showText) org.hearth.ember.data.Formatting.strip(payload.body) else "New message"
         val all = (previous + text).takeLast(6)
         lines[roomId] = all
         for (line in all) style.addMessage(line, System.currentTimeMillis(), who)

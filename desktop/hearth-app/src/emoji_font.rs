@@ -28,6 +28,13 @@ fn register(bytes: Vec<u8>) {
     }
 }
 
+/// The system's fixed-width font, for code in messages.
+pub fn mono() -> slint::SharedString {
+    let mut c = slint::fontique_012::shared_collection();
+    let id = c.generic_families(fontique::GenericFamily::Monospace).next();
+    id.and_then(|id| c.family_name(id).map(Into::into)).unwrap_or_default()
+}
+
 /// On the UI thread, once the backend is up: register the cached font, or fetch it in the background.
 pub fn load() {
     // the system's set is never the app's emoji set, also not while ours is still on its way
