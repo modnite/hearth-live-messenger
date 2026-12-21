@@ -2,8 +2,11 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.20.10 (21 Dec)
+- The app is about a third of its old size (43.6 MB down to 12.7 MB): unused code and pictures are left out, it is built for 64-bit phones only, and the call engine is stored compressed.
 - Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
+- GIFs and stickers that won't load are tried once more, then left out of the drawer instead of showing as empty tiles.
+- Wallpaper dimming is a slider (0 to 70%) instead of − and + buttons.
 
 ## 1.20.9 (21 Dec)
 - Fixed a crash during calls on a poor connection: each video picture's graphics memory is now handed back when the picture goes, so the phone no longer runs out of it.
