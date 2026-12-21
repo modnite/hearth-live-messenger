@@ -333,6 +333,7 @@ private fun ChatsBinder(nav: NavHostController) {
     val softwareEcho by app.prefs.softwareEcho.collectAsState()
     val e2ee by app.e2ee.status.collectAsState()
     var spellReport by remember { mutableStateOf<SpellReport?>(null) }
+    var clearPins by remember { mutableStateOf(false) }
 
     ChatCallSettingsView(
         state = ChatCallState(
@@ -363,6 +364,14 @@ private fun ChatsBinder(nav: NavHostController) {
         onFlipFront = { app.prefs.setFlipFrontCamera(it) },
         onExtraEcho = { app.prefs.setSoftwareEcho(it) },
         onCheckKey = { scope.launch { runCatching { app.e2ee.init(createIfMissing = e2ee == E2eeStatus.None) } } },
+        onClearPins = { clearPins = true },
+    )
+
+    // Bulk purge of my pinned history in every chat (closed banners stay closed).
+    if (clearPins) HearthDialog(
+        "Clear pinned history in every chat?", "Clear", danger = true,
+        onConfirm = { scope.launch { runCatching { app.repo.purgeAllPins() }.onFailure { toast(context, it.message ?: "Could not clear pinned history.") } } },
+        onDismiss = { clearPins = false },
     )
 
     spellReport?.let { report ->

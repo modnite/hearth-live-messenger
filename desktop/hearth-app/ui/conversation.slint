@@ -7,6 +7,9 @@ import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, B
 
 export struct Reaction { emoji: string, count: int, mine: bool }
 
+// A line of the Pins popup: a pin of this chat, or an entry of my pinned history.
+export struct PinRow { id: string, text: string, meta: string, letter: string, fill: color }
+
 export struct Attachment {
     kind: string,       // image, video, voice, file, sticker, gif
     name: string,
@@ -362,6 +365,29 @@ export global ConvState {
     in-out property <[PickItem]> gifs;
 }
 
+
+// One line of the Pins popup: letter tile, text, who and when; a pin mark, or ✕ to empty that history entry.
+component PinLine inherits Row {
+    in property <PinRow> pin;
+    in property <bool> pinned: false;
+    callback forget();
+    min-height: 40px;
+    HorizontalLayout {
+        padding-left: 6px; padding-right: 4px; spacing: 9px;
+        VerticalLayout { alignment: center; Rectangle {
+            width: 28px; height: 28px; border-radius: 6px; background: root.pin.fill;
+            Text { text: root.pin.letter; color: white; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        } }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1;
+            Text { text: root.pin.text; color: H.text; overflow: elide; }
+            Text { text: root.pin.meta; color: H.text-soft; font-size: T.small; overflow: elide; }
+        }
+        if root.pinned: VerticalLayout { alignment: center; Glyph { data: G.pin; size: 11px; colour: H.text-soft; } }
+        if !root.pinned: VerticalLayout { alignment: center; IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.forget(); } } }
+    }
+}
+
 export component ConversationWindow inherits Window {
     in-out property <string> room-id;
     // the chat wallpaper (Android's): 0 the sky wash, 1 a wash of the accent, 2 your photo; doodles over 0 and 1; dimming over all
@@ -474,6 +500,13 @@ export component ConversationWindow inherits Window {
     in-out property <string> list-key;
     callback asked(string);
     callback list-picked(string, int);
+    // Pins popup: the chat's pins now, and my pinned history (closed banners) with ✕ per entry and Clear all
+    in-out property <bool> pins-open: false;
+    in-out property <[PinRow]> pins-now;
+    in-out property <[PinRow]> pins-history;
+    callback pin-show(string);
+    callback pin-forget(string);
+    callback pins-clear();
 
     title: (is-group ? peer-name : peer-name) + " - Conversation";
     preferred-width: is-group ? 560px : 485px;
@@ -1308,9 +1341,37 @@ export component ConversationWindow inherits Window {
         if !root.is-group: MenuItem { text: root.blocked ? "Unblock" : "Block"; danger: true; clicked => { root.peer-menu-open = false; root.peer-action("block"); } }
     }
 
-    if root.ask-open || root.list-open: Rectangle {
+    if root.ask-open || root.list-open || root.pins-open: Rectangle {
         background: T.scrim;
-        TouchArea { clicked => { root.ask-open = false; root.list-open = false; } scroll-event(e) => { accept } }
+        TouchArea { clicked => { root.ask-open = false; root.list-open = false; root.pins-open = false; } scroll-event(e) => { accept } }
+    }
+    if root.pins-open: DialogCard {
+        x: (root.width - self.width) / 2;
+        width: min(420px, root.width - 28px);
+        y: 40px;
+        height: min(root.height - 80px, self.preferred-height);
+        title: "Pins";
+        HScroll {
+            height: min(root.height - 190px, pl.preferred-height);
+            content-height: pl.preferred-height;
+            pl := VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                if root.pins-now.length > 0: Text { text: "Pinned now"; color: H.text-soft; font-size: T.small; font-weight: 600; height: 22px; vertical-alignment: center; }
+                for p in root.pins-now: PinLine { pin: p; pinned: true; clicked => { root.pins-open = false; root.pin-show(p.id); } }
+                if root.pins-history.length > 0: HorizontalLayout {
+                    height: 26px;
+                    Text { text: "History"; color: H.text-soft; font-size: T.small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; WordButton { text: "Clear all"; clicked => { root.pins-clear(); } } }
+                }
+                for p in root.pins-history: PinLine { pin: p; clicked => { root.pins-open = false; root.pin-show(p.id); } forget => { root.pin-forget(p.id); } }
+                if root.pins-now.length == 0 && root.pins-history.length == 0: Text { text: "Nothing here yet"; color: H.text-soft; horizontal-alignment: center; }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            PillButton { text: "Close"; clicked => { root.pins-open = false; } }
+        }
     }
     if root.ask-open: DialogCard {
         x: (root.width - self.width) / 2;

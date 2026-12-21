@@ -95,7 +95,12 @@ data class Room(
     val notifyLevel: String = "all",
     val reads: List<RoomRead> = emptyList(),
     val pinned: List<Message> = emptyList(),
+    /** Pins whose banner I closed (my pinned history, kept by the server so it stays closed on every device). */
+    val pinsClosed: List<String> = emptyList(),
 ) {
+    /** The pinned banner: the newest pin, unless I closed it. */
+    val pinBanner: Message? get() = pinned.firstOrNull()?.takeIf { it.id !in pinsClosed }
+
     val isDm get() = kind == "dm"
 
     /** A direct chat is named after the other person; a group after itself. */
@@ -315,3 +320,10 @@ data class StickerState(
 @Serializable data class GifItem(val id: String, val title: String = "", val preview: GifMedia = GifMedia(), val full: GifMedia = GifMedia())
 @Serializable data class GifStatus(val enabled: Boolean = false, val provider: String = "none", val placeholder: String = "")
 @Serializable data class GifPage(val items: List<GifItem> = emptyList(), val page: Int = 1, val hasNext: Boolean = false)
+
+/** One entry of my pinned history: a pin whose banner I closed. */
+@Serializable
+data class PinHistoryItem(val message: Message, val closedAt: Long = 0)
+
+@Serializable
+data class PinHistoryResponse(val items: List<PinHistoryItem> = emptyList(), val closed: List<String> = emptyList())

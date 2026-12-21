@@ -672,6 +672,12 @@ impl App {
                     c.nudged(self, &from_user_id);
                 }
             }
+            PinHistoryChanged { room_id } => {
+                let convs: Vec<_> = self.convs.borrow().iter().filter(|(k, _)| room_id.is_empty() || **k == room_id).map(|(_, c)| c.clone()).collect();
+                for c in convs {
+                    c.pin_history_changed(self);
+                }
+            }
             PinsChanged { room_id, pinned } => {
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.pins_changed(self, pinned);

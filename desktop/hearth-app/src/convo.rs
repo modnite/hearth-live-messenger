@@ -38,7 +38,6 @@ pub struct Conv {
     /// the message to bring into view and mark for a moment (Show original, pinned Show, a search hit)
     jump_to: RefCell<Option<String>>,
     /// the pin put away with ×
-    pin_hidden: RefCell<Option<String>>,
     /// a group's people, for @mentions (empty in a one-to-one chat), and their rows for the @ list
     people: RefCell<Vec<crate::mentions::Person>>,
     people_rows: RefCell<Vec<Member>>,
@@ -143,7 +142,6 @@ impl Conv {
             rec_levels: RefCell::new(vec![]),
             picked: RefCell::new(vec![]),
             jump_to: RefCell::new(None),
-            pin_hidden: RefCell::new(None),
             people: RefCell::new(Vec::new()),
             people_rows: RefCell::new(Vec::new()),
             mention: RefCell::new(None),
@@ -231,14 +229,33 @@ impl Conv {
             }
         });
         on!(on_pinned_show, |c, app| {
-            let id = c.pinned.borrow().last().and_then(|m| m.id.clone());
+            let id = c.pinned.borrow().first().and_then(|m| m.id.clone());
             if let Some(id) = id {
                 c.jump(&app, &id);
             }
         });
         on!(on_pinned_hide, |c, app| {
-            *c.pin_hidden.borrow_mut() = c.pinned.borrow().last().and_then(|m| m.id.clone());
+            // Closing the banner puts that pin in my pinned history: it stays closed on every device.
+            let id = c.pinned.borrow().first().and_then(|m| m.id.clone());
+            if let (Some(id), Some(s)) = (id, app.session()) {
+                let room = c.room_id.clone();
+                let mut closed = s.pins_closed(&room);
+                closed.push(id.clone());
+                s.set_pins_closed(&room, closed);
+                tokio::spawn(async move {
+                    let _ = s.api().close_pin(&room, &id).await;
+                });
+            }
             c.update_pinned_line(&app);
+        });
+        on!(on_pin_show, |c, app, id| c.jump(&app, &id));
+        on!(on_pin_forget, |c, app, id| c.forget_pins(&app, Some(id.to_string())));
+        on!(on_pins_clear, |c, _app| {
+            c.win.set_pins_open(false);
+            c.win.set_ask_title("Clear pinned history in this chat?".into());
+            c.win.set_ask_confirm("Clear".into());
+            c.win.set_ask_key("pins-clear".into());
+            c.win.set_ask_open(true);
         });
         on!(on_attach, |c, app| c.attach(&app, false));
         on!(on_attach_photos, |c, app| c.attach(&app, true));
@@ -477,8 +494,9 @@ impl Conv {
 
     fn update_pinned_line(&self, app: &App) {
         let pins = self.pinned.borrow();
-        let hidden = self.pin_hidden.borrow().clone();
-        let line = match pins.last().filter(|m| m.id != hidden) {
+        let closed = app.session().map(|s| s.pins_closed(&self.room_id)).unwrap_or_default();
+        // The banner shows the newest pin, unless I closed it (my pinned history).
+        let line = match pins.first().filter(|m| m.id.as_ref().map_or(true, |id| !closed.contains(id))) {
             Some(m) => {
                 let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default().replace('\n', " ");
                 if body.trim().is_empty() { "Attachment".to_string() } else { body }
@@ -1351,6 +1369,8 @@ impl Conv {
                     ui(|app| app.reload_everything());
                 });
             }
+        } else if key == "pins-clear" {
+            self.forget_pins(app, None);
         } else if key == "clear" {
             self.messages.borrow_mut().clear();
             self.extra_lines.borrow_mut().clear();
@@ -1398,21 +1418,75 @@ impl Conv {
         }
     }
 
-    fn show_pins(&self, app: &App) {
-        let Some(s) = app.session() else { return };
-        let items: Vec<SharedString> = self
-            .pinned
-            .borrow()
+    /// The Pins popup: the chat's pins now, then my pinned history (closed banners), fetched fresh from the server.
+    fn show_pins(self: &Rc<Self>, app: &Rc<App>) {
+        self.fill_pins(app, vec![]);
+        self.win.set_pins_open(true);
+        self.refresh_pin_history(app);
+    }
+
+    fn pin_row(&self, app: &App, m: &Message, meta: String) -> PinRow {
+        let uid = m.user_id.clone().unwrap_or_default();
+        let who = if uid == app.me_id() { "You".to_string() } else { app.user_name(&uid) };
+        let body = app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default().replace('\n', " ");
+        let has_pic = m.attachments.as_ref().map_or(false, |a| !a.is_empty());
+        let text = if !body.trim().is_empty() { body } else if has_pic { "Attachment".into() } else { "Message".into() };
+        let colour = app.user(&uid).and_then(|u| u.avatar_color.clone());
+        PinRow {
+            id: m.id.clone().unwrap_or_default().into(),
+            text: text.into(),
+            meta: format!("{who} · {meta}").into(),
+            letter: letter(&who).into(),
+            fill: name_colour(&who, colour.as_deref()),
+        }
+    }
+
+    fn fill_pins(&self, app: &App, history: Vec<hearth_core::models::PinHistoryItem>) {
+        let day = |ms: i64| Local.timestamp_millis_opt(ms).single().map(|d| d.format("%b %-d").to_string()).unwrap_or_default();
+        let now: Vec<PinRow> = self.pinned.borrow().iter().map(|m| self.pin_row(app, m, day(m.created_at))).collect();
+        let hist: Vec<PinRow> = history
             .iter()
-            .map(|m| {
-                let who = app.user_name(m.user_id.as_deref().unwrap_or(""));
-                format!("{who}: {}", s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default()).into()
-            })
+            .filter_map(|h| h.message.as_ref().map(|m| self.pin_row(app, m, format!("closed {}", day(h.closed_at)))))
             .collect();
-        self.win.set_list_title("Pins".into());
-        self.win.set_list_items(ModelRc::new(VecModel::from(items)));
-        self.win.set_list_key("pins".into());
-        self.win.set_list_open(true);
+        self.win.set_pins_now(ModelRc::new(VecModel::from(now)));
+        self.win.set_pins_history(ModelRc::new(VecModel::from(hist)));
+    }
+
+    fn refresh_pin_history(self: &Rc<Self>, app: &Rc<App>) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            let Ok((items, closed)) = s.api().pin_history(&room).await else { return };
+            s.set_pins_closed(&room, closed);
+            ui(move |app| {
+                if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                    c.fill_pins(app, items);
+                    c.update_pinned_line(app);
+                }
+            });
+        });
+    }
+
+    /// Empty one entry of my pinned history (or all of this chat's). The banner stays closed either way.
+    fn forget_pins(self: &Rc<Self>, app: &Rc<App>, id: Option<String>) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            let _ = s.api().purge_pins(&room, id.as_deref()).await;
+            ui(move |app| {
+                if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                    c.refresh_pin_history(app);
+                }
+            });
+        });
+    }
+
+    /// My pinned history changed on another device (or here): redraw the banner, and the popup if it is open.
+    pub fn pin_history_changed(self: &Rc<Self>, app: &Rc<App>) {
+        self.update_pinned_line(app);
+        if self.win.get_pins_open() {
+            self.refresh_pin_history(app);
+        }
     }
 
     fn show_shared(&self, _app: &App) {
