@@ -115,7 +115,8 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     c.set_messages(ModelRc::new(VecModel::from(msgs)));
     if group {
         let m = |n: &str, st: &str| Member { id: n.into(), name: n.into(), status: st.into(), letter: n[..1].into(), fill: slint::Color::from_rgb_u8(0x4F, 0xB2, 0x86), role: "".into(), ..Default::default() };
-        c.set_members(ModelRc::new(VecModel::from(vec![m("Mira", "online"), m("Jonas", "online"), m("Priya", "busy"), m("Sam", "away")])));
+        c.set_members(ModelRc::new(VecModel::from(vec![m("Mira", "online"), m("Jonas", "online"), m("Priya", "busy"), m("Sam", "away"), m("Lee", "offline"), m("Ana", "offline")])));
+        c.set_first_offline(4);
     }
     c.set_typing_line("Mira is typing...".into());
     let emoji: Vec<PickItem> = "😀 😃 😄 😁 😆 😅 😂 🙂 😉 😊 😇 😍 😘 😋 😎 🤔 😐 😴 😢 😭 😡 👍 👎 👏 🙏 ❤️ 🔥 🎉".split(' ')

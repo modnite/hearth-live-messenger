@@ -279,8 +279,10 @@ impl App {
         if let Some(u) = saved.username.clone() {
             s.set_username(u.into());
         }
-        s.set_remember_me(saved.remember_username);
-        s.set_remember_password(saved.remember_password);
+        // the two go together now (che, Dec 20)
+        let remember = saved.remember_username || saved.remember_password;
+        s.set_remember_me(remember);
+        s.set_remember_password(remember);
         s.set_sign_in_automatically(saved.sign_in_automatically);
         // --server <address> or HEARTH_URL wins over the saved one
         let args: Vec<String> = std::env::args().collect();

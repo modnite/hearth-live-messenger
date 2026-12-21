@@ -95,6 +95,7 @@ fun HearthRoomDetails(nav: NavHostController, roomId: String, embedded: Boolean 
                     m.id, nameOf(m) + if (m.id == meId) " (you)" else "", m.statusMessage.ifBlank { statusWord(m.status) },
                     pictureOf(m, server), m.isOnline, maker = m.id == room.createdBy,
                     canMakeMaker = canManage && m.id != meId, canRemove = canManage && m.id != meId,
+                    rank = when (m.status) { "busy" -> 1; "away" -> 2; else -> 0 },
                 )
             },
             mediaCount = "", muteValue = muteValue,

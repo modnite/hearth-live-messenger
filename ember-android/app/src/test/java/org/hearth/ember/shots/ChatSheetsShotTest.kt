@@ -56,7 +56,7 @@ class ChatSheetsShotTest {
         }
     }
 
-    @Test fun group() = shot("a6-group", 390, 1040) {
+    @Test fun group() = shot("a6-group", 390, 1240) {
         HearthTheme {
             GroupDetailsView(
                 GroupInfo(
@@ -65,6 +65,9 @@ class ChatSheetsShotTest {
                         GroupMember("1", "mira", "Available", mira, true),
                         GroupMember("2", "jonas", "Available", jonas, true, maker = true, canMakeMaker = true, canRemove = true),
                         GroupMember("3", "You", "Available", me, true),
+                        GroupMember("4", "sam", "Busy", mira, true, rank = 1),
+                        GroupMember("5", "ola", "Appear offline", jonas, false),
+                        GroupMember("6", "bryn", "Appear offline", me, false),
                     ),
                     "24 items", "Off · 1 hour · 8 hours · a week · until I turn it off", "All · only when someone names me · nothing", true,
                 ),

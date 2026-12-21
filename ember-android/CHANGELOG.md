@@ -2,6 +2,16 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Group details: online members first (Available, Busy, Away), offline members under a foldable Offline line; the fold is remembered for every group.
+
+## 1.20.9 (21 Dec)
+- Fixed a crash during calls on a poor connection: each video picture's graphics memory is now handed back when the picture goes, so the phone no longer runs out of it.
+
+## 1.20.8 (20 Dec)
+- Call voices play with less delay. The phone no longer lets its voice buffer grow to a second when Wi-Fi hands packets over in clumps: it holds back at most half a second and catches up quickly, playback uses the fast low-latency audio path, and Wi-Fi stays out of power-save while a call is up.
+- Other people's cameras show up sooner when you join: the small picture comes first and the full one follows a moment later.
+
 ## 1.20.7 (20 Dec)
 - Show on a pinned message works again when the message is older than what is loaded: the chat fetches back to it, scrolls there and lights it up. The same goes for "Show original" on a reply and for search hits.
 

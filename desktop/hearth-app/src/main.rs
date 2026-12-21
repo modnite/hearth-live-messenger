@@ -18,6 +18,8 @@ mod sounds;
 mod startup;
 mod tray;
 mod voice;
+mod video;
+mod viewer;
 mod wallpaper;
 
 use slint::ComponentHandle;
@@ -40,6 +42,10 @@ fn main() -> anyhow::Result<()> {
     if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
         demo::demo_call(has("--demo-group-call"), people, has("--focus"))?.run()?;
+    } else if let Some(path) = args.iter().find_map(|a| a.strip_prefix("--demo-viewer=")) {
+        let bytes = std::fs::read(path)?;
+        viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes, path.ends_with(".mp4"));
+        slint::run_event_loop_until_quit()?;
     } else if has("--demo-conv") || has("--demo-group") {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {

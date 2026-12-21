@@ -1,9 +1,9 @@
 // Windows B (1:1, 485 x 560) and C (group, with members): the conversation window.
 import { H, T } from "theme.slint";
-import { DialogCard, Picture } from "parts.slint";
+import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
-         PillTab, HearthChip } from "parts.slint";
+         PillTab, HearthChip, SectionTitle } from "parts.slint";
 
 export struct Reaction { emoji: string, count: int, mine: bool }
 
@@ -383,6 +383,9 @@ export component ConversationWindow inherits Window {
     in-out property <bool> e2ee: false;
     in-out property <[Msg]> messages;
     in-out property <[Member]> members;
+    in property <int> first-offline: -1;          // members are sorted: everyone online, then the offline ones from here
+    in-out property <bool> offline-folded: false;
+    callback offline-folded-changed(bool);
     in-out property <string> typing-line;
     in-out property <string> status-line;
     in-out property <string> pinned-text;
@@ -599,15 +602,43 @@ export component ConversationWindow inherits Window {
                         padding: 10px;
                         padding-right: 8px;
                         spacing: 2px;
-                        for m[i] in root.members: Row {
-                            height: 30px;
-                            clicked => { root.member-clicked(i); }
-                            HorizontalLayout {
-                                padding-left: 4px;
-                                spacing: 8px;
-                                VerticalLayout { alignment: center; FramedTile { size: 18px; letter: m.letter; fill: m.fill; picture: m.picture; has-picture: m.has-picture; status: m.status; } }
-                                Text { text: m.name; color: H.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                if m.role != "": Text { text: m.role; font-size: T.tiny; color: H.text-soft; vertical-alignment: center; }
+                        for m[i] in root.members: VerticalLayout {
+                            spacing: 2px;
+                            // the offline members fold away under their own heading, like the contact list's sections
+                            if i == root.first-offline: Rectangle {
+                                height: 26px;
+                                HorizontalLayout {
+                                    padding-left: 4px;
+                                    padding-top: 4px;
+                                    spacing: 6px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Path {
+                                            width: 9px;
+                                            height: 9px;
+                                            viewbox-width: 10;
+                                            viewbox-height: 10;
+                                            commands: !root.offline-folded ? "M 1 3 L 9 3 L 5 8 Z" : "M 3 1 L 8 5 L 3 9 Z";
+                                            fill: H.section;
+                                        }
+                                    }
+                                    SectionTitle { text: "Offline"; count: "(" + (root.members.length - root.first-offline) + ")"; }
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.offline-folded = !root.offline-folded; root.offline-folded-changed(root.offline-folded); }
+                                }
+                            }
+                            if root.first-offline < 0 || i < root.first-offline || !root.offline-folded: Row {
+                                height: 30px;
+                                clicked => { root.member-clicked(i); }
+                                HorizontalLayout {
+                                    padding-left: 4px;
+                                    spacing: 8px;
+                                    VerticalLayout { alignment: center; FramedTile { size: 18px; letter: m.letter; fill: m.fill; picture: m.picture; has-picture: m.has-picture; status: m.status; } }
+                                    Text { text: m.name; color: H.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                    if m.role != "": Text { text: m.role; font-size: T.tiny; color: H.text-soft; vertical-alignment: center; }
+                                }
                             }
                         }
                     }
@@ -819,6 +850,15 @@ export component ConversationWindow inherits Window {
                         text: root.editing ? "Edit message" : "Message";
                         font-size: T.body + 1px;
                         color: H.hint;
+                    }
+                    TextMenu {
+                        x: 48px;
+                        width: parent.width - 48px - (parent.nudge-shown ? 136px : 96px);
+                        visible: !root.recording;
+                        cut => { composer.cut(); }
+                        copy => { composer.copy(); }
+                        paste => { composer.paste(); composer.focus(); }
+                        select-all => { composer.select-all(); composer.focus(); }
                     }
                     composer := TextInput {
                         x: 48px;
