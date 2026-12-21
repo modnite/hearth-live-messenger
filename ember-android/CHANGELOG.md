@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## 1.20.9 (21 Dec)
+- Fixed a crash during calls on a poor connection: each video picture's graphics memory is now handed back when the picture goes, so the phone no longer runs out of it.
+
 ## 1.20.8 (20 Dec)
 - Call voices play with less delay. The phone no longer lets its voice buffer grow to a second when Wi-Fi hands packets over in clumps: it holds back at most half a second and catches up quickly, playback uses the fast low-latency audio path, and Wi-Fi stays out of power-save while a call is up.
 - Other people's cameras show up sooner when you join: the small picture comes first and the full one follows a moment later.

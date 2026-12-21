@@ -226,6 +226,12 @@ fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mi
                 applied[1] = fill
             }
         },
+        // Each renderer owns a graphics (EGL) context and a thread. They must be handed back when the view goes, or a call whose tiles are
+        // rebuilt often (a poor connection, people coming and going) runs the phone out of contexts and the app crashes.
+        onRelease = { v ->
+            if (renderer[0] === v) renderer[0] = null
+            runCatching { v.release() }
+        },
     )
     DisposableEffect(track, room) {
         val view = renderer[0]
