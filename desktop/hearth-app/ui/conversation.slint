@@ -1,6 +1,6 @@
 // Windows B (1:1, 485 x 560) and C (group, with members): the conversation window.
 import { H, T } from "theme.slint";
-import { DialogCard, Picture } from "parts.slint";
+import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
          PillTab, HearthChip } from "parts.slint";
@@ -819,6 +819,15 @@ export component ConversationWindow inherits Window {
                         text: root.editing ? "Edit message" : "Message";
                         font-size: T.body + 1px;
                         color: H.hint;
+                    }
+                    TextMenu {
+                        x: 48px;
+                        width: parent.width - 48px - (parent.nudge-shown ? 136px : 96px);
+                        visible: !root.recording;
+                        cut => { composer.cut(); }
+                        copy => { composer.copy(); }
+                        paste => { composer.paste(); composer.focus(); }
+                        select-all => { composer.select-all(); composer.focus(); }
                     }
                     composer := TextInput {
                         x: 48px;

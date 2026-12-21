@@ -170,6 +170,112 @@ export component Row inherits Rectangle {
     @children
 }
 
+// Presence square (2 px corners).
+export component PresenceSquare inherits Rectangle {
+    in property <string> status: "offline";
+    in property <length> size: 10px;
+    width: size;
+    height: size;
+    border-radius: 2px;
+    background: status == "online" ? H.sq-online
+        : status == "busy" ? H.sq-busy
+        : status == "away" ? H.sq-away
+        : H.sq-offline;
+}
+
+// Menu item for HearthMenu popups.
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger: false;
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <string> status: "";
+    callback clicked();
+    height: 28px;
+    border-radius: 5px;
+    background: ta.has-hover && enabled ? T.glow : transparent;
+    opacity: enabled ? 1 : 0.5;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: 8px;
+        if root.status != "": VerticalLayout {
+            alignment: center;
+            PresenceSquare { status: root.status; }
+        }
+        Text {
+            text: root.text;
+            font-family: T.font;
+            font-size: T.body;
+            color: root.danger ? H.danger : H.text;
+            font-weight: root.checked ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MenuLine inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: H.line-menu;
+    }
+}
+
+export component MenuCard inherits Rectangle {
+    // as tall as its items, never stretched to the window
+    height: self.preferred-height;
+    background: H.menu;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: H.menu-line;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000044;
+    drop-shadow-offset-y: 3px;
+    VerticalLayout {
+        padding: 4px;
+        @children
+    }
+}
+
+// Right-click on a text field: Cut, Copy, Paste, Select all, in Hearth's menu. It sits under the TextInput (which lets
+// right clicks through) and the field wires the four callbacks to its input.
+export component TextMenu inherits TouchArea {
+    in property <bool> secret: false;   // a password: no Cut or Copy
+    callback cut();
+    callback copy();
+    callback paste();
+    callback select-all();
+    property <length> at-x;
+    property <length> at-y;
+    pointer-event(e) => {
+        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+            self.at-x = self.mouse-x;
+            self.at-y = self.mouse-y;
+            menu.show();
+        }
+    }
+    menu := PopupWindow {
+        x: root.at-x;
+        y: root.at-y;
+        MenuCard {
+            width: 150px;
+            if !root.secret: MenuItem { text: "Cut"; clicked => { root.cut(); } }
+            if !root.secret: MenuItem { text: "Copy"; clicked => { root.copy(); } }
+            MenuItem { text: "Paste"; clicked => { root.paste(); } }
+            MenuLine { }
+            MenuItem { text: "Select all"; clicked => { root.select-all(); } }
+        }
+    }
+}
+
 // SearchPill: the only search field.
 export component SearchPill inherits Rectangle {
     in property <string> hint;
@@ -194,6 +300,12 @@ export component SearchPill inherits Rectangle {
         color: H.hint;
         vertical-alignment: center;
         height: parent.height;
+    }
+    TextMenu {
+        cut => { input.cut(); }
+        copy => { input.copy(); }
+        paste => { input.paste(); input.focus(); }
+        select-all => { input.select-all(); input.focus(); }
     }
     input := TextInput {
         x: 12px;
@@ -249,6 +361,13 @@ export component HearthField inherits Rectangle {
         font-size: T.body;
         color: H.hint;
         vertical-alignment: center;
+    }
+    TextMenu {
+        secret: root.password;
+        cut => { input.cut(); }
+        copy => { input.copy(); }
+        paste => { input.paste(); input.focus(); }
+        select-all => { input.select-all(); input.focus(); }
     }
     input := TextInput {
         x: 9px;
@@ -468,18 +587,6 @@ export component Strip inherits Rectangle {
     background: T.bar;
 }
 
-// Presence square (2 px corners).
-export component PresenceSquare inherits Rectangle {
-    in property <string> status: "offline";
-    in property <length> size: 10px;
-    width: size;
-    height: size;
-    border-radius: 2px;
-    background: status == "online" ? H.sq-online
-        : status == "busy" ? H.sq-busy
-        : status == "away" ? H.sq-away
-        : H.sq-offline;
-}
 
 export component NoticeStrip inherits Rectangle {
     in property <string> text;
@@ -716,68 +823,6 @@ export component DialogCard inherits Rectangle {
     }
 }
 
-// Menu item for HearthMenu popups.
-export component MenuItem inherits Rectangle {
-    in property <string> text;
-    in property <bool> danger: false;
-    in property <bool> checked: false;
-    in property <bool> enabled: true;
-    in property <string> status: "";
-    callback clicked();
-    height: 28px;
-    border-radius: 5px;
-    background: ta.has-hover && enabled ? T.glow : transparent;
-    opacity: enabled ? 1 : 0.5;
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 14px;
-        spacing: 8px;
-        if root.status != "": VerticalLayout {
-            alignment: center;
-            PresenceSquare { status: root.status; }
-        }
-        Text {
-            text: root.text;
-            font-family: T.font;
-            font-size: T.body;
-            color: root.danger ? H.danger : H.text;
-            font-weight: root.checked ? 600 : 400;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-export component MenuLine inherits Rectangle {
-    height: 9px;
-    Rectangle {
-        x: 10px;
-        width: parent.width - 20px;
-        height: 1px;
-        background: H.line-menu;
-    }
-}
-
-export component MenuCard inherits Rectangle {
-    // as tall as its items, never stretched to the window
-    height: self.preferred-height;
-    background: H.menu;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: H.menu-line;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: #00000044;
-    drop-shadow-offset-y: 3px;
-    VerticalLayout {
-        padding: 4px;
-        @children
-    }
-}
-
 // The clock animated pictures follow, in ms; the app moves it about 25 times a second, so a window
 // only repaints while something animated is showing in it.
 export global Anim {
@@ -791,3 +836,4 @@ export component Picture inherits Image {
     in property <int> frame-ms: 100;
     source: root.frames.length > 1 ? root.frames[mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length)] : root.still;
 }
+
