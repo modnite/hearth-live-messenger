@@ -445,11 +445,16 @@ impl App {
             let code = if code.trim().is_empty() { None } else { Some(code.trim().to_string()) };
             match account.sign_in(&user, &pass, code.as_deref(), remember).await {
                 Ok(_) => ui(move |app| app.signed_in(account)),
-                Err(e) if e.needs_two_factor() => ui(|app| {
-                    let s = app.main.global::<MainState>();
-                    s.set_signing_in(false);
-                    s.set_ask_two_step(true);
-                }),
+                Err(e) if e.needs_two_factor() => {
+                    // The first time only the code box appears; after a wrong or used code, say so.
+                    let msg = if code.is_some() { friendly(&e) } else { String::new() };
+                    ui(move |app| {
+                        app.sign_in_failed(msg);
+                        let s = app.main.global::<MainState>();
+                        s.set_two_step_code(SharedString::new());
+                        s.set_ask_two_step(true);
+                    })
+                }
                 Err(e) => {
                     let msg = friendly(&e);
                     ui(move |app| app.sign_in_failed(msg))
