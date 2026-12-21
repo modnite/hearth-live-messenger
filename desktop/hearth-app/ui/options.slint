@@ -1,7 +1,7 @@
 // Options: page list on the left (Ember's page names), one card of rows on the right.
 import { H, T } from "theme.slint";
 import { G, Glyph, PillButton, PillKind, WordButton, Row, SearchPill, HearthField, HearthSwitch, FramedTile, HScroll,
-         HearthSpinner, HearthProgress, HearthSlider } from "parts.slint";
+         HearthSpinner, HearthProgress, HearthSlider, DialogCard } from "parts.slint";
 
 export struct SettingItem {
     kind: string,        // title, switch, choice, slider (selected = value, progress = max), value, action, field, password, swatches, picture, progress, line
@@ -33,6 +33,17 @@ export component OptionsWindow inherits Window {
     callback act(string);
     callback field-done(string, string);
     callback done();
+    // "Your colour" (the tenth accent swatch): hue 0-359, strength 0-100, the colour code, and the colour at full
+    // strength for the Strength track. The app previews every move and restores the old accent on Cancel.
+    in-out property <bool> picker-open: false;
+    in-out property <int> picker-hue;
+    in-out property <int> picker-strength;
+    in-out property <string> picker-code;
+    in-out property <color> picker-full: #2f93c4;
+    in-out property <color> custom-accent: transparent;
+    callback picker-moved(int, int);
+    callback picker-code-done(string);
+    callback picker-close(bool);
 
     title: "Options";
     preferred-width: 706px;
@@ -128,11 +139,23 @@ export component OptionsWindow inherits Window {
                                                 border-radius: 13px;
                                                 border-width: j == it.selected ? 2px : 0;
                                                 border-color: H.section;
-                                                Rectangle {
+                                                if o != "custom": Rectangle {
                                                     width: 20px;
                                                     height: 20px;
                                                     border-radius: 10px;
                                                     background: SwatchColour.of(o);
+                                                }
+                                                if o == "custom": Rectangle {
+                                                    width: 20px;
+                                                    height: 20px;
+                                                    border-radius: 10px;
+                                                    background: @conic-gradient(#e53935 0deg, #fdd835 60deg, #43a047 120deg, #00acc1 180deg, #3949ab 240deg, #8e24aa 300deg, #e53935 360deg);
+                                                    Rectangle {
+                                                        width: 12px;
+                                                        height: 12px;
+                                                        border-radius: 6px;
+                                                        background: root.custom-accent.alpha > 0 ? root.custom-accent : H.card;
+                                                    }
                                                 }
                                                 TouchArea { mouse-cursor: pointer; clicked => { root.chose(it.key, j); } }
                                             }
@@ -220,6 +243,111 @@ export component OptionsWindow inherits Window {
                         VerticalLayout { alignment: center; PillButton { text: "Done"; kind: PillKind.primary; clicked => { root.done(); } } }
                     }
                 }
+            }
+        }
+    }
+
+    if root.picker-open: Rectangle {
+        background: T.scrim;
+        TouchArea { clicked => { root.picker-close(false); } scroll-event(e) => { accept } }
+        FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape) { root.picker-close(false); return accept; }
+                reject
+            }
+        }
+        DialogCard {
+            width: 340px;
+            x: (root.width - self.width) / 2;
+            y: max(20px, (root.height - self.preferred-height) / 3);
+            height: self.preferred-height;
+            title: "Your colour";
+            TouchArea { height: 0; }
+            // the preview: a header in the accent, one message in, one out
+            Rectangle {
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: H.card-line;
+                clip: true;
+                VerticalLayout {
+                    Rectangle {
+                        height: 40px;
+                        background: @linear-gradient(180deg, H.bar-top 0%, H.bar-bottom 100%);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            VerticalLayout { alignment: center; Rectangle { width: 22px; height: 22px; border-radius: 5px; background: #ffffffb0; } }
+                            Text { text: "Sam"; color: H.on-bar; font-weight: 600; vertical-alignment: center; }
+                        }
+                    }
+                    Rectangle {
+                        background: H.wall;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    background: H.bubble-in;
+                                    border-radius: 10px;
+                                    border-width: 1px;
+                                    border-color: H.in-line;
+                                    HorizontalLayout { padding: 5px; padding-left: 9px; padding-right: 9px; Text { text: "see you at eight?"; color: H.text; font-size: T.small; } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    background: @linear-gradient(180deg, H.out-top 0%, H.out-bottom 100%);
+                                    border-radius: 10px;
+                                    border-width: 1px;
+                                    border-color: H.out-line;
+                                    HorizontalLayout { padding: 5px; padding-left: 9px; padding-right: 9px; Text { text: "yes, on my way"; color: H.out-text; font-size: T.small; } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text { text: "Colour"; color: H.text; }
+            HearthSlider {
+                minimum: 0;
+                maximum: 359;
+                step: 1;
+                filled: false;
+                knob: white;
+                track: @linear-gradient(90deg, #d93636 0%, #e0a00e 14%, #2e9e4a 28%, #15998a 42%, #2f93c4 56%, #3b6fe0 70%, #7a47e0 84%, #d83a78 94%, #d93636 100%);
+                value: root.picker-hue;
+                moving(v) => { root.picker-hue = v; root.picker-moved(v, root.picker-strength); }
+            }
+            Text { text: "Strength"; color: H.text; }
+            HearthSlider {
+                minimum: 0;
+                maximum: 100;
+                step: 1;
+                filled: false;
+                knob: white;
+                track: @linear-gradient(90deg, #8a8a8a 0%, root.picker-full 100%);
+                value: root.picker-strength;
+                moving(v) => { root.picker-strength = v; root.picker-moved(root.picker-hue, v); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text { text: "Code"; color: H.text; vertical-alignment: center; }
+                HearthField {
+                    width: 96px;
+                    text <=> root.picker-code;
+                    edited(t) => { root.picker-code-done(t); }
+                    accepted(t) => { root.picker-code-done(t); }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                PillButton { text: "Cancel"; clicked => { root.picker-close(false); } }
+                PillButton { text: "Use"; kind: PillKind.primary; clicked => { root.picker-close(true); } }
             }
         }
     }

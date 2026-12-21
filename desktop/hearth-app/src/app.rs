@@ -166,9 +166,9 @@ impl App {
         }
     }
 
-    fn apply_theme(&self) {
+    pub(crate) fn apply_theme(&self) {
         let p = self.prefs.borrow();
-        let (turn, scale) = accent_tint(p.accent);
+        let (turn, scale) = accent_tint(p.accent, &p.accent_custom);
         let apply = |h: H, t: T| {
             h.set_mode(p.theme);
             h.set_hue_turn(turn);
@@ -1776,14 +1776,36 @@ pub fn list_time(ms: i64) -> String {
 
 /// The accent swatch's tint for the palette, as Ember's HearthLook.paletteFor: (hue turn from Hearth blue in degrees,
 /// saturation scale). Hearth blue itself is no tint.
-pub fn accent_tint(index: i32) -> (f32, f32) {
-    // the same colours as the swatches in Options (SwatchColour in options.slint)
+pub fn accent_tint(index: i32, custom: &str) -> (f32, f32) {
+    // the same colours as the swatches in Options (SwatchColour in options.slint); 9 is "your colour"
     const RGB: [u32; 9] = [0x2f93c4, 0x3b6fe0, 0x15998a, 0x2e9e4a, 0xe0a00e, 0xd93636, 0xd83a78, 0x7a47e0, 0x5e707d];
-    const HEARTH_HUE: f32 = 199.0;
+    if index == CUSTOM_ACCENT {
+        return match parse_hex(custom) {
+            Some(rgb) => tint_of(rgb),
+            None => (0.0, 1.0),
+        };
+    }
     let Some(&rgb) = RGB.get(index.max(0) as usize) else { return (0.0, 1.0) };
     if index <= 0 {
         return (0.0, 1.0);
     }
+    tint_of(rgb)
+}
+
+/// The accent index of "your colour".
+pub const CUSTOM_ACCENT: i32 = 9;
+
+/// "#rrggbb" (or "rrggbb") to 0xrrggbb.
+pub fn parse_hex(s: &str) -> Option<u32> {
+    let t = s.trim().trim_start_matches('#');
+    if t.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(t, 16).ok()
+}
+
+/// Hue (degrees), saturation and lightness (0-1) of 0xrrggbb.
+pub fn hsl_of(rgb: u32) -> (f32, f32, f32) {
     let (r, g, b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let l = (max + min) / 2.0;
@@ -1798,6 +1820,39 @@ pub fn accent_tint(index: i32) -> (f32, f32) {
     } else {
         60.0 * ((r - g) / d + 4.0)
     };
+    (h, s, l)
+}
+
+/// 0xrrggbb of an HSL colour.
+pub fn rgb_of_hsl(h: f32, s: f32, l: f32) -> u32 {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h.rem_euclid(360.0) / 60.0) as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let to = |v: f32| (((v + m) * 255.0).round().clamp(0.0, 255.0)) as u32;
+    (to(r) << 16) | (to(g) << 8) | to(b)
+}
+
+/// "Your colour" picker: the two sliders (hue 0-359, strength 0-100) to a colour, and back. Same rule on Android.
+pub fn picker_colour(hue: i32, strength: i32) -> u32 {
+    rgb_of_hsl(hue as f32, 0.15 + 0.6 * strength.clamp(0, 100) as f32 / 100.0, 0.47)
+}
+
+pub fn picker_sliders(rgb: u32) -> (i32, i32) {
+    let (h, s, _) = hsl_of(rgb);
+    (h.round() as i32 % 360, (((s - 0.15) / 0.6) * 100.0).round().clamp(0.0, 100.0) as i32)
+}
+
+fn tint_of(rgb: u32) -> (f32, f32) {
+    const HEARTH_HUE: f32 = 199.0;
+    let (h, s, _) = hsl_of(rgb);
     let calm = if (50.0..=170.0).contains(&h) { 0.7 } else { 1.0 };
     (h - HEARTH_HUE, (s / 0.55).clamp(0.2, 1.0) * calm)
 }
@@ -1806,10 +1861,14 @@ pub fn accent_tint(index: i32) -> (f32, f32) {
 mod accent_tests {
     #[test]
     fn hearth_blue_is_untinted_and_others_turn() {
-        assert_eq!(super::accent_tint(0), (0.0, 1.0));
-        let (turn, _) = super::accent_tint(5); // red
+        assert_eq!(super::accent_tint(0, ""), (0.0, 1.0));
+        let (turn, _) = super::accent_tint(5, ""); // red
         assert!(turn < -150.0, "{turn}");
-        let (_, sat) = super::accent_tint(8); // graphite: calm
+        let (_, sat) = super::accent_tint(8, ""); // graphite: calm
+        // "your colour": the sliders and the code agree both ways
+        let c = super::picker_colour(20, 80);
+        assert_eq!(super::picker_sliders(c), (20, 80));
+        assert_eq!(super::accent_tint(9, "#d93636"), super::accent_tint(5, ""));
         assert!(sat < 0.5, "{sat}");
     }
 }

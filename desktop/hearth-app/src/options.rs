@@ -11,10 +11,12 @@ pub struct Options {
     pub win: OptionsWindow,
     fields: RefCell<HashMap<String, String>>,
     search: RefCell<String>,
+    /// The accent before "Your colour" opened, put back on Cancel.
+    picker_was: RefCell<Option<(i32, String)>>,
 }
 
 const PAGES: [&str; 8] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
-const SWATCHES: [&str; 9] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite"];
+const SWATCHES: [&str; 10] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite", "custom"];
 
 fn item(kind: &str, key: &str, label: &str) -> SettingItem {
     SettingItem { kind: kind.into(), key: key.into(), label: label.into(), selected: -1, progress: -1.0, ..Default::default() }
@@ -49,7 +51,7 @@ pub fn open(app: &Rc<App>, page: &str) {
         return;
     }
     let Ok(win) = OptionsWindow::new() else { return };
-    let o = Rc::new(Options { win, fields: RefCell::new(HashMap::new()), search: RefCell::new(String::new()) });
+    let o = Rc::new(Options { win, fields: RefCell::new(HashMap::new()), search: RefCell::new(String::new()), picker_was: RefCell::new(None) });
     o.win.set_page(idx);
     let w = Rc::downgrade(&o);
     let a = Rc::downgrade(app);
@@ -83,6 +85,22 @@ pub fn open(app: &Rc<App>, page: &str) {
         }
     });
     on!(on_act, |o, app, key| o.act(&app, &key));
+    on!(on_picker_moved, |o, app, h, s| {
+        let rgb = crate::app::picker_colour(h, s);
+        o.win.set_picker_code(format!("#{rgb:06X}").into());
+        o.win.set_picker_full(hex_colour(crate::app::picker_colour(h, 100)));
+        o.preview_accent(&app, rgb);
+    });
+    on!(on_picker_code_done, |o, app, t| {
+        if let Some(rgb) = crate::app::parse_hex(&t) {
+            let (h, s) = crate::app::picker_sliders(rgb);
+            o.win.set_picker_hue(h);
+            o.win.set_picker_strength(s);
+            o.win.set_picker_full(hex_colour(crate::app::picker_colour(h, 100)));
+            o.preview_accent(&app, rgb);
+        }
+    });
+    on!(on_picker_close, |o, app, keep| o.close_picker(&app, keep));
     on!(on_field_done, |o, app, key, text| {
         let _ = &app;
         let k = key.trim_end_matches(":edit").to_string();
@@ -196,6 +214,8 @@ impl Options {
         };
         self.fields.borrow_mut().clear();
         self.win.set_items(ModelRc::new(VecModel::from(items)));
+        let custom = crate::app::parse_hex(&app.prefs.borrow().accent_custom);
+        self.win.set_custom_accent(custom.map(hex_colour).unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)));
         if PAGES.get(page) == Some(&"About") {
             if let Some(s) = app.session() {
                 tokio::spawn(async move {
@@ -244,6 +264,11 @@ impl Options {
             match key {
                 "theme" => p.theme = i,
                 "density" => p.compact = i == 1,
+                "accent" if i == crate::app::CUSTOM_ACCENT => {
+                    drop(p);
+                    self.open_picker(app);
+                    return;
+                }
                 "accent" => p.accent = i,
                 "wallpaper-dim" => p.wallpaper_dim = i.clamp(0, 70),
                 "wallpaper" => {
@@ -255,6 +280,53 @@ impl Options {
                     p.wallpaper = [crate::wallpaper::DEFAULT, crate::wallpaper::ACCENT, crate::wallpaper::PHOTO][i.clamp(0, 2) as usize].into();
                 }
                 _ => {}
+            }
+            p.save();
+        }
+        app.apply_look();
+        self.show_page(app);
+    }
+
+    fn open_picker(&self, app: &Rc<App>) {
+        let (accent, custom) = {
+            let p = app.prefs.borrow();
+            (p.accent, p.accent_custom.clone())
+        };
+        // start from the saved colour, else the accent in use
+        let rgb = crate::app::parse_hex(&custom).unwrap_or_else(|| {
+            let c = self.win.global::<crate::H>().get_accent();
+            ((c.red() as u32) << 16) | ((c.green() as u32) << 8) | c.blue() as u32
+        });
+        let (h, s) = crate::app::picker_sliders(rgb);
+        *self.picker_was.borrow_mut() = Some((accent, custom));
+        self.win.set_picker_hue(h);
+        self.win.set_picker_strength(s);
+        self.win.set_picker_code(format!("#{rgb:06X}").into());
+        self.win.set_picker_full(hex_colour(crate::app::picker_colour(h, 100)));
+        self.win.set_picker_open(true);
+        self.preview_accent(app, rgb);
+    }
+
+    /// Every open window shows the colour at once; nothing is saved until Use.
+    fn preview_accent(&self, app: &Rc<App>, rgb: u32) {
+        {
+            let mut p = app.prefs.borrow_mut();
+            p.accent = crate::app::CUSTOM_ACCENT;
+            p.accent_custom = format!("#{rgb:06X}");
+        }
+        app.apply_theme();
+    }
+
+    fn close_picker(&self, app: &Rc<App>, keep: bool) {
+        self.win.set_picker_open(false);
+        let was = self.picker_was.borrow_mut().take();
+        {
+            let mut p = app.prefs.borrow_mut();
+            if !keep {
+                if let Some((accent, custom)) = was {
+                    p.accent = accent;
+                    p.accent_custom = custom;
+                }
             }
             p.save();
         }
@@ -434,6 +506,7 @@ impl Options {
                     let d = crate::prefs::Prefs::default();
                     p.theme = d.theme;
                     p.accent = d.accent;
+                    p.accent_custom = d.accent_custom;
                     p.says = d.says;
                     p.tiles = d.tiles;
                     p.compact = d.compact;
@@ -454,3 +527,7 @@ impl Options {
 struct SendBox(Box<dyn FnOnce(&Rc<App>, &Options)>);
 // Only ever opened again on the UI thread (inside `ui`).
 unsafe impl Send for SendBox {}
+
+fn hex_colour(rgb: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
