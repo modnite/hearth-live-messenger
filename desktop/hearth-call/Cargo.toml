@@ -11,5 +11,10 @@ tokio = { workspace = true }
 parking_lot = { workspace = true }
 log = { workspace = true }
 futures = { workspace = true }
+cpal = "0.15"
 nokhwa = { version = "0.10", default-features = false, features = ["input-native", "output-threaded"] }
 zune-jpeg = "0.4"
+
+# Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.
+[target.'cfg(target_os = "linux")'.dependencies]
+livekit = { version = "0.14", features = ["rustls-tls-native-roots", "glib-main-loop"] }

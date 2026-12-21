@@ -129,6 +129,7 @@ pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<Call
     let c = CallWindow::new()?;
     c.set_call_title(if group { "Weekend crew" } else { "Mira" }.into());
     c.set_connected(true);
+    c.set_show_fit(true);
     c.set_state_line(if group { format!("{people} connected · 12:40") } else { "2 connected · 3:12".into() }.into());
     let t = |n: &str, local: bool, mic: bool, sp: bool| CallTile { id: n.into(), name: n.into(), letter: n[..1].to_uppercase().into(),
         fill: crate::pictures::name_colour(n, None), mic_on: mic, speaking: sp, is_local: local, ..Default::default() };

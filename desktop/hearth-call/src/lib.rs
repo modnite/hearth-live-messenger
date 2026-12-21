@@ -1,10 +1,9 @@
 //! Native Hearth calls.
 //!
 //! One [`CallEngine`] per call window. It joins the LiveKit room with a token from the Hearth
-//! server, publishes the microphone through LiveKit's platform audio (WebRTC's own device
-//! module: WASAPI on Windows, PulseAudio on Linux, with WebRTC's echo cancelling, noise
-//! suppression and gain control, the same processing a browser uses), plays everyone else
-//! through the speakers, and sends the webcam. The window listens to [`CallEvent`]s and asks
+//! server, publishes the microphone and plays everyone else through the speakers with Hearth's
+//! own sound path ([`audio`]: each device opened in its native format, with WebRTC's echo
+//! cancelling, noise suppression and gain control), and sends the webcam. The window listens to [`CallEvent`]s and asks
 //! for the latest [`Picture`] of each person on its own frame timer.
 //!
 //! Reliability rules carried over from the earlier call page, each learnt from a real failure:
@@ -15,8 +14,12 @@
 //! - A connection LiveKit could not resume is reported as `RejoinNeeded` (the window fetches a
 //!   fresh token and joins again); the call ends only when the person leaves or it is ended.
 
+mod audio;
 mod camera;
 mod model;
+mod screen;
+
+pub use screen::ShareQuality;
 
 pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
 
@@ -33,12 +36,13 @@ use livekit::webrtc::prelude::{
 };
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
-use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
+use audio::CallAudio;
 use camera::Camera;
+use livekit::webrtc::audio_source::RtcAudioSource;
 use model::user_of;
 
 /// The id this device's own camera picture is kept under.
@@ -54,7 +58,7 @@ struct State {
     cam_on: bool,
     muted_for_me: HashSet<String>,
     speaking: HashSet<String>,
-    audio: Option<PlatformAudio>,
+    audio: Option<Arc<CallAudio>>,
     mic_track: Option<LocalAudioTrack>,
     camera: Option<Camera>,
     cam_source: Option<NativeVideoSource>,
@@ -66,6 +70,10 @@ struct State {
     mic_device: Option<String>,
     speaker_device: Option<String>,
     camera_device: Option<String>,
+    screen: Option<screen::ScreenShare>,
+    screen_track: Option<LocalVideoTrack>,
+    screen_starting: bool,
+    share_quality: Option<ShareQuality>,
 }
 
 struct Inner {
@@ -119,40 +127,35 @@ impl CallEngine {
     // ------------------------------------------------------------------ devices
 
     pub fn microphones(&self) -> Vec<MediaDevice> {
-        match PlatformAudio::new() {
-            Ok(a) => a.recording_devices().map(|d| MediaDevice { id: d.id.as_str().to_string(), name: d.name }).collect(),
-            Err(_) => Vec::new(),
-        }
+        audio::microphones()
     }
 
     pub fn speakers(&self) -> Vec<MediaDevice> {
-        match PlatformAudio::new() {
-            Ok(a) => a.playout_devices().map(|d| MediaDevice { id: d.id.as_str().to_string(), name: d.name }).collect(),
-            Err(_) => Vec::new(),
-        }
+        audio::speakers()
     }
 
     pub fn cameras() -> Vec<MediaDevice> {
         Camera::list()
     }
 
-    /// Picks the devices (None = the system's default). Takes effect at once during a call.
+    /// Picks the devices (None = the system's default). Takes effect at once during a call;
+    /// only a device that actually changed is reopened.
     pub fn set_devices(&self, mic: Option<String>, speaker: Option<String>, camera: Option<String>) {
         let restart_cam;
         {
             let mut s = self.inner.state.lock();
             restart_cam = s.camera_device != camera && s.camera.is_some();
-            s.mic_device = mic.clone();
-            s.speaker_device = speaker.clone();
-            s.camera_device = camera;
             if let Some(audio) = &s.audio {
-                if let Some(m) = &mic {
-                    let _ = audio.switch_recording_device(&RecordingDeviceId::from_unchecked_guid(m));
+                if s.mic_device != mic {
+                    audio.set_microphone(mic.clone());
                 }
-                if let Some(sp) = &speaker {
-                    let _ = audio.switch_playout_device(&PlayoutDeviceId::from_unchecked_guid(sp));
+                if s.speaker_device != speaker {
+                    audio.set_speaker(speaker.clone());
                 }
             }
+            s.mic_device = mic;
+            s.speaker_device = speaker;
+            s.camera_device = camera;
         }
         if restart_cam {
             let me = self.clone();
@@ -191,34 +194,34 @@ impl CallEngine {
         }
         self.drop_room().await;
 
-        // Platform audio has to exist before the room connects, so WebRTC uses the real devices.
-        let audio_ok = {
+        // Speakers and microphone (kept across rejoins).
+        {
             let mut s = self.inner.state.lock();
             if s.audio.is_none() {
-                match PlatformAudio::new() {
-                    Ok(a) => {
-                        if let Some(m) = &s.mic_device {
-                            let _ = a.set_recording_device(&RecordingDeviceId::from_unchecked_guid(m));
-                        }
-                        if let Some(sp) = &s.speaker_device {
-                            let _ = a.set_playout_device(&PlayoutDeviceId::from_unchecked_guid(sp));
-                        }
-                        s.audio = Some(a);
-                    }
-                    Err(e) => log::warn!("platform audio: {e}"),
+                let events = self.inner.events.clone();
+                let on_error: audio::ErrorSink = Arc::new(move |m: String| {
+                    let _ = events.send(CallEvent::Failed(m));
+                });
+                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, on_error);
+                for id in &s.muted_for_me {
+                    a.set_muted(id, true);
                 }
+                s.audio = Some(Arc::new(a));
+            } else if let Some(a) = &s.audio {
+                a.set_mic_on(mic);
             }
-            s.audio.is_some()
-        };
-        if !audio_ok {
-            self.emit(CallEvent::Failed("No microphone or speakers were found.".into()));
         }
 
         let mut options = RoomOptions::default();
         options.auto_subscribe = true;
         options.adaptive_stream = false;
         options.dynacast = true;
-        let (room, rx) = Room::connect(url, token, options).await.map_err(|e| format!("Could not connect the call ({e})."))?;
+        let started = std::time::Instant::now();
+        let (room, rx) = Room::connect(url, token, options).await.map_err(|e| {
+            log::warn!("call: connect failed after {} ms: {e}", started.elapsed().as_millis());
+            format!("Could not connect the call ({e}).")
+        })?;
+        log::info!("call: connected to the media room in {} ms", started.elapsed().as_millis());
         let room = Arc::new(room);
         {
             let mut s = self.inner.state.lock();
@@ -235,11 +238,13 @@ impl CallEngine {
         let task = self.inner.rt.spawn(async move { me.event_loop(rx, generation).await });
         self.inner.state.lock().events_task = Some(task);
 
-        // People already there: their cameras.
+        // People already there: their cameras and voices.
         for (_, p) in room.remote_participants() {
             for (_, publication) in p.track_publications() {
-                if let Some(RemoteTrack::Video(v)) = publication.track() {
-                    self.start_video_reader(publication.sid().to_string(), p.identity().to_string(), v, generation);
+                match publication.track() {
+                    Some(RemoteTrack::Video(v)) => self.start_video_reader(publication.sid().to_string(), picture_key(&p.identity().to_string(), publication.source()), v, generation),
+                    Some(RemoteTrack::Audio(a)) => self.start_voice(publication.sid().to_string(), p.identity().to_string(), a),
+                    None => {}
                 }
             }
         }
@@ -282,18 +287,25 @@ impl CallEngine {
                 RoomEvent::TrackSubscribed { track, publication, participant } => {
                     let identity = participant.identity().to_string();
                     match track {
-                        RemoteTrack::Video(v) => self.start_video_reader(publication.sid().to_string(), identity, v, generation),
-                        RemoteTrack::Audio(a) => {
-                            if self.inner.state.lock().muted_for_me.contains(&identity) {
-                                a.disable();
-                            }
-                        }
+                        RemoteTrack::Video(v) => self.start_video_reader(publication.sid().to_string(), picture_key(&identity, publication.source()), v, generation),
+                        RemoteTrack::Audio(a) => self.start_voice(publication.sid().to_string(), identity, a),
                     }
                     self.report_participants();
                 }
                 RoomEvent::TrackUnsubscribed { publication, participant, .. } => {
-                    if let Some(h) = self.inner.state.lock().video_readers.remove(&publication.sid().to_string()) {
+                    let sid = publication.sid().to_string();
+                    let (reader, audio) = {
+                        let mut s = self.inner.state.lock();
+                        (s.video_readers.remove(&sid), s.audio.clone())
+                    };
+                    if let Some(h) = reader {
                         h.abort();
+                        // the last frame must not stay behind (a stopped screen share left a frozen picture)
+                        let key = picture_key(&participant.identity().to_string(), publication.source());
+                        self.inner.pictures.lock().remove(&key);
+                    }
+                    if let Some(a) = audio {
+                        a.remove_voice(&sid);
                     }
                     let _ = participant;
                     self.report_participants();
@@ -359,7 +371,13 @@ impl CallEngine {
         let id = identity.clone();
         let handle = self.inner.rt.spawn(async move {
             let mut stream = NativeVideoStream::new(track.rtc_track());
+            let subscribed = std::time::Instant::now();
+            let mut first = true;
             while let Some(frame) = stream.next().await {
+                if first {
+                    first = false;
+                    log::info!("call: first picture from {id} {} ms after subscribing", subscribed.elapsed().as_millis());
+                }
                 if me.inner.state.lock().generation != generation {
                     break;
                 }
@@ -379,27 +397,29 @@ impl CallEngine {
         let _ = identity;
     }
 
+    // ------------------------------------------------------------------ voices
+
+    fn start_voice(&self, sid: String, identity: String, track: RemoteAudioTrack) {
+        let audio = self.inner.state.lock().audio.clone();
+        if let Some(a) = audio {
+            a.add_voice(sid, identity, track);
+        }
+    }
+
     // ------------------------------------------------------------------ microphone
 
     async fn publish_mic(&self, room: &Room) {
         let (source, mic_on) = {
             let s = self.inner.state.lock();
-            (s.audio.as_ref().map(|a| a.rtc_source()), s.mic_on)
+            (s.audio.as_ref().map(|a| a.source()), s.mic_on)
         };
         let Some(source) = source else { return };
-        let track = LocalAudioTrack::create_audio_track("microphone", source);
+        let track = LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
         let options = TrackPublishOptions { source: TrackSource::Microphone, dtx: true, red: true, ..Default::default() };
         match room.local_participant().publish_track(LocalTrack::Audio(track.clone()), options).await {
             Ok(_) => {
-                if mic_on {
-                    if let Some(a) = &self.inner.state.lock().audio {
-                        let _ = a.start_recording();
-                    }
-                } else {
+                if !mic_on {
                     track.mute();
-                    if let Some(a) = &self.inner.state.lock().audio {
-                        let _ = a.stop_recording();
-                    }
                 }
                 self.inner.state.lock().mic_track = Some(track);
             }
@@ -416,7 +436,7 @@ impl CallEngine {
             }
             if let Some(a) = &s.audio {
                 // Closed while muted, so the system's "microphone in use" light goes out too.
-                let _ = if on { a.start_recording() } else { a.stop_recording() };
+                a.set_mic_on(on);
             }
         }
         self.report_local();
@@ -486,7 +506,9 @@ impl CallEngine {
             let (sy, su, sv) = buffer.strides();
             let (y, u, v) = buffer.data_mut();
             yuv_helper::abgr_to_i420(&picture.rgba, w * 4, y, sy, u, su, v, sv, w as i32, h as i32);
-            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer };
+            // A real capture time: with 0 on every frame WebRTC saw no time pass between
+            // pictures, which upset its frame-rate and bitrate control (slow, choppy video).
+            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: picture.captured_us, frame_metadata: None, buffer };
             source.capture_frame(&frame);
         }
         self.inner.pictures.lock().insert(LOCAL.to_string(), picture);
@@ -579,21 +601,11 @@ impl CallEngine {
 
     /// Silences one person on this device only.
     pub fn set_muted_for_me(&self, identity: &str, muted: bool) {
-        let room = {
+        {
             let mut s = self.inner.state.lock();
             if muted { s.muted_for_me.insert(identity.to_string()); } else { s.muted_for_me.remove(identity); }
-            s.room.clone()
-        };
-        if let Some(room) = room {
-            for (id, p) in room.remote_participants() {
-                if id.to_string() != identity {
-                    continue;
-                }
-                for (_, publication) in p.track_publications() {
-                    if let Some(RemoteTrack::Audio(a)) = publication.track() {
-                        if muted { a.disable() } else { a.enable() }
-                    }
-                }
+            if let Some(a) = &s.audio {
+                a.set_muted(identity, muted);
             }
         }
         self.report_participants();
@@ -601,7 +613,7 @@ impl CallEngine {
 
     fn report_local(&self) {
         let s = self.inner.state.lock();
-        let m = LocalMedia { mic: s.mic_on, cam: s.cam_on };
+        let m = LocalMedia { mic: s.mic_on, cam: s.cam_on, screen: s.screen.is_some() || s.screen_starting };
         drop(s);
         self.emit(CallEvent::Local(m));
     }
@@ -623,6 +635,7 @@ impl CallEngine {
                 speaking: speaking.contains(&id),
                 muted_for_me: false,
                 is_local: true,
+                is_screen: false,
                 id,
             });
             let mut remotes: Vec<_> = room.remote_participants().into_values().collect();
@@ -630,16 +643,34 @@ impl CallEngine {
             for p in remotes {
                 let id = p.identity().to_string();
                 let pubs: Vec<_> = p.track_publications().into_values().collect();
+                let showing = |x: &&RemoteTrackPublication| x.kind() == TrackKind::Video && !x.is_muted() && x.track().is_some();
+                let sharing = pubs.iter().any(|x| showing(&x) && x.source() == TrackSource::Screenshare);
                 list.push(CallParticipant {
                     user_id: user_of(&id),
                     name: p.name(),
-                    has_video: pubs.iter().any(|x| x.kind() == TrackKind::Video && !x.is_muted() && x.track().is_some()),
+                    has_video: pubs.iter().any(|x| showing(&x) && x.source() != TrackSource::Screenshare),
                     mic_on: pubs.iter().any(|x| x.kind() == TrackKind::Audio && !x.is_muted()),
                     speaking: speaking.contains(&id),
                     muted_for_me: muted.contains(&id),
                     is_local: false,
-                    id,
+                    is_screen: false,
+                    id: id.clone(),
                 });
+                // A shared screen is a tile of its own (it used to land on the sharer's camera tile,
+                // and the two pictures took turns there).
+                if sharing {
+                    list.push(CallParticipant {
+                        user_id: user_of(&id),
+                        name: p.name(),
+                        has_video: true,
+                        mic_on: true,
+                        speaking: false,
+                        muted_for_me: false,
+                        is_local: false,
+                        is_screen: true,
+                        id: format!("{SCREEN}{id}"),
+                    });
+                }
             }
         }
         self.emit(CallEvent::Participants(list));
@@ -690,6 +721,8 @@ impl CallEngine {
             s.cam_publishing = false;
             s.cam_size = (0, 0);
             s.mic_track = None;
+            s.screen = None;
+            s.screen_track = None;
             (s.room.take(), std::mem::take(&mut s.video_readers), s.events_task.take())
         };
         for (_, h) in readers {
@@ -699,17 +732,98 @@ impl CallEngine {
             t.abort();
         }
         self.inner.pictures.lock().retain(|k, _| k == LOCAL);
+        if let Some(a) = self.inner.state.lock().audio.clone() {
+            a.remove_all_voices();
+        }
         if let Some(room) = room {
             let _ = room.close().await;
         }
     }
 
+    // ------------------------------------------------------------------ screen sharing
+
+    pub fn share_quality(&self) -> ShareQuality {
+        self.inner.state.lock().share_quality.unwrap_or(ShareQuality::Everyday)
+    }
+
+    /// Takes effect the next time sharing starts (as on Android).
+    pub fn set_share_quality(&self, q: ShareQuality) {
+        self.inner.state.lock().share_quality = Some(q);
+    }
+
+    /// Starts or stops sharing the screen (the whole screen on Windows; on Linux the desktop's
+    /// own picker asks for a screen or a window).
+    pub async fn set_screen(&self, on: bool) {
+        if !on {
+            self.stop_screen().await;
+            return;
+        }
+        let (room, q) = {
+            let mut s = self.inner.state.lock();
+            if s.screen.is_some() || s.screen_starting {
+                return;
+            }
+            let Some(room) = s.room.clone() else { return };
+            s.screen_starting = true;
+            (room, s.share_quality.unwrap_or(ShareQuality::Everyday))
+        };
+        self.report_local();
+        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
+        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let options = TrackPublishOptions {
+            source: TrackSource::Screenshare,
+            video_codec: VideoCodec::VP8,
+            simulcast: false,
+            video_encoding: Some(livekit::options::VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 }),
+            ..Default::default()
+        };
+        let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
+        if let Err(e) = result {
+            self.inner.state.lock().screen_starting = false;
+            self.report_local();
+            self.emit(CallEvent::Failed(format!("Your screen could not be shared ({e}).")));
+            return;
+        }
+        let me = self.clone();
+        let rt = self.inner.rt.clone();
+        let share = screen::ScreenShare::start(source, q, move |why| {
+            rt.spawn(async move {
+                me.stop_screen().await;
+                if let Some(msg) = why {
+                    me.emit(CallEvent::Failed(msg));
+                }
+            });
+        });
+        {
+            let mut s = self.inner.state.lock();
+            s.screen_starting = false;
+            s.screen = Some(share);
+            s.screen_track = Some(track);
+        }
+        log::info!("screen share: started ({})", q.label());
+        self.report_local();
+    }
+
+    async fn stop_screen(&self) {
+        let (share, track, room) = {
+            let mut s = self.inner.state.lock();
+            (s.screen.take(), s.screen_track.take(), s.room.clone())
+        };
+        if let Some(sh) = share {
+            sh.stop();
+        }
+        if let (Some(t), Some(room)) = (track, room) {
+            let _ = room.local_participant().unpublish_track(&t.sid()).await;
+        }
+        self.report_local();
+    }
+
     fn stop_devices(&self) {
+        self.inner.state.lock().screen = None;
         self.stop_camera();
         let audio = self.inner.state.lock().audio.take();
         if let Some(a) = audio {
-            let _ = a.stop_recording();
-            a.release();
+            a.stop();
         }
     }
 }
@@ -717,5 +831,16 @@ impl CallEngine {
 impl Default for CallEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Pictures of a shared screen are kept under this prefix plus the sharer's identity.
+pub const SCREEN: &str = "screen:";
+
+fn picture_key(identity: &str, source: TrackSource) -> String {
+    if source == TrackSource::Screenshare {
+        format!("{SCREEN}{identity}")
+    } else {
+        identity.to_string()
     }
 }

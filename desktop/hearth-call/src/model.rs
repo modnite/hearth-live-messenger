@@ -15,6 +15,8 @@ pub struct CallParticipant {
     /// Silenced for this person only ("Mute for me").
     pub muted_for_me: bool,
     pub is_local: bool,
+    /// A shared screen (id = SCREEN + the sharer's identity), not a person.
+    pub is_screen: bool,
 }
 
 /// What this device is really sending.
@@ -22,6 +24,8 @@ pub struct CallParticipant {
 pub struct LocalMedia {
     pub mic: bool,
     pub cam: bool,
+    /// Sharing the screen (or starting to).
+    pub screen: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,11 +71,15 @@ pub struct Picture {
     pub rgba: Arc<Vec<u8>>,
     /// Increases with every picture, so a viewer can tell a new one from the one it shows.
     pub serial: u64,
+    /// When it was made, in microseconds on a clock that only goes forward.
+    pub captured_us: i64,
 }
 
 impl Picture {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
-        Picture { width, height, rgba: Arc::new(rgba), serial: SERIAL.fetch_add(1, Ordering::Relaxed) }
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let captured_us = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as i64 + 1;
+        Picture { width, height, rgba: Arc::new(rgba), serial: SERIAL.fetch_add(1, Ordering::Relaxed), captured_us }
     }
 }
 

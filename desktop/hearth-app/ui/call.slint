@@ -1,7 +1,7 @@
 // The call window: always night sky. Tiles with video or the person's tile, a round dock:
 // camera, mic, layout, people, fullscreen, Leave.
 import { H, T } from "theme.slint";
-import { G, Glyph, FramedTile, HearthSpinner } from "parts.slint";
+import { G, Glyph, FramedTile, HearthSpinner, PillButton, PillKind } from "parts.slint";
 
 export struct CallTile {
     id: string,
@@ -16,6 +16,7 @@ export struct CallTile {
     speaking: bool,
     muted-for-me: bool,
     is-local: bool,
+    is-screen: bool,
 }
 
 component DockButton inherits Rectangle {
@@ -35,6 +36,7 @@ component DockButton inherits Rectangle {
 component Tile inherits Rectangle {
     in property <CallTile> t;
     in property <bool> small: false;
+    in property <bool> fit: true;
     callback clicked();
     callback double-clicked();
     border-radius: 12px;
@@ -46,7 +48,8 @@ component Tile inherits Rectangle {
         width: parent.width;
         height: parent.height;
         source: t.video;
-        image-fit: contain;
+        // a shared screen is always shown whole; cameras follow Fit / Fill
+        image-fit: t.is-screen || root.fit ? contain : cover;
     }
     if !t.has-video: VerticalLayout {
         alignment: center;
@@ -100,6 +103,17 @@ export component CallWindow inherits Window {
     in-out property <int> focus-index: 0;
     in-out property <string> notice;
     in-out property <bool> full: false;
+    // Fit: every camera picture whole (bars around it). Fill: cropped to fill its tile. Like Android.
+    in-out property <bool> fit-video: true;
+    in-out property <bool> show-fit: false;
+    // screen sharing, with Android's three qualities
+    in-out property <bool> sharing: false;
+    in-out property <[string]> qualities;
+    in-out property <int> quality-index: 1;
+    in-out property <string> quality-label: "Everyday";
+    property <bool> quality-open: false;
+    callback toggle-screen();
+    callback pick-quality(int);
     in-out property <[string]> mics;
     in-out property <[string]> speakers;
     in-out property <[string]> cameras;
@@ -171,7 +185,7 @@ export component CallWindow inherits Window {
     property <length> stage-x: 16px;
     property <length> stage-y: 76px;
     property <length> stage-w: root.width - 32px;
-    property <length> stage-h: root.height - 76px - 96px;
+    property <length> stage-h: root.height - 76px - 96px - (root.connected ? 40px : 0);
     property <int> n: root.tiles.length;
     property <int> cols: n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
     property <int> rows: ceil(n / cols);
@@ -188,6 +202,7 @@ export component CallWindow inherits Window {
         property <length> tw: root.n == 1 ? min(cw, 420px) : cw;
         property <length> th: root.n == 1 ? min(ch, 300px) : min(ch, cw * 0.75);
         for t[i] in root.tiles: Tile {
+            fit: root.fit-video;
             t: t;
             small: root.n > 4;
             // a last row that isn't full is centred
@@ -208,6 +223,7 @@ export component CallWindow inherits Window {
         height: stage-h;
         property <length> strip-w: root.n > 1 ? min(180px, self.width * 0.24) : 0;
         Tile {
+            fit: root.fit-video;
             t: root.tiles[min(root.focus-index, root.n - 1)];
             x: 0;
             y: 0;
@@ -224,6 +240,7 @@ export component CallWindow inherits Window {
             content-height: max(self.height, (root.n - 1) * (parent.strip-w * 0.62 + root.gap));
             interactive: true;
             for t[i] in root.tiles: Tile {
+            fit: root.fit-video;
                 visible: i != root.focus-index;
                 t: t;
                 small: true;
@@ -277,6 +294,17 @@ export component CallWindow inherits Window {
         }
     }
 
+    // pills above the dock (Android's pill row)
+    if !root.ringing-in && root.connected: HorizontalLayout {
+        y: root.height - 16px - 64px - 10px - 30px;
+        height: 30px;
+        alignment: center;
+        spacing: 8px;
+        if root.show-fit: PillButton { text: root.fit-video ? "Fit" : "Fill"; clicked => { root.fit-video = !root.fit-video; } }
+        PillButton { text: root.sharing ? "Stop sharing" : "Share screen"; kind: root.sharing ? PillKind.primary : PillKind.plain; clicked => { root.toggle-screen(); } }
+        PillButton { text: "Quality: " + root.quality-label; clicked => { root.quality-open = !root.quality-open; root.people-open = false; root.devices-open = false; } }
+    }
+
     // dock
     if !root.ringing-in: Rectangle {
         y: root.height - self.height - 16px;
@@ -316,8 +344,36 @@ export component CallWindow inherits Window {
     }
 
     // people panel
-    if root.people-open || root.devices-open || root.person-menu >= 0: TouchArea {
-        clicked => { root.people-open = false; root.devices-open = false; root.person-menu = -1; }
+    if root.people-open || root.devices-open || root.quality-open || root.person-menu >= 0: TouchArea {
+        clicked => { root.people-open = false; root.devices-open = false; root.quality-open = false; root.person-menu = -1; }
+    }
+    if root.quality-open: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 132px;
+        width: 260px;
+        height: qcol.preferred-height;
+        border-radius: 12px;
+        background: #0e1c26f2;
+        border-width: 1px;
+        border-color: #2a3a48;
+        qcol := VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            Text { text: "Screen sharing quality"; color: T.call-text; font-size: T.body; font-weight: 700; height: 26px; vertical-alignment: center; x: 8px; }
+            for q[i] in root.qualities: Rectangle {
+                height: 34px;
+                border-radius: 8px;
+                background: qta.has-hover ? #ffffff14 : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Text { text: i == root.quality-index ? "✓" : ""; width: 14px; color: T.call-text; vertical-alignment: center; }
+                    Text { text: q; color: T.call-text; font-size: T.body; vertical-alignment: center; }
+                }
+                qta := TouchArea { mouse-cursor: pointer; clicked => { root.pick-quality(i); root.quality-open = false; } }
+            }
+        }
     }
     if root.people-open: Rectangle {
         x: (root.width - self.width) / 2;

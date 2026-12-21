@@ -56,7 +56,7 @@ pub fn call(room_id: &str, who: &str) {
 #[cfg(windows)]
 fn show(room_id: String, who: String, body: String) {
     use tauri_winrt_notification::{IconCrop, Toast};
-    let mut t = Toast::new(AUMID).title(&who).text1(&body);
+    let mut t = Toast::new(AUMID).title(&who).text1(&body).sound(None);
     if let Some(icon) = icon_file() {
         t = t.icon(&icon, IconCrop::Square, "");
     }

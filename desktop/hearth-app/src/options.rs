@@ -135,7 +135,8 @@ impl Options {
             ],
             "Notifications and sounds" => vec![
                 switch("notify", "Show a notification when a message arrives", p.notify),
-                switch("sounds", "Play sounds, including the ringing for incoming calls", p.sounds),
+                switch("chat-sounds", "Sounds in chats", p.chat_sounds),
+                switch("sounds", "Notification sound and ringtone", p.sounds),
             ],
             "Files and backup" => vec![
                 value("Save downloads to", &hearth_core::store::data_dir().join("downloads").display().to_string()),
@@ -196,12 +197,14 @@ impl Options {
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
                 "sounds" => p.sounds = v,
+                "chat-sounds" => p.chat_sounds = v,
                 "tiles" => p.tiles = v,
                 "footer" => p.footer = v,
                 "doodles" => p.doodles = v,
                 _ => {}
             }
             p.save();
+            crate::sounds::set_prefs(p.chat_sounds, p.sounds);
         }
         app.apply_look();
         for c in app.convs.borrow().values() {

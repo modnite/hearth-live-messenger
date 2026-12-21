@@ -15,6 +15,7 @@ mod options;
 mod pictures;
 mod prefs;
 mod shake;
+mod sounds;
 mod startup;
 mod tray;
 mod voice;
@@ -27,7 +28,13 @@ use slint::ComponentHandle;
 fn main() -> anyhow::Result<()> {
     startup::mark("main");
     notify::register();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
+    // each start) so a call problem on someone's PC can be read afterwards.
+    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,hearth_call=info"));
+    if let Ok(f) = std::fs::File::create(hearth_core::store::data_dir().join("hearth.log")) {
+        logger.target(env_logger::Target::Pipe(Box::new(f)));
+    }
+    logger.format_timestamp_millis().init();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
     select_backend();

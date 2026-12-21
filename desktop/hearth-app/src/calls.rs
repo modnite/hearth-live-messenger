@@ -45,6 +45,12 @@ impl CallCtl {
         {
             let p = app.prefs.borrow();
             engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
+            let q = hearth_call::ShareQuality::from_key(&p.share_quality);
+            engine.set_share_quality(q);
+            let rows: Vec<SharedString> = hearth_call::ShareQuality::ALL.iter().map(|x| format!("{} \u{00B7} {}", x.label(), x.note()).into()).collect();
+            win.set_qualities(ModelRc::from(Rc::new(VecModel::from(rows))));
+            win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
+            win.set_quality_label(q.label().into());
         }
         let ctl = Rc::new(CallCtl {
             win,
@@ -63,7 +69,7 @@ impl CallCtl {
         });
         ctl.wire(app);
         ctl.listen();
-        ctl.fill_devices();
+        ctl.fill_devices(app);
         // pictures ~30 times a second, the clock and the 10 s state report once a second
         let w = Rc::downgrade(&ctl);
         let frames = slint::Timer::default();
@@ -115,6 +121,22 @@ impl CallCtl {
             let e = c.engine.clone();
             tokio::spawn(async move { e.set_camera(on).await });
             c.report(&app);
+        });
+        on!(on_toggle_screen, |c, app| {
+            let _ = &app;
+            let on = !c.win.get_sharing();
+            c.win.set_sharing(on);
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_screen(on).await });
+        });
+        on!(on_pick_quality, |c, app, i| {
+            let q = hearth_call::ShareQuality::ALL[(i.max(0) as usize).min(2)];
+            c.engine.set_share_quality(q);
+            c.win.set_quality_index(i);
+            c.win.set_quality_label(q.label().into());
+            let mut p = app.prefs.borrow_mut();
+            p.share_quality = q.key().into();
+            p.save();
         });
         on!(on_toggle_full, |c, app| {
             let _ = &app;
@@ -177,6 +199,7 @@ impl CallCtl {
         match ev {
             CallEvent::Joined { .. } => {
                 self.joined.set(true);
+                crate::sounds::set_in_call(true);
                 self.joining.set(false);
                 self.win.set_connected(true);
                 self.win.set_notice(SharedString::new());
@@ -216,6 +239,7 @@ impl CallCtl {
                 self.win.set_mic_on(m.mic);
                 self.win.set_camera_on(m.cam);
                 self.win.set_camera_busy(false);
+                self.win.set_sharing(m.screen);
                 self.report(app);
             }
             CallEvent::Connection(c) => {
@@ -244,6 +268,25 @@ impl CallCtl {
                 let name = user.as_ref().map(|u| u.name().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.clone());
                 let pic = app.avatar(user.as_ref().and_then(|u| u.avatar.as_deref()));
                 let old = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).find(|t| t.id == p.id.as_str());
+                if p.is_screen {
+                    // a shared screen: no avatar, just the picture once it arrives
+                    let label = format!("{name}'s screen");
+                    return CallTile {
+                        id: p.id.clone().into(),
+                        name: label.into(),
+                        letter: letter(&name).into(),
+                        fill: name_colour(&name, user.as_ref().and_then(|u| u.avatar_color.as_deref())),
+                        has_picture: false,
+                        picture: Default::default(),
+                        has_video: old.as_ref().map(|t| t.has_video).unwrap_or(false),
+                        video: old.map(|t| t.video).unwrap_or_default(),
+                        mic_on: true,
+                        speaking: false,
+                        muted_for_me: false,
+                        is_local: false,
+                        is_screen: true,
+                    };
+                }
                 CallTile {
                     id: p.id.clone().into(),
                     name: if p.is_local { "You".into() } else { name.clone().into() },
@@ -257,10 +300,17 @@ impl CallCtl {
                     speaking: p.speaking,
                     muted_for_me: p.muted_for_me,
                     is_local: p.is_local,
+                    is_screen: false,
                 }
             })
             .collect();
+        // Fit / Fill shows once someone else's camera or a shared screen is on, as on Android
+        self.win.set_show_fit(parts.iter().any(|p| !p.is_local && p.has_video));
         drop(parts);
+        // A screen share that just started is shown large, like on Android (a tile picked by hand
+        // stays picked until then).
+        let before: Vec<String> = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).map(|t| t.id.to_string()).collect();
+        let new_share = tiles.iter().position(|t| t.id.starts_with(hearth_call::SCREEN) && !before.iter().any(|b| b == t.id.as_str()));
         if tiles.len() == self.tiles.row_count() {
             for (i, t) in tiles.into_iter().enumerate() {
                 self.tiles.set_row_data(i, t);
@@ -268,7 +318,10 @@ impl CallCtl {
         } else {
             self.tiles.set_vec(tiles);
         }
-        if self.win.get_focus_index() as usize >= self.tiles.row_count() {
+        if let Some(i) = new_share {
+            self.win.set_focus_index(i as i32);
+            self.win.set_focus_layout(true);
+        } else if self.win.get_focus_index() as usize >= self.tiles.row_count() {
             self.win.set_focus_index(0);
         }
         self.tick(app);
@@ -285,7 +338,9 @@ impl CallCtl {
                 }
                 continue;
             }
-            let Some(pic) = self.engine.picture(&t.id) else { continue };
+            // My own camera is kept under hearth_call::LOCAL, not under my call identity.
+            let key = if t.is_local { hearth_call::LOCAL } else { t.id.as_str() };
+            let Some(pic) = self.engine.picture(key) else { continue };
             let seen = self.serials.borrow().get(t.id.as_str()).copied();
             if seen == Some(pic.serial) {
                 continue;
@@ -299,6 +354,8 @@ impl CallCtl {
     }
 
     fn tick(&self, app: &App) {
+        // the ringtone follows the window's ringing state (answered elsewhere, stopped, closed)
+        crate::sounds::ring(self.win.get_ringing_in() && !self.closed.get());
         if self.win.get_ringing_in() {
             return;
         }
@@ -333,33 +390,56 @@ impl CallCtl {
         });
     }
 
-    fn fill_devices(&self) {
-        let mics = self.engine.microphones();
-        let speakers = self.engine.speakers();
-        let cams = CallEngine::cameras();
-        let names = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> { ModelRc::new(VecModel::from(v.iter().map(|d| SharedString::from(d.name.as_str())).collect::<Vec<_>>())) };
-        self.win.set_mics(names(&mics));
-        self.win.set_speakers(names(&speakers));
-        self.win.set_cameras(names(&cams));
-        self.win.set_mic_index(0);
-        self.win.set_speaker_index(0);
-        self.win.set_camera_index(0);
+    /// Fills the device panel. Microphones and speakers start with "System default"; the row
+    /// shown as picked is the one actually in use (a saved device that is gone falls back to
+    /// the default, and the saved choice is cleared).
+    fn fill_devices(&self, app: &App) {
+        let mut p = app.prefs.borrow_mut();
+        let (mics, speakers, cams) = (self.engine.microphones(), self.engine.speakers(), CallEngine::cameras());
+        let with_default = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> {
+            let mut names = vec![SharedString::from("System default")];
+            names.extend(v.iter().map(|d| SharedString::from(d.name.as_str())));
+            ModelRc::new(VecModel::from(names))
+        };
+        let pos = |v: &Vec<hearth_call::MediaDevice>, id: &Option<String>| id.as_ref().and_then(|id| v.iter().position(|d| &d.id == id));
+        let mut changed = false;
+        let mic_at = pos(&mics, &p.mic);
+        if mic_at.is_none() && p.mic.is_some() {
+            p.mic = None;
+            changed = true;
+        }
+        let spk_at = pos(&speakers, &p.speaker);
+        if spk_at.is_none() && p.speaker.is_some() {
+            p.speaker = None;
+            changed = true;
+        }
+        let cam_at = pos(&cams, &p.camera);
+        if cam_at.is_none() && p.camera.is_some() {
+            p.camera = None;
+            changed = true;
+        }
+        self.win.set_mics(with_default(&mics));
+        self.win.set_speakers(with_default(&speakers));
+        self.win.set_cameras(ModelRc::new(VecModel::from(cams.iter().map(|d| SharedString::from(d.name.as_str())).collect::<Vec<_>>())));
+        self.win.set_mic_index(mic_at.map_or(0, |i| i as i32 + 1));
+        self.win.set_speaker_index(spk_at.map_or(0, |i| i as i32 + 1));
+        self.win.set_camera_index(cam_at.unwrap_or(0) as i32);
+        if changed {
+            self.engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
+            p.save();
+        }
     }
 
     fn pick_device(&self, app: &App, kind: &str, i: usize) {
         let mut p = app.prefs.borrow_mut();
         match kind {
             "mic" => {
-                if let Some(d) = self.engine.microphones().get(i) {
-                    p.mic = Some(d.id.clone());
-                    self.win.set_mic_index(i as i32);
-                }
+                p.mic = if i == 0 { None } else { self.engine.microphones().get(i - 1).map(|d| d.id.clone()) };
+                self.win.set_mic_index(if p.mic.is_some() { i as i32 } else { 0 });
             }
             "speaker" => {
-                if let Some(d) = self.engine.speakers().get(i) {
-                    p.speaker = Some(d.id.clone());
-                    self.win.set_speaker_index(i as i32);
-                }
+                p.speaker = if i == 0 { None } else { self.engine.speakers().get(i - 1).map(|d| d.id.clone()) };
+                self.win.set_speaker_index(if p.speaker.is_some() { i as i32 } else { 0 });
             }
             _ => {
                 if let Some(d) = CallEngine::cameras().get(i) {
@@ -368,6 +448,7 @@ impl CallCtl {
                 }
             }
         }
+        // Only the device that changed is reopened, at once, also mid-call.
         self.engine.set_devices(p.mic.clone(), p.speaker.clone(), p.camera.clone());
         p.save();
     }
@@ -403,6 +484,7 @@ impl CallCtl {
 
     fn answer(self: &Rc<Self>, app: &Rc<App>) {
         self.win.set_ringing_in(false);
+        crate::sounds::ring(false);
         if let Some(s) = app.session() {
             let room = self.room_id.clone();
             tokio::spawn(async move {
@@ -462,6 +544,11 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
+        crate::sounds::ring(false);
+        if self.joined.get() {
+            crate::sounds::set_in_call(false);
+            crate::sounds::play(crate::sounds::Kind::CallEnd);
+        }
         let e = self.engine.clone();
         tokio::spawn(async move { e.leave().await });
         let _ = self.win.hide();
@@ -540,6 +627,7 @@ pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
     ctl.win.set_ringing_line(format!("{from} is calling").into());
     ctl.win.set_state_line("Ringing".into());
     crate::notify::call(room_id, from);
+    crate::sounds::ring(true);
 }
 
 pub fn ring_stopped(app: &Rc<App>, room_id: &str) {

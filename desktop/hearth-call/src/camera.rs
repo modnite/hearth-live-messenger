@@ -3,11 +3,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 use std::thread::JoinHandle;
 
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{
-    ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType, Resolution,
+    ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
 };
 use nokhwa::Camera as NCamera;
 
@@ -25,13 +26,17 @@ impl Camera {
         match nokhwa::query(ApiBackend::Auto) {
             Ok(list) => list
                 .into_iter()
+                .filter(|c| is_capture_node(&c.index().to_string()))
                 .map(|c| MediaDevice { id: c.index().to_string(), name: c.human_name() })
                 .collect(),
-            Err(_) => Vec::new(),
+            Err(e) => {
+                log::warn!("camera: could not list cameras: {e}");
+                Vec::new()
+            }
         }
     }
 
-    /// Opens the camera (None = the first) at up to 1280x720 and starts delivering pictures.
+    /// Opens the camera (None = the first) at up to 720p and starts delivering pictures.
     /// Returns once the camera really opened, or with a readable error.
     pub fn start(device: Option<&str>, sink: PictureSink) -> Result<Camera, String> {
         let index = match device {
@@ -39,7 +44,11 @@ impl Camera {
                 Ok(n) => CameraIndex::Index(n),
                 Err(_) => CameraIndex::String(id.to_string()),
             },
-            None => CameraIndex::Index(0),
+            // the first real camera (on Linux /dev/video0 is not always one)
+            None => match Self::list().first().and_then(|d| d.id.parse::<u32>().ok()) {
+                Some(n) => CameraIndex::Index(n),
+                None => return Err("No camera was found.".into()),
+            },
         };
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -47,29 +56,52 @@ impl Camera {
         let thread = std::thread::Builder::new()
             .name("hearth-camera".into())
             .spawn(move || {
-                // Closest to 720p at 30 fps the camera offers; MJPEG or YUYV are both fine.
-                let wanted = RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(CameraFormat::new(
-                    Resolution::new(1280, 720),
-                    FrameFormat::MJPEG,
-                    30,
-                )));
-                let mut cam = match NCamera::new(index.clone(), wanted) {
+                // Open with the camera's default, then pick a smooth format ourselves: nokhwa's
+                // "Closest" needs an exact 1280x720 MJPEG mode and otherwise fell back to the
+                // highest frame rate (often 1080p MJPEG at 60 fps: far too heavy to decode and
+                // encode on the CPU, which made sent video slow and choppy).
+                // If a mode is refused (some V4L2 cameras list modes they then won't start),
+                // the next best one is tried.
+                let opened = Instant::now();
+                let mut cam = match NCamera::new(index.clone(), RequestedFormat::new::<RgbFormat>(RequestedFormatType::None))
+                    .or_else(|_| NCamera::new(index, RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate)))
+                {
                     Ok(c) => c,
-                    Err(_) => match NCamera::new(
-                        index,
-                        RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate),
-                    ) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(message(&e.to_string())));
-                            return;
-                        }
-                    },
+                    Err(e) => {
+                        log::warn!("camera: open failed: {e}");
+                        let _ = ready_tx.send(Err(message(&e.to_string())));
+                        return;
+                    }
                 };
-                if let Err(e) = cam.open_stream() {
-                    let _ = ready_tx.send(Err(message(&e.to_string())));
-                    return;
+                let ranked = cam.compatible_camera_formats().map(|f| rank_formats(&f)).unwrap_or_default();
+                let mut last_error = None;
+                let mut started = false;
+                for fmt in ranked.iter().take(6) {
+                    if let Err(e) = cam.set_camera_requset(RequestedFormat::new::<RgbFormat>(RequestedFormatType::Exact(*fmt))) {
+                        log::warn!("camera: could not select {fmt}: {e}");
+                        last_error = Some(e.to_string());
+                        continue;
+                    }
+                    match cam.open_stream() {
+                        Ok(()) => {
+                            started = true;
+                            break;
+                        }
+                        Err(e) => {
+                            log::warn!("camera: {fmt} would not start: {e}");
+                            last_error = Some(e.to_string());
+                        }
+                    }
                 }
+                if !started {
+                    // whatever the camera chose itself
+                    if let Err(e) = cam.open_stream() {
+                        log::warn!("camera: would not start: {e}");
+                        let _ = ready_tx.send(Err(message(&last_error.unwrap_or_else(|| e.to_string()))));
+                        return;
+                    }
+                }
+                log::info!("camera: using {} (started in {} ms)", cam.camera_format(), opened.elapsed().as_millis());
                 let _ = ready_tx.send(Ok(()));
                 while !stop2.load(Ordering::Relaxed) {
                     let frame = match cam.frame() {
@@ -158,22 +190,13 @@ fn to_rgba(format: FrameFormat, data: &[u8], w: u32, h: u32) -> Option<(Vec<u8>,
             Some((out, w, h))
         }
         FrameFormat::NV12 => {
-            if data.len() < px * 3 / 2 {
+            if data.len() < px * 3 / 2 || w % 2 != 0 || h % 2 != 0 {
                 return None;
             }
             let (yp, uv) = data.split_at(px);
             let mut out = vec![255u8; px * 4];
-            for row in 0..h as usize {
-                for col in 0..w as usize {
-                    let y = yp[row * w as usize + col] as f32;
-                    let c = (row / 2) * w as usize + (col / 2) * 2;
-                    let (u, v) = (uv[c] as f32 - 128.0, uv[c + 1] as f32 - 128.0);
-                    let o = (row * w as usize + col) * 4;
-                    out[o] = clamp(y + 1.402 * v);
-                    out[o + 1] = clamp(y - 0.344 * u - 0.714 * v);
-                    out[o + 2] = clamp(y + 1.772 * u);
-                }
-            }
+            // libyuv; its "ABGR" is R,G,B,A in memory
+            livekit::webrtc::native::yuv_helper::nv12_to_abgr(yp, w, &uv[..px / 2], w, &mut out, w * 4, w as i32, h as i32);
             Some((out, w, h))
         }
         FrameFormat::RAWRGB => {
@@ -196,6 +219,92 @@ fn to_rgba(format: FrameFormat, data: &[u8], w: u32, h: u32) -> Option<(Vec<u8>,
     }
 }
 
+/// The smoothest sensible mode: at least 24 fps first, then the largest picture up to 720p,
+/// then no more than 30 fps (more only costs CPU), then the cheapest format to decode.
+const MAX_HEIGHT: u32 = 720;
+
+/// Every usable mode, best first.
+fn rank_formats(formats: &[CameraFormat]) -> Vec<CameraFormat> {
+    let cost = |f: FrameFormat| match f {
+        FrameFormat::NV12 => 3,
+        FrameFormat::MJPEG => 2,
+        FrameFormat::YUYV => 1,
+        _ => 0,
+    };
+    let mut usable: Vec<CameraFormat> = formats.iter().copied().filter(|f| cost(f.format()) > 0 && f.frame_rate() > 0).collect();
+    usable.sort_by_key(|f| {
+        let (fps, h) = (f.frame_rate(), f.resolution().height());
+        let fits = h <= MAX_HEIGHT;
+        // fitting modes by size (largest first); oversized ones after, smallest first
+        let size = if fits { u32::MAX - h * 10_000 - f.resolution().width() } else { h };
+        (fps < 24, !fits, size, fps.max(30), std::cmp::Reverse(cost(f.format())))
+    });
+    usable.dedup();
+    usable
+}
+
+#[cfg(test)]
+fn pick_format(formats: &[CameraFormat]) -> Option<CameraFormat> {
+    rank_formats(formats).first().copied()
+}
+
+/// Linux lists a second "metadata" node for many webcams (/dev/video1 next to /dev/video0)
+/// that cannot capture pictures; opening it gives a V4L2 error. Real capture nodes have
+/// index 0 in sysfs.
+fn is_capture_node(index: &str) -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    match std::fs::read_to_string(format!("/sys/class/video4linux/video{index}/index")) {
+        Ok(i) => i.trim() == "0",
+        Err(_) => true,
+    }
+}
+
 fn clamp(v: f32) -> u8 {
     v.max(0.0).min(255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nokhwa::utils::Resolution;
+
+    fn f(w: u32, h: u32, fmt: FrameFormat, fps: u32) -> CameraFormat {
+        CameraFormat::new(Resolution::new(w, h), fmt, fps)
+    }
+
+    #[test]
+    fn picks_smooth_720p_not_heavy_1080p60() {
+        let formats = [
+            f(1920, 1080, FrameFormat::MJPEG, 60),
+            f(1280, 720, FrameFormat::YUYV, 10),
+            f(1280, 720, FrameFormat::MJPEG, 30),
+            f(1280, 720, FrameFormat::MJPEG, 60),
+            f(960, 540, FrameFormat::MJPEG, 30),
+            f(640, 480, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(pick_format(&formats), Some(f(1280, 720, FrameFormat::MJPEG, 30)));
+    }
+
+    #[test]
+    fn prefers_frame_rate_over_size() {
+        let formats = [f(1280, 720, FrameFormat::YUYV, 10), f(640, 480, FrameFormat::YUYV, 30)];
+        assert_eq!(pick_format(&formats), Some(f(640, 480, FrameFormat::YUYV, 30)));
+    }
+
+    #[test]
+    fn ranks_fallbacks_in_order() {
+        let formats = [
+            f(1920, 1080, FrameFormat::MJPEG, 30),
+            f(1280, 720, FrameFormat::MJPEG, 30),
+            f(1280, 720, FrameFormat::YUYV, 10),
+            f(640, 480, FrameFormat::YUYV, 30),
+        ];
+        let r = rank_formats(&formats);
+        assert_eq!(r[0], f(1280, 720, FrameFormat::MJPEG, 30));
+        assert_eq!(r[1], f(640, 480, FrameFormat::YUYV, 30));
+        assert_eq!(r[2], f(1920, 1080, FrameFormat::MJPEG, 30));
+        assert_eq!(r[3], f(1280, 720, FrameFormat::YUYV, 10));
+    }
 }
