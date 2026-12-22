@@ -1551,6 +1551,7 @@ impl App {
         s.set_dialog_progress(-2.0);
         s.set_dialog_open(true);
         let _ = self.main.show();
+        crate::front::redraw_after_show(self.main.window());
     }
 
     pub fn confirm(&self, key: &str, title: &str, body: &str, confirm: &str) {
