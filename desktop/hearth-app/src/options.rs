@@ -208,7 +208,7 @@ impl Options {
                 app.backup.row(),
             ],
             "Appearance" => vec![
-                choice("theme", "Theme", &["Light", "Dark", "Black"], p.theme),
+                choice("theme", "Theme", &["Same as the computer", "Light", "Dark", "Black"], if p.theme == crate::prefs::SYSTEM_THEME { 0 } else { p.theme + 1 }),
                 SettingItem {
                     options: ModelRc::new(VecModel::from(SWATCHES.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())),
                     selected: p.accent,
@@ -307,7 +307,7 @@ impl Options {
         {
             let mut p = app.prefs.borrow_mut();
             match key {
-                "theme" => p.theme = i,
+                "theme" => p.theme = if i == 0 { crate::prefs::SYSTEM_THEME } else { i - 1 },
                 "density" => p.compact = i == 1,
                 "accent" if i == crate::app::CUSTOM_ACCENT => {
                     drop(p);

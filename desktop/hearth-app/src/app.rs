@@ -187,9 +187,10 @@ impl App {
 
     pub(crate) fn apply_theme(&self) {
         let p = self.prefs.borrow();
+        let theme = p.look(self.main.get_computer_dark());
         let (turn, scale) = accent_tint(p.accent, &p.accent_custom);
         let apply = |h: H, t: T| {
-            h.set_mode(p.theme);
+            h.set_mode(theme);
             h.set_hue_turn(turn);
             h.set_sat_scale(scale);
             t.set_compact(p.compact);
@@ -217,7 +218,7 @@ impl App {
                 crate::wallpaper::PHOTO => 2,
                 _ => 0,
             };
-            (kind, p.doodles, p.wallpaper_dim, p.theme)
+            (kind, p.doodles, p.wallpaper_dim, p.look(self.main.get_computer_dark()))
         };
         let photo = if kind == 2 { crate::wallpaper::photo() } else { None };
         let kind = if kind == 2 && photo.is_none() { 0 } else { kind };
@@ -262,6 +263,14 @@ impl App {
                 });
             }};
         }
+        self.main.on_computer_look_changed({
+            let w = w.clone();
+            move || {
+                if let Some(app) = w.upgrade() {
+                    app.apply_look();
+                }
+            }
+        });
         cb!(on_sign_in, |app| app.sign_in());
         cb!(on_create_account, |app| app.open_web("register"));
         cb!(on_forgot_password, |app| app.open_web("forgot"));

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    pub theme: i32,           // 0 Light, 1 Dark, 2 Black
+    pub theme: i32,           // 0 Light, 1 Dark, 2 Black, 3 same as the computer (the default; a saved theme stays)
     pub accent: i32,
     pub accent_custom: String, // "#rrggbb" of the tenth swatch, "your colour" (accent 9)
     pub says: bool,           // "Name says:" lines in 1:1 chats
@@ -37,7 +37,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
-            theme: 0, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, notify_text: true,
+            theme: SYSTEM_THEME, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, notify_text: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
             share_quality: "Everyday".into(), send_hd: false, update_notify: true, update_notified: String::new(),
@@ -49,7 +49,19 @@ fn path() -> PathBuf {
     hearth_core::store::data_dir().join("desktop-prefs.json")
 }
 
+/// `Prefs::theme`: follow the computer's light or dark.
+pub const SYSTEM_THEME: i32 = 3;
+
 impl Prefs {
+    /// The theme to draw: 0 Light, 1 Dark, 2 Black.
+    pub fn look(&self, computer_is_dark: bool) -> i32 {
+        match self.theme {
+            1 | 2 => self.theme,
+            SYSTEM_THEME if computer_is_dark => 1,
+            _ => 0,
+        }
+    }
+
     pub fn load() -> Prefs {
         std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -58,5 +70,20 @@ impl Prefs {
             let _ = std::fs::create_dir_all(hearth_core::store::data_dir());
             let _ = hearth_core::store::write_atomic(&path(), &b);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_theme_stays_and_the_default_follows_the_computer() {
+        let new = Prefs::default();
+        assert_eq!((new.look(false), new.look(true)), (0, 1));
+        let light: Prefs = serde_json::from_str(r#"{"theme":0}"#).unwrap();
+        assert_eq!((light.look(false), light.look(true)), (0, 0));
+        let black = Prefs { theme: 2, ..Prefs::default() };
+        assert_eq!((black.look(false), black.look(true)), (2, 2));
     }
 }

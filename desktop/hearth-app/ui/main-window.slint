@@ -1,5 +1,6 @@
 // Window A: sign-in and the contact list (DesktopA board, 310 x 700).
 import { H, T } from "theme.slint";
+import { Palette } from "std-widgets.slint";
 
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, Row, SearchPill, HearthField, HearthCheck,
          SectionTitle, Card, SkyBand, PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine,
@@ -504,6 +505,12 @@ export component MainWindow inherits Window {
     default-font-family: T.font;
     default-font-size: T.body;
     icon: @image-url("icons/hearth.png");
+
+    // The computer's light or dark, live: Windows' setting, or the desktop portal's color-scheme on Linux (Slint
+    // listens to both).
+    out property <bool> computer-dark: Palette.color-scheme == ColorScheme.dark;
+    callback computer-look-changed();
+    changed computer-dark => { root.computer-look-changed(); }
 
     property <bool> status-menu-open: false;
     property <bool> main-menu-open: false;
