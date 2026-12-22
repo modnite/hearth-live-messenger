@@ -876,6 +876,13 @@ export component HScroll inherits Rectangle {
     }
 }
 
+// First in every window, and never visible. When a window's scale changes (moved to a monitor with another scale, or the scale set in
+// the system settings) while its size stays the same, Slint repaints only what changed, but on Wayland the picture starts over from an
+// old, differently sized one and shows torn stripes. Tied to the scale and as large as the window, this makes it repaint everything.
+export component ScaleRepaint inherits Rectangle {
+    background: 1phx > 0px ? #00000000 : #000000;
+}
+
 // One popup look: white rounded card with section-style title, body and pill buttons right-aligned.
 export component DialogCard inherits Rectangle {
     in property <string> title;

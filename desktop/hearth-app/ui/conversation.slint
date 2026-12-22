@@ -3,7 +3,7 @@ import { H, T } from "theme.slint";
 import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
-         PillTab, HearthChip, SectionTitle } from "parts.slint";
+         PillTab, HearthChip, SectionTitle, ScaleRepaint } from "parts.slint";
 
 export struct Reaction { emoji: string, count: int, mine: bool }
 
@@ -443,6 +443,7 @@ component PinLine inherits Row {
 }
 
 export component ConversationWindow inherits Window {
+    ScaleRepaint { }
     in-out property <string> room-id;
     // the chat wallpaper (Android's): 0 the sky wash, 1 a wash of the accent, 2 your photo; doodles over 0 and 1; dimming over all
     in property <int> wall-kind: 0;

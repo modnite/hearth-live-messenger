@@ -1,7 +1,7 @@
 // What is about to be sent, the same as Android's SendScreen: photos, videos and files one after another, a caption, and for photos the
 // editor (crop, draw, text, hide), for videos the trim bar and the sound. The photo itself is drawn in send.rs.
 import { H, T } from "theme.slint";
-import { DialogCard, G, Glyph, HearthSlider, HearthSpinner, PillButton, PillKind } from "parts.slint";
+import { DialogCard, G, Glyph, HearthSlider, HearthSpinner, PillButton, PillKind, ScaleRepaint } from "parts.slint";
 import { ViewerButton } from "viewer.slint";
 
 export struct SendCell { picture: image, has: bool, file: bool }
@@ -142,6 +142,7 @@ component Ruler inherits Rectangle {
 }
 
 export component SendWindow inherits Window {
+    ScaleRepaint { }
     in property <[SendCell]> strip;
     in property <int> current;
     in property <image> canvas;                // the photo, or the video's picture
