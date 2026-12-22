@@ -584,7 +584,15 @@ export component ConversationWindow inherits Window {
     public function focus-composer() { composer.focus(); }
     public function scroll-to-end() { transcript.follow = true; transcript.viewport-y = min(0, transcript.visible-height - transcript.content-height); }
 
+    // the nudge where a window can't move itself (Wayland): what is in it moves instead (shake.rs)
+    in property <length> shake-x;
+    in property <length> shake-y;
+
     VerticalLayout {
+        padding-left: root.shake-x;
+        padding-right: -root.shake-x;
+        padding-top: root.shake-y;
+        padding-bottom: -root.shake-y;
         // while messages are picked: the selection bar takes the strip's place
         if root.picked-count > 0: Strip {
             HorizontalLayout {

@@ -93,26 +93,14 @@ struct Track {
 }
 
 fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
-    let out = rodio::OutputStream::try_default();
-    let handle = match &out {
-        Ok((_, h)) => Some(h.clone()),
-        Err(e) => {
-            log::warn!("no audio output: {e}");
-            None
-        }
-    };
     let mut track: Option<Track> = None;
-    let mut sink: Option<rodio::Sink> = None;
+    let mut sink: Option<crate::out::Playing> = None;
     let mut base = 0f32;
-    let start_at = |track: &Track, off: f32, speed: f32| -> Option<rodio::Sink> {
-        let h = handle.as_ref()?;
-        let s = rodio::Sink::try_new(h).ok()?;
+    let start_at = |track: &Track, off: f32, speed: f32| -> Option<crate::out::Playing> {
         let ch = track.channels.max(1) as usize;
         let idx = ((off.max(0.0) * track.rate as f32) as usize * ch).min(track.samples.len());
         let idx = idx - idx % ch;
-        s.append(rodio::buffer::SamplesBuffer::new(track.channels, track.rate, track.samples[idx..].to_vec()));
-        s.set_speed(speed);
-        Some(s)
+        crate::out::play(rodio::buffer::SamplesBuffer::new(track.channels, track.rate, track.samples[idx..].to_vec()), 1.0, speed)
     };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
