@@ -238,7 +238,12 @@ pub mod linux {
 
     fn screen_cast() -> zbus::Result<()> {
         let bus = zbus::blocking::Connection::session()?;
-        let portal = zbus::blocking::Proxy::new(&bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast")?;
+        let portal: zbus::blocking::Proxy = zbus::blocking::proxy::Builder::new(&bus)
+            .destination("org.freedesktop.portal.Desktop")?
+            .path("/org/freedesktop/portal/desktop")?
+            .interface("org.freedesktop.portal.ScreenCast")?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()?;
         portal.get_property::<u32>("version").map(|_| ())
     }
 }
