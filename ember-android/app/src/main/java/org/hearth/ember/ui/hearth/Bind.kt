@@ -88,7 +88,7 @@ fun previewOf(
         val kind = when {
             a.isSticker -> "Sticker"
             mime.startsWith("image/") -> "Photo"
-            mime.startsWith("video/") -> "Video"
+            org.hearth.ember.data.isVideo(a.filename, mime) -> "Video"
             mime.startsWith("audio/") -> "Voice message"
             else -> a.filename.ifBlank { "File" }
         }

@@ -18,6 +18,13 @@ data class User(
     val isOnline get() = status == "online" || status == "away" || status == "busy"
 }
 
+private val videoNames = listOf("mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv")
+
+/** Some systems don't know the type of a .mkv or .mov and send it as a plain file: then its name decides. The desktop app does the same (models.rs). */
+fun isVideo(name: String, mime: String): Boolean =
+    mime.startsWith("video/", ignoreCase = true) ||
+        (mime.isBlank() || mime == "application/octet-stream" || mime == "application/x-matroska") && name.substringAfterLast('.', "").lowercase() in videoNames
+
 @Serializable
 data class Attachment(
     val id: String,
@@ -31,7 +38,7 @@ data class Attachment(
 ) {
     val isImage get() = mime.startsWith("image/") && encrypted == 0
     val isAudio get() = mime.startsWith("audio/")
-    val isVideo get() = mime.startsWith("video/")
+    val isVideo get() = isVideo(filename, mime)
 
     /** A sticker is an ordinary picture whose file name says so (sticker-….webp), so every other client simply shows it as a picture. */
     val isSticker get() = filename.startsWith("sticker-") && (filename.endsWith(".webp") || filename.endsWith(".png") || filename.endsWith(".gif"))

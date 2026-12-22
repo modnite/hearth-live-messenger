@@ -416,7 +416,7 @@ private fun AttachmentView(
     val shape = RoundedCornerShape(11.dp)
     if (a.isAudio || sealedMime?.startsWith("audio/") == true) {
         VoiceBubble(a, roomId, mine)
-    } else if (a.isVideo || sealedMime?.startsWith("video/") == true) {
+    } else if (a.isVideo || sealedMime?.let { org.hearth.ember.data.isVideo(a.filename, it) } == true) {
         VideoCard(a, roomId, overlay) { onOpenVideo(a) }
     } else if (sealedMime?.startsWith("image/") == true) {
         EncryptedImage(a, roomId, onOpenImage, overlay)

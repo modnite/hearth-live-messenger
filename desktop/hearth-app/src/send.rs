@@ -60,7 +60,7 @@ pub fn pasted(png: Vec<u8>) -> Pick {
 pub async fn choose(photos: bool) -> Vec<Pick> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title(if photos { "Send photos and videos" } else { "Send a file" });
     if photos {
-        dialog = dialog.add_filter("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v"]);
+        dialog = dialog.add_filter("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp"]);
     }
     files(dialog.pick_files().await.unwrap_or_default().iter().map(|f| f.path().to_path_buf()).collect())
 }

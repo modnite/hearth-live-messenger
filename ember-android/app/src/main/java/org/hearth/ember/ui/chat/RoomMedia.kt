@@ -30,7 +30,7 @@ enum class MediaKind {
                 n.startsWith("sticker-") && m.startsWith("image/") -> Sticker
                 m.startsWith("image/svg") -> File
                 m.startsWith("image/") -> Photo
-                m.startsWith("video/") -> Video
+                org.hearth.ember.data.isVideo(name, mime) -> Video
                 m.startsWith("audio/") -> Voice
                 m == "application/pdf" || n.endsWith(".pdf") -> Pdf
                 m.startsWith("text/") || m == "application/json" || listOf(".txt", ".md", ".log", ".csv", ".json").any { n.endsWith(it) } -> Text
