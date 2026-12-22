@@ -497,6 +497,9 @@ fn wire(v: &Rc<Viewer>) {
     });
     on!(on_open_elsewhere, |v| {
         let Some((name, bytes)) = v.bytes.borrow().clone() else { return };
+        if crate::convo::runs(&crate::media::safe_name(&name)) {
+            return; // a program under a picture's or document's type
+        }
         let dir = hearth_core::store::data_dir().join("downloads");
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(name);

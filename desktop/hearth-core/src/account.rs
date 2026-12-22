@@ -259,6 +259,8 @@ impl Account {
         };
         let token = match self.protector.unprotect(&protected) {
             Ok(t) => t,
+            // the key store is locked or not up yet: the saved sign-in is still good
+            Err(e @ Error::KeyStore(_)) => return AutoSignInResult::of(AutoSignInStatus::Failed, None, Some(e)),
             Err(e) => {
                 self.clear_remembered_device();
                 self.save();
@@ -274,6 +276,9 @@ impl Account {
                     }
                 }
                 self.save();
+                if let Err(e) = self.session.start_or_keep_trying().await {
+                    return AutoSignInResult::of(AutoSignInStatus::Failed, None, Some(e));
+                }
                 self.start_encryption();
                 AutoSignInResult::of(AutoSignInStatus::SignedIn, self.me(), None)
             }
@@ -319,7 +324,9 @@ impl Account {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let e = e2ee.clone();
             handle.spawn(async move {
-                let _ = e.init(false).await;
+                if let Err(err) = e.init(false).await {
+                    log::warn!("encryption check-in failed: {err}");
+                }
             });
         }
         Some(e2ee)

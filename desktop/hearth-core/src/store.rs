@@ -79,8 +79,20 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Run a keyring call on its own thread: some backends block on their own async runtime, which must not happen
 /// on a tokio worker.
-fn keyring_call<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, keyring::Error> + Send + 'static) -> std::result::Result<T, String> {
-    std::thread::spawn(f).join().map_err(|_| "the keyring crashed".to_string())?.map_err(|e| e.to_string())
+fn keyring_call<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, keyring::Error> + Send + 'static) -> std::result::Result<T, KeyringError> {
+    match std::thread::spawn(f).join() {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(keyring::Error::NoEntry)) => Err(KeyringError::NoEntry),
+        Ok(Err(e)) => Err(KeyringError::Unavailable(e.to_string())),
+        Err(_) => Err(KeyringError::Unavailable("the keyring crashed".into())),
+    }
+}
+
+#[derive(Debug)]
+enum KeyringError {
+    /// The keyring answered: it holds no key.
+    NoEntry,
+    Unavailable(String),
 }
 
 /// Seals small secrets under the per-user key (see the module notes).
@@ -126,12 +138,25 @@ impl Protector {
         Ok(*self.key.get_or_init(|| k))
     }
 
+    /// Whether the saved sign-in or an encryption key in this folder was sealed before.
+    fn holds_sealed_secrets(&self) -> bool {
+        SignInStore::load(&self.dir.join("signin.json")).protected_token.is_some_and(|t| !t.is_empty())
+            || FileKeyStore::read_all(&self.dir.join("e2ee.json")).values().any(|e| e.secret.as_deref().is_some_and(|s| !s.is_empty()))
+    }
+
     fn load_or_create_key(&self) -> Result<[u8; 32]> {
         if self.use_keyring {
             let got = keyring_call(|| keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_password());
             if let Ok(text) = &got {
                 if let Some(k) = b64_decode(text).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()) {
                     return Ok(k);
+                }
+            }
+            // A keyring that is locked or not running yet also fails to answer. When something here is sealed and no
+            // key file exists, the key is in that keyring; a new one would throw away the sign-in and the private key.
+            if let Err(KeyringError::Unavailable(e)) = got {
+                if !self.key_file().exists() && self.holds_sealed_secrets() {
+                    return Err(Error::KeyStore(e));
                 }
             }
         }
@@ -151,7 +176,7 @@ impl Protector {
                     return Ok(fresh);
                 }
             } else if let Err(e) = stored {
-                log::info!("no keyring ({e}); keeping the sign-in key in a private file");
+                log::info!("no keyring ({e:?}); keeping the sign-in key in a private file");
             }
         }
         std::fs::create_dir_all(&self.dir)?;
@@ -288,20 +313,22 @@ impl E2eeKeyStore for FileKeyStore {
         self.entry.lock().device_id.clone().unwrap_or_default()
     }
 
-    fn secret(&self) -> Option<String> {
-        let sealed = self.entry.lock().secret.clone()?;
-        self.protector.unprotect(&sealed).ok()
+    fn secret(&self) -> Result<Option<String>> {
+        let Some(sealed) = self.entry.lock().secret.clone() else { return Ok(None) };
+        match self.protector.unprotect(&sealed) {
+            Ok(s) => Ok(Some(s)),
+            Err(e @ Error::KeyStore(_)) => Err(e),
+            Err(e) => {
+                // sealed with a key that is gone for good
+                log::error!("the saved encryption key can not be opened any more: {e}");
+                Ok(None)
+            }
+        }
     }
 
-    fn set_secret(&self, secret: Option<&str>) {
+    fn set_secret(&self, secret: Option<&str>) -> Result<()> {
         let sealed = match secret.filter(|s| !s.is_empty()) {
-            Some(s) => match self.protector.protect(s) {
-                Ok(p) => Some(p),
-                Err(e) => {
-                    log::error!("could not protect the encryption key: {e}");
-                    return;
-                }
-            },
+            Some(s) => Some(self.protector.protect(s)?),
             None => None,
         };
         let entry = {
@@ -312,9 +339,7 @@ impl E2eeKeyStore for FileKeyStore {
         let _g = FILE_GATE.lock();
         let mut all = Self::read_all(&self.path);
         all.insert(self.key.clone(), entry);
-        if let Err(e) = Self::write_all(&self.path, &all) {
-            log::error!("could not save the encryption key: {e}");
-        }
+        Self::write_all(&self.path, &all)
     }
 }
 
@@ -431,13 +456,39 @@ mod tests {
         let a = FileKeyStore::open(d.path(), "https://Hearth.example/", p.clone()).unwrap();
         assert!(a.device_id().starts_with("pc-"));
         assert_eq!(a.device_id().len(), 19);
-        assert!(a.secret().is_none());
-        a.set_secret(Some("c2VjcmV0"));
+        assert!(a.secret().unwrap().is_none());
+        a.set_secret(Some("c2VjcmV0")).unwrap();
         let again = FileKeyStore::open(d.path(), "https://hearth.example", p.clone()).unwrap();
         assert_eq!(again.device_id(), a.device_id());
-        assert_eq!(again.secret().as_deref(), Some("c2VjcmV0"));
+        assert_eq!(again.secret().unwrap().as_deref(), Some("c2VjcmV0"));
         assert!(!std::fs::read_to_string(d.path().join("e2ee.json")).unwrap().contains("c2VjcmV0"));
         let other = FileKeyStore::open(d.path(), "https://other.example", p).unwrap();
         assert_ne!(other.device_id(), a.device_id());
+    }
+
+    #[test]
+    fn a_keyring_that_does_not_answer_never_replaces_the_key() {
+        // only where there is no keyring at all, such as a build machine
+        if !matches!(keyring_call(|| keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_password()), Err(KeyringError::Unavailable(_))) {
+            return;
+        }
+        let d = dir();
+        // the first run without a keyring keeps the key in a file
+        let sealed = Protector::new(d.path()).protect("token").unwrap();
+        assert_eq!(Protector::new(d.path()).unprotect(&sealed).unwrap(), "token");
+        // something sealed and no file: the key is in the keyring
+        std::fs::remove_file(d.path().join("device.key")).unwrap();
+        let state = SavedSignIn { device_id: Some("d".into()), protected_token: Some(sealed.clone()), ..Default::default() };
+        SignInStore::save(&d.path().join("signin.json"), &state).unwrap();
+        let p = Protector::new(d.path());
+        assert!(matches!(p.unprotect(&sealed), Err(Error::KeyStore(_))));
+        assert!(matches!(p.protect("new"), Err(Error::KeyStore(_))));
+        assert!(!d.path().join("device.key").exists());
+        // the private key is not replaced either
+        let mut all = HashMap::new();
+        all.insert("https://h".to_string(), KeyEntry { device_id: Some("pc-1".into()), secret: Some(sealed) });
+        FileKeyStore::write_all(&d.path().join("e2ee.json"), &all).unwrap();
+        let store = FileKeyStore::open(d.path(), "https://h", p).unwrap();
+        assert!(store.secret().is_err());
     }
 }

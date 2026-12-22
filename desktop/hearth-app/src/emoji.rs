@@ -2,7 +2,7 @@
 //!
 //! One grid serves all three. It holds the whole list here, and the window only gets the cells in view (plus a little above and
 //! below): a small pool of cells that move to their next place as the grid scrolls. Pictures are fetched when their cell comes near.
-use crate::app::{ui, App};
+use crate::app::{friendly, ui, App};
 use crate::convo::Conv;
 use crate::pictures::Wanted;
 use crate::*;
@@ -616,8 +616,29 @@ pub fn send_sticker(app: &App, conv: &Conv, key: &str) {
     let Some(s) = app.session() else { return };
     let room = conv.room_id.clone();
     tokio::spawn(async move {
-        if s.stickers().send(&room, &st, None).await.is_ok() {
-            crate::sounds::play(crate::sounds::Kind::Out);
+        let sent = match s.stickers().send(&room, &st, None).await {
+            Ok(None) => Ok(()),
+            // An encrypted chat: the server can't write into it, so this computer sends the picture sealed.
+            Ok(Some(bytes)) => {
+                let r = s.send_file(&room, bytes, &st.file_name(), "image/webp", None).await;
+                if r.is_ok() {
+                    s.stickers().used(st.id.as_deref().unwrap_or_default()).await;
+                }
+                r.map(|_| ())
+            }
+            Err(e) => Err(e),
+        };
+        match sent {
+            Ok(()) => crate::sounds::play(crate::sounds::Kind::Out),
+            Err(e) => {
+                let msg = friendly(&e);
+                ui(move |app| {
+                    let conv = app.convs.borrow().get(&room).cloned();
+                    if let Some(c) = conv {
+                        c.win.set_notice(format!("Not sent: {msg}").into());
+                    }
+                });
+            }
         }
     });
 }
