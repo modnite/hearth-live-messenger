@@ -28,6 +28,11 @@ pub fn ui<F: FnOnce(&Rc<App>) + Send + 'static>(f: F) {
     });
 }
 
+/// The app, on the UI thread.
+pub fn current() -> Option<Rc<App>> {
+    APP.with(|a| a.borrow().clone())
+}
+
 #[derive(Clone, Debug)]
 enum RowRef {
     Header(String),
@@ -532,6 +537,7 @@ impl App {
         let session = account.session().clone();
         let mut rx = session.subscribe();
         crate::group::signed_in();
+        crate::packs::follow(&session);
         // a key that arrives late opens what could not be opened before
         if let Some(mut keys) = session.e2ee().map(|e| e.subscribe_changed()) {
             tokio::spawn(async move {
@@ -875,7 +881,7 @@ impl App {
                     c.call_changed(self);
                 }
             }
-            StickersChanged => {}
+            StickersChanged => {} // packs.rs follows the stickers themselves
         }
     }
 

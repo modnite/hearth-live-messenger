@@ -24,6 +24,8 @@ pub struct CallCtl {
     reconnecting: Cell<bool>,
     last_report: Cell<Option<Instant>>,
     closed: Cell<bool>,
+    /// Holds the screen on while the call is going.
+    awake: RefCell<Option<crate::keep_awake::KeepAwake>>,
 }
 
 impl CallCtl {
@@ -52,6 +54,11 @@ impl CallCtl {
             win.set_qualities(ModelRc::from(Rc::new(VecModel::from(rows))));
             win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
             win.set_quality_label(q.label().into());
+            win.set_mirror_me(p.mirror_me);
+            win.set_backdrop(BACKGROUNDS.iter().position(|b| *b == p.call_background).unwrap_or(0) as i32);
+            win.set_colours(colours());
+            win.set_colour_index(p.call_colour.clamp(0, COLOURS.len() as i32 - 1));
+            engine.set_background(background(&p));
         }
         let ctl = Rc::new(CallCtl {
             win,
@@ -67,6 +74,7 @@ impl CallCtl {
             reconnecting: Cell::new(false),
             last_report: Cell::new(None),
             closed: Cell::new(false),
+            awake: RefCell::new(None),
         });
         ctl.wire(app);
         ctl.listen();
@@ -143,6 +151,19 @@ impl CallCtl {
             c.win.set_quality_label(q.label().into());
             let mut p = app.prefs.borrow_mut();
             p.share_quality = q.key().into();
+            p.save();
+        });
+        on!(on_set_mirror, |c, app, on| {
+            let _ = &c;
+            let mut p = app.prefs.borrow_mut();
+            p.mirror_me = on;
+            p.save();
+        });
+        on!(on_pick_background, |c, app, kind, colour| {
+            let mut p = app.prefs.borrow_mut();
+            p.call_background = BACKGROUNDS[(kind.max(0) as usize).min(BACKGROUNDS.len() - 1)].into();
+            p.call_colour = colour;
+            c.engine.set_background(background(&p));
             p.save();
         });
         on!(on_toggle_full, |c, app| {
@@ -305,8 +326,6 @@ impl CallCtl {
                 }
             })
             .collect();
-        // Fit / Fill shows once someone else's camera or a shared screen is on, as on Android
-        self.win.set_show_fit(parts.iter().any(|p| !p.is_local && p.has_video));
         drop(parts);
         // A screen share that just started is shown large, like on Android (a tile picked by hand
         // stays picked until then).
@@ -350,7 +369,7 @@ impl CallCtl {
             let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
             // I see myself like in a mirror, as on Android. Only here: the others get the
             // camera's picture as it is, so writing stays readable for them.
-            if t.is_local && !t.is_screen {
+            if t.is_local && !t.is_screen && self.win.get_mirror_me() {
                 mirror(buf.make_mut_slice(), pic.width);
             }
             t.video = slint::Image::from_rgba8(buf);
@@ -359,7 +378,18 @@ impl CallCtl {
         }
     }
 
+    /// The screen stays on from joining or ringing out until the call ends, with or without video.
+    fn stay_awake(&self) {
+        let mut awake = self.awake.borrow_mut();
+        if self.closed.get() || !(self.joined() || self.reconnecting.get()) {
+            *awake = None;
+        } else {
+            awake.get_or_insert_with(crate::keep_awake::KeepAwake::new).attach(self.win.window());
+        }
+    }
+
     fn tick(&self, app: &App) {
+        self.stay_awake();
         let line = if self.reconnecting.get() {
             "Reconnecting".to_string()
         } else if !self.joined.get() {
@@ -509,6 +539,7 @@ impl CallCtl {
 
     /// Leave without the UI (the app is closing).
     pub fn leave_now(&self) {
+        drop(self.awake.borrow_mut().take());
         let engine = self.engine.clone();
         let _ = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build();
@@ -534,6 +565,7 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
+        drop(self.awake.borrow_mut().take());
         if self.joined.get() {
             crate::sounds::set_in_call(false);
             crate::sounds::play(crate::sounds::Kind::CallEnd);
@@ -632,6 +664,23 @@ pub fn accept(app: &Rc<App>, room_id: &str) {
 }
 
 /// Swaps left and right, row by row.
+/// The background choices in the call settings, in order, as they are kept in the prefs.
+const BACKGROUNDS: [&str; 3] = ["off", "blur", "remove"];
+/// What can stand behind me instead of the room.
+const COLOURS: [[u8; 3]; 6] = [[0x2f, 0x6f, 0x94], [0x3d, 0x5a, 0x4a], [0x6a, 0x4f, 0x73], [0x8a, 0x5a, 0x3c], [0x39, 0x43, 0x4d], [0xe6, 0xea, 0xed]];
+
+pub fn colours() -> ModelRc<slint::Color> {
+    ModelRc::new(VecModel::from(COLOURS.map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b)).to_vec()))
+}
+
+fn background(p: &crate::prefs::Prefs) -> hearth_call::Background {
+    match p.call_background.as_str() {
+        "blur" => hearth_call::Background::Blur,
+        "remove" => hearth_call::Background::Colour(COLOURS[(p.call_colour.max(0) as usize).min(COLOURS.len() - 1)]),
+        _ => hearth_call::Background::Off,
+    }
+}
+
 fn mirror<P>(pixels: &mut [P], width: u32) {
     pixels.chunks_exact_mut((width as usize).max(1)).for_each(|row| row.reverse());
 }

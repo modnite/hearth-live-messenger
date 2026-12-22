@@ -1,15 +1,20 @@
-//! The webcam, natively (Media Foundation on Windows, V4L2 on Linux) through nokhwa.
+//! The webcam, natively: Media Foundation through nokhwa on Windows, V4L2 (`v4l2`) on Linux.
 //! A capture thread decodes each picture to RGBA and hands it to a callback.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
 use std::thread::JoinHandle;
+#[cfg(not(target_os = "linux"))]
+use std::time::Instant;
 
+#[cfg(not(target_os = "linux"))]
 use nokhwa::pixel_format::RgbFormat;
-use nokhwa::utils::{
-    ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
-};
+#[cfg(any(test, not(target_os = "linux")))]
+use nokhwa::utils::CameraFormat;
+#[cfg(not(target_os = "linux"))]
+use nokhwa::utils::{ApiBackend, RequestedFormat, RequestedFormatType};
+use nokhwa::utils::{CameraIndex, FrameFormat};
+#[cfg(not(target_os = "linux"))]
 use nokhwa::Camera as NCamera;
 
 use crate::model::{MediaDevice, Picture};
@@ -22,11 +27,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    #[cfg(target_os = "linux")]
+    pub fn list() -> Vec<MediaDevice> {
+        crate::v4l2::list()
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn list() -> Vec<MediaDevice> {
         match nokhwa::query(ApiBackend::Auto) {
             Ok(list) => list
                 .into_iter()
-                .filter(|c| is_capture_node(&c.index().to_string()))
                 .map(|c| MediaDevice { id: c.index().to_string(), name: c.human_name() })
                 .collect(),
             Err(e) => {
@@ -56,6 +66,13 @@ impl Camera {
         let thread = std::thread::Builder::new()
             .name("hearth-camera".into())
             .spawn(move || {
+                #[cfg(target_os = "linux")]
+                {
+                    let n = index.as_index().map_or(usize::MAX, |n| n as usize);
+                    crate::v4l2::run(n, &stop2, |r| drop(ready_tx.send(r)), sink);
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
                 // Open with the camera's default, then pick a smooth format ourselves: nokhwa's
                 // "Closest" needs an exact 1280x720 MJPEG mode and otherwise fell back to the
                 // highest frame rate (often 1080p MJPEG at 60 fps: far too heavy to decode and
@@ -117,6 +134,7 @@ impl Camera {
                     }
                 }
                 let _ = cam.stop_stream();
+                }
             })
             .map_err(|e| e.to_string())?;
 
@@ -148,10 +166,12 @@ impl Drop for Camera {
     }
 }
 
-fn message(raw: &str) -> String {
+pub(crate) fn message(raw: &str) -> String {
     let lower = raw.to_lowercase();
-    if lower.contains("no device") || lower.contains("not found") || lower.contains("index") {
+    if lower.contains("no device") || lower.contains("no such") || lower.contains("not found") || lower.contains("index") {
         "No camera was found.".into()
+    } else if cfg!(target_os = "linux") && lower.contains("permission") {
+        "This user isn't allowed to use the camera.".into()
     } else if lower.contains("busy") || lower.contains("in use") || lower.contains("access") {
         "Your camera is being used by another app.".into()
     } else {
@@ -161,7 +181,7 @@ fn message(raw: &str) -> String {
 
 /// Raw camera bytes to RGBA (MJPEG through zune-jpeg, the uncompressed formats by hand), so no
 /// C JPEG library is linked next to the one inside WebRTC.
-fn to_rgba(format: FrameFormat, data: &[u8], w: u32, h: u32) -> Option<(Vec<u8>, u32, u32)> {
+pub(crate) fn to_rgba(format: FrameFormat, data: &[u8], w: u32, h: u32) -> Option<(Vec<u8>, u32, u32)> {
     let px = (w * h) as usize;
     match format {
         FrameFormat::MJPEG => {
@@ -223,7 +243,16 @@ fn to_rgba(format: FrameFormat, data: &[u8], w: u32, h: u32) -> Option<(Vec<u8>,
 /// then no more than 30 fps (more only costs CPU), then the cheapest format to decode.
 const MAX_HEIGHT: u32 = 720;
 
+/// Sorts modes best first; `cost` is higher for formats that are cheaper to decode.
+pub(crate) fn rank(fps: u32, w: u32, h: u32, cost: u32) -> impl Ord {
+    let fits = h <= MAX_HEIGHT;
+    // fitting modes by size (largest first); oversized ones after, smallest first
+    let size = if fits { u32::MAX - h * 10_000 - w } else { h };
+    (fps < 24, !fits, size, fps.max(30), std::cmp::Reverse(cost))
+}
+
 /// Every usable mode, best first.
+#[cfg(any(test, not(target_os = "linux")))]
 fn rank_formats(formats: &[CameraFormat]) -> Vec<CameraFormat> {
     let cost = |f: FrameFormat| match f {
         FrameFormat::NV12 => 3,
@@ -233,11 +262,7 @@ fn rank_formats(formats: &[CameraFormat]) -> Vec<CameraFormat> {
     };
     let mut usable: Vec<CameraFormat> = formats.iter().copied().filter(|f| cost(f.format()) > 0 && f.frame_rate() > 0).collect();
     usable.sort_by_key(|f| {
-        let (fps, h) = (f.frame_rate(), f.resolution().height());
-        let fits = h <= MAX_HEIGHT;
-        // fitting modes by size (largest first); oversized ones after, smallest first
-        let size = if fits { u32::MAX - h * 10_000 - f.resolution().width() } else { h };
-        (fps < 24, !fits, size, fps.max(30), std::cmp::Reverse(cost(f.format())))
+        rank(f.frame_rate(), f.resolution().width(), f.resolution().height(), cost(f.format()))
     });
     usable.dedup();
     usable
@@ -246,19 +271,6 @@ fn rank_formats(formats: &[CameraFormat]) -> Vec<CameraFormat> {
 #[cfg(test)]
 fn pick_format(formats: &[CameraFormat]) -> Option<CameraFormat> {
     rank_formats(formats).first().copied()
-}
-
-/// Linux lists a second "metadata" node for many webcams (/dev/video1 next to /dev/video0)
-/// that cannot capture pictures; opening it gives a V4L2 error. Real capture nodes have
-/// index 0 in sysfs.
-fn is_capture_node(index: &str) -> bool {
-    if !cfg!(target_os = "linux") {
-        return true;
-    }
-    match std::fs::read_to_string(format!("/sys/class/video4linux/video{index}/index")) {
-        Ok(i) => i.trim() == "0",
-        Err(_) => true,
-    }
 }
 
 fn clamp(v: f32) -> u8 {

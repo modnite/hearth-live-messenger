@@ -359,6 +359,11 @@ impl Conv {
             c.clear_picks();
             c.message_action(&app, i as usize, &action)
         });
+        on!(on_menu_opened, |c, app, i| {
+            let m = c.message_id(i.max(0) as usize).and_then(|id| c.message(&id));
+            c.win.set_menu_sticker(crate::packs::menu_word(&app, m.as_ref()).into());
+        });
+        on!(on_link_near, |_c, app, url| crate::link_card::near(&app, &url));
         on!(on_message_tapped, |c, app, i, p| c.tapped(&app, i as usize, p));
         on!(on_picked_action, |c, app, action| c.picked_action(&app, &action));
         on!(on_clear_picks, |c, app| {
@@ -692,6 +697,8 @@ impl Conv {
         let says_always = app.prefs.borrow().says;
         let group = self.win.get_is_group();
         let room = self.room(app);
+        // a chat we know nothing about counts as encrypted
+        let encrypted = room.as_ref().map(|r| r.encrypted).unwrap_or(true);
         let jump = self.jump_to.borrow().clone();
         let msgs = self.messages.borrow();
         let extra = self.extra_lines.borrow();
@@ -821,8 +828,10 @@ impl Conv {
                 .collect();
             // a body that only names an attached sticker/GIF does not need its own bubble
             let body = if !attachments.is_empty() && body.starts_with('[') && body.ends_with(']') { String::new() } else { body };
+            let link = if deleted { LinkInfo::default() } else { crate::link_card::of(encrypted, m.body.as_deref(), &body) };
             let blocks = if deleted { vec![] } else { blocks_of(&body, &self.people.borrow()) };
             rows.push(Msg {
+                link,
                 formatted: !blocks.is_empty(),
                 blocks: ModelRc::new(VecModel::from(blocks)),
                 id: m.id.clone().unwrap_or_default().into(),
@@ -1162,6 +1171,7 @@ impl Conv {
                     self.open_attachment(app, i, j, true);
                 }
             }
+            "favourite" => crate::packs::favourite(app, &self.room_id, &m),
             "original" => {
                 if let Some(rid) = m.reply_to.as_ref().and_then(|r| r.id.clone()) {
                     self.jump(app, &rid);
@@ -1687,11 +1697,11 @@ impl Conv {
     }
 
     fn mic_start(&self, app: &App) {
-        let _ = app;
         if self.recorder.borrow().is_some() {
             return;
         }
-        match crate::voice::Recorder::start() {
+        let mic = app.prefs.borrow().mic.clone();
+        match crate::voice::Recorder::start(mic) {
             Ok(r) => {
                 self.rec_levels.borrow_mut().clear();
                 self.win.set_rec_levels(ModelRc::default());

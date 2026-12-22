@@ -11,7 +11,7 @@ depends=(alsa-lib dbus fontconfig gcc-libs glib2 glibc hicolor-icon-theme libdrm
   libxi libxkbcommon libxkbcommon-x11 libxrandr mesa wayland xdg-utils)
 optdepends=('xdg-desktop-portal: screen sharing on Wayland, the desktop'"'"'s file windows' 'zenity: file windows without a desktop portal'
   'polkit: updates from inside the app' 'org.freedesktop.secrets: keeps the sign-in key in the keyring' 'noto-fonts-cjk: Chinese, Japanese and Korean text'
-  'pipewire-alsa: call sound through PipeWire (most desktops)' 'pulseaudio-alsa: call sound through PulseAudio')
+  'libpipewire: screen sharing on Wayland')
 options=(!strip !debug)
 
 package() {

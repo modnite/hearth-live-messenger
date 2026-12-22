@@ -216,7 +216,7 @@ class SiteShotTest {
                     ),
                     elapsedSeconds = 760, securityTag = "Encrypted", cameraOn = true,
                 ),
-                {}, {}, {}, {}, {}, {}, {}, {}, {},
+                {}, {}, {}, {}, {}, {}, {}, {},
                 video = { p -> Box(Modifier.matchParentSize()) { Image(bitmap("cam-${p.id}"), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } },
             )
         }

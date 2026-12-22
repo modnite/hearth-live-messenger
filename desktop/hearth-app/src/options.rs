@@ -17,7 +17,9 @@ pub struct Options {
     two_step: RefCell<(String, Vec<String>)>,
 }
 
-const PAGES: [&str; 8] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
+const PAGES: [&str; 9] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Sticker packs", "Notifications and sounds", "Files and backup", "Appearance", "About"];
+pub const APPEARANCE: i32 = 7;
+pub const ABOUT: i32 = 8;
 const SWATCHES: [&str; 10] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite", "custom"];
 
 fn item(kind: &str, key: &str, label: &str) -> SettingItem {
@@ -42,8 +44,8 @@ fn field(key: &str, label: &str, v: &str, password: bool) -> SettingItem {
 
 pub fn open(app: &Rc<App>, page: &str) {
     let idx = match page {
-        "appearance" => 6,
-        "about" => 7,
+        "appearance" => APPEARANCE,
+        "about" => ABOUT,
         _ => 0,
     };
     if let Some(o) = app.options.borrow().clone() {
@@ -113,6 +115,7 @@ pub fn open(app: &Rc<App>, page: &str) {
         let _ = &app;
         let _ = o.win.hide();
     });
+    crate::packs::wire(&o.win);
     *app.options.borrow_mut() = Some(o.clone());
     app.apply_look();
     o.show_page(app);
@@ -191,6 +194,7 @@ impl Options {
                     action("clear-pins", "Pinned history", "Clear", true)
                 },
             ],
+            "Sticker packs" => vec![],
             "Notifications and sounds" => {
                 let mut items = vec![
                     switch("notify", "Show a notification when a message arrives", p.notify),
@@ -247,6 +251,9 @@ impl Options {
         self.win.set_items(ModelRc::new(VecModel::from(items)));
         let custom = crate::app::parse_hex(&app.prefs.borrow().accent_custom);
         self.win.set_custom_accent(custom.map(hex_colour).unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)));
+        if self.win.get_packs_open() {
+            crate::packs::show(app);
+        }
         if PAGES.get(page) == Some(&"Username and password") {
             self.load_two_step(app);
         }
@@ -256,7 +263,7 @@ impl Options {
                     if let Ok(info) = s.api().server_info().await {
                         ui(move |app| {
                             if let Some(o) = app.options.borrow().clone() {
-                                if o.win.get_page() == 7 {
+                                if o.win.get_page() == ABOUT {
                                     o.win.set_status(format!("Server: {}", crate::app::server_line(&info)).into());
                                 }
                             }

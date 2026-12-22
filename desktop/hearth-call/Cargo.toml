@@ -18,3 +18,7 @@ zune-jpeg = "0.4"
 # Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.
 [target.'cfg(target_os = "linux")'.dependencies]
 livekit = { version = "0.14", features = ["rustls-tls-native-roots", "glib-main-loop"] }
+# libpulse is loaded at run time (src/pulse.rs), so nothing breaks where it is missing.
+libloading = "0.8"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }  # is there a screen cast portal
+v4l = "0.14"  # what nokhwa uses too; it can't tell infrared cameras or read planar pictures

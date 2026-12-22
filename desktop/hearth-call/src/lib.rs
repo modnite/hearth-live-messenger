@@ -2,7 +2,7 @@
 //!
 //! One [`CallEngine`] per call window. It joins the LiveKit room with a token from the Hearth
 //! server, publishes the microphone and plays everyone else through the speakers with Hearth's
-//! own sound path ([`audio`]: each device opened in its native format, with WebRTC's echo
+//! own sound path ([`audio`]: each device opened in its native format or through the Linux sound server, with WebRTC's echo
 //! cancelling, noise suppression and gain control), and sends the webcam. The window listens to [`CallEvent`]s and asks
 //! for the latest [`Picture`] of each person on its own frame timer.
 //!
@@ -15,10 +15,20 @@
 //!   fresh token and joins again); the call ends only when the person leaves or it is ended.
 
 mod audio;
+mod background;
 mod camera;
 mod model;
+mod person;
+#[cfg(target_os = "linux")]
+mod pulse;
 mod screen;
+#[cfg(target_os = "linux")]
+mod v4l2;
 
+#[cfg(target_os = "linux")]
+pub use audio::{MicRecording, RATE};
+#[cfg(target_os = "linux")]
+pub use screen::linux::prepare_session;
 pub use screen::ShareQuality;
 
 pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
@@ -41,6 +51,8 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 use audio::CallAudio;
+pub use background::Background;
+use background::BackgroundFilter;
 use camera::Camera;
 use livekit::webrtc::audio_source::RtcAudioSource;
 use model::user_of;
@@ -80,6 +92,9 @@ struct Inner {
     events: broadcast::Sender<CallEvent>,
     state: Mutex<State>,
     pictures: Mutex<HashMap<String, Picture>>,
+    /// What happens to the room behind me, and the filter doing it (kept only while it is wanted).
+    background: Mutex<Background>,
+    filter: Mutex<Option<BackgroundFilter>>,
     rt: tokio::runtime::Handle,
 }
 
@@ -98,6 +113,8 @@ impl CallEngine {
                 events,
                 state: Mutex::new(State { mic_on: true, cam_on: true, ..Default::default() }),
                 pictures: Mutex::new(HashMap::new()),
+                background: Mutex::new(Background::Off),
+                filter: Mutex::new(None),
                 rt: tokio::runtime::Handle::current(),
             }),
         }
@@ -482,7 +499,25 @@ impl CallEngine {
         }
     }
 
-    fn on_camera_picture(&self, picture: Picture) {
+    /// Blurs or removes the room behind me, for everyone in the call. At once, also mid-call.
+    pub fn set_background(&self, what: Background) {
+        *self.inner.background.lock() = what;
+    }
+
+    /// Runs on the camera's own thread, so a slow computer sends fewer pictures and nothing else waits.
+    fn change_background(&self, picture: &mut Picture) {
+        let what = *self.inner.background.lock();
+        let mut filter = self.inner.filter.lock();
+        if what == Background::Off {
+            *filter = None;
+            return;
+        }
+        let (w, h) = (picture.width as usize, picture.height as usize);
+        filter.get_or_insert_with(BackgroundFilter::new).apply(Arc::make_mut(&mut picture.rgba).as_mut_slice(), w, h, what);
+    }
+
+    fn on_camera_picture(&self, mut picture: Picture) {
+        self.change_background(&mut picture);
         let (source, publish) = {
             let mut s = self.inner.state.lock();
             if !s.cam_on {
@@ -777,6 +812,10 @@ impl CallEngine {
             video_encoding: Some(livekit::options::VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 }),
             ..Default::default()
         };
+        if screen::wayland() {
+            self.share_picked(room, source, track, options, q).await;
+            return;
+        }
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
         if let Err(e) = result {
             self.inner.state.lock().screen_starting = false;
@@ -786,7 +825,7 @@ impl CallEngine {
         }
         let me = self.clone();
         let rt = self.inner.rt.clone();
-        let share = screen::ScreenShare::start(source, q, move |why| {
+        let share = screen::ScreenShare::start(source, q, || {}, move |why| {
             rt.spawn(async move {
                 me.stop_screen().await;
                 if let Some(msg) = why {
@@ -801,6 +840,58 @@ impl CallEngine {
             s.screen_track = Some(track);
         }
         log::info!("screen share: started ({})", q.label());
+        self.report_local();
+    }
+
+    /// Wayland: the desktop asks what to share, which can take a while or be cancelled, so the
+    /// others are only shown a shared screen once there is one.
+    async fn share_picked(&self, room: Arc<Room>, source: NativeVideoSource, track: LocalVideoTrack, options: TrackPublishOptions, q: ShareQuality) {
+        let (tx, picked) = tokio::sync::oneshot::channel::<()>();
+        let me = self.clone();
+        let rt = self.inner.rt.clone();
+        {
+            // Under the lock, so `ended` can't clean up before the share is stored.
+            let mut s = self.inner.state.lock();
+            s.screen_starting = false;
+            s.screen = Some(screen::ScreenShare::start(
+                source,
+                q,
+                move || {
+                    let _ = tx.send(());
+                },
+                move |why| {
+                    rt.spawn(async move {
+                        me.stop_screen().await;
+                        if let Some(msg) = why {
+                            me.emit(CallEvent::Failed(msg));
+                        }
+                    });
+                },
+            ));
+        }
+        if picked.await.is_err() {
+            return; // cancelled, stopped or failed; the share cleaned up after itself
+        }
+        let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
+        let stopped = {
+            let mut s = self.inner.state.lock();
+            let current = s.screen.is_some() && s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room));
+            if current && result.is_ok() {
+                s.screen_track = Some(track.clone());
+            }
+            !current
+        };
+        match result {
+            Ok(_) if stopped => {
+                let _ = room.local_participant().unpublish_track(&track.sid()).await;
+            }
+            Ok(_) => log::info!("screen share: started ({})", q.label()),
+            Err(_) if stopped => {}
+            Err(e) => {
+                self.stop_screen().await;
+                self.emit(CallEvent::Failed(format!("Your screen could not be shared ({e}).")));
+            }
+        }
         self.report_local();
     }
 
