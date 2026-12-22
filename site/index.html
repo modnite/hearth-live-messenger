@@ -37,16 +37,16 @@
       <h2>Download</h2>
       <div class="downloads">
         <article class="row" data-os="windows">
-          <div><h3>Windows <span class="tag" hidden>Your system</span></h3><p>64-bit · <span data-version="desktop">2.2.0</span></p></div>
-          <div class="choices"><a data-file="windows" href="https://github.com/modnite/hearth-live-messenger/releases/download/desktop-v2.2.0/Hearth-Live-Messenger-Setup.exe"><b>Installer</b><span>.exe</span></a></div>
+          <div><h3>Windows <span class="tag" hidden>Your system</span></h3><p>64-bit · <span data-version="desktop">2.3.0</span></p></div>
+          <div class="choices"><a data-file="windows" href="https://github.com/modnite/hearth-live-messenger/releases/download/desktop-v2.3.0/Hearth-Live-Messenger-Setup.exe"><b>Installer</b><span>.exe</span></a></div>
         </article>
         <article class="row" data-os="linux">
-          <div><h3>Linux <span class="tag" hidden>Your system</span></h3><p>x86-64 · <span data-version="desktop">2.2.0</span></p></div>
-          <div class="choices"><a data-file="appimage" href="https://github.com/modnite/hearth-live-messenger/releases/download/desktop-v2.2.0/Hearth-Live-Messenger-x86_64.AppImage"><b>AppImage</b><span>most distributions</span></a><a data-file="arch" href="https://github.com/modnite/hearth-live-messenger/releases/download/desktop-v2.2.0/hearth-live-messenger-2.2.0-1-x86_64.pkg.tar.zst"><b>Arch package</b><span>pacman -U</span></a></div>
+          <div><h3>Linux <span class="tag" hidden>Your system</span></h3><p>x86-64 · <span data-version="desktop">2.3.0</span></p></div>
+          <div class="choices"><a data-file="appimage" href="https://github.com/modnite/hearth-live-messenger/releases/download/desktop-v2.3.0/Hearth-Live-Messenger-x86_64.AppImage"><b>AppImage</b><span>most distributions</span></a><a data-file="arch" href="https://github.com/modnite/hearth-live-messenger/releases/download/desktop-v2.3.0/hearth-live-messenger-2.3.0-1-x86_64.pkg.tar.zst"><b>Arch package</b><span>pacman -U</span></a></div>
         </article>
         <article class="row" data-os="android">
-          <div><h3>Android <span class="tag" hidden>Your system</span></h3><p>Android 8 or later, 64-bit · <span data-version="android">1.21.0</span></p></div>
-          <div class="choices"><a data-file="apk" href="https://github.com/modnite/hearth-live-messenger/releases/download/android-v1.21.0/Hearth-Live-Messenger-1.21.0.apk"><b>App</b><span>.apk</span></a></div>
+          <div><h3>Android <span class="tag" hidden>Your system</span></h3><p>Android 8 or later, 64-bit · <span data-version="android">1.22.0</span></p></div>
+          <div class="choices"><a data-file="apk" href="https://github.com/modnite/hearth-live-messenger/releases/download/android-v1.22.0/Hearth-Live-Messenger-1.22.0.apk"><b>App</b><span>.apk</span></a></div>
         </article>
       </div>
       <p class="fine">The Windows installer isn't signed, so Windows may warn about an unknown publisher. Choose More info, then Run anyway. The first install also asks for permission to leave Hearth's folder out of Defender scans.</p>
@@ -56,10 +56,11 @@
     <section class="wrap" id="look">
       <h2>Screenshots</h2>
       <div class="tabs" role="tablist" aria-label="Screens">
-        <button role="tab" id="t-group" aria-controls="s-group" aria-selected="true">Groups</button><button role="tab" id="t-call" aria-controls="s-call" aria-selected="false" tabindex="-1">Calls</button><button role="tab" id="t-contacts" aria-controls="s-contacts" aria-selected="false" tabindex="-1">Contacts</button><button role="tab" id="t-photo" aria-controls="s-photo" aria-selected="false" tabindex="-1">Photo editor</button><button role="tab" id="t-emoji" aria-controls="s-emoji" aria-selected="false" tabindex="-1">Emoji and stickers</button>
+        <button role="tab" id="t-group" aria-controls="s-group" aria-selected="true">Groups</button><button role="tab" id="t-call" aria-controls="s-call" aria-selected="false" tabindex="-1">Calls</button><button role="tab" id="t-ring" aria-controls="s-ring" aria-selected="false" tabindex="-1">Incoming calls</button><button role="tab" id="t-contacts" aria-controls="s-contacts" aria-selected="false" tabindex="-1">Contacts</button><button role="tab" id="t-photo" aria-controls="s-photo" aria-selected="false" tabindex="-1">Photo editor</button><button role="tab" id="t-emoji" aria-controls="s-emoji" aria-selected="false" tabindex="-1">Emoji and stickers</button>
       </div>
-      <div class="shot" role="tabpanel" id="s-group" aria-labelledby="t-group"><img class="desk" src="shots/group.webp" width="1400" height="1400" alt="A group chat on a computer, with the members down the side"><img class="ph" src="shots/phone-group.webp" width="720" height="1560" alt="The same group on a phone"></div>
+      <div class="shot" role="tabpanel" id="s-group" aria-labelledby="t-group"><img class="desk" src="shots/group.webp" width="1400" height="1600" alt="A group chat on a computer, with the members down the side"><img class="ph" src="shots/phone-group.webp" width="720" height="1560" alt="The same group on a phone"></div>
       <div class="shot" role="tabpanel" id="s-call" aria-labelledby="t-call" hidden><img class="desk" src="shots/call.webp" width="1740" height="1280" loading="lazy" alt="A video call with four people on a computer"><img class="ph" src="shots/phone-call.webp" width="720" height="1560" loading="lazy" alt="The same call on a phone"></div>
+      <div class="shot" role="tabpanel" id="s-ring" aria-labelledby="t-ring" hidden><img class="desk" src="shots/ring.webp" width="640" height="760" loading="lazy" alt="The window that opens on a computer when Mira calls, with Answer and Decline"><img class="ph" src="shots/phone-ring.webp" width="720" height="1560" loading="lazy" alt="The same call ringing on a phone"></div>
       <div class="shot" role="tabpanel" id="s-contacts" aria-labelledby="t-contacts" hidden><img class="desk" src="shots/contacts.webp" width="620" height="1400" loading="lazy" alt="Contacts on a computer, sorted into Available, Busy, Away and Offline"><img class="ph" src="shots/phone-contacts.webp" width="720" height="1560" loading="lazy" alt="Contacts on a phone"></div>
       <div class="shot" role="tabpanel" id="s-photo" aria-labelledby="t-photo" hidden><img class="desk" src="shots/photo.webp" width="1720" height="1400" loading="lazy" alt="Drawing an arrow and writing on a photo before sending it, on a computer"><img class="ph" src="shots/phone-photo.webp" width="780" height="1688" loading="lazy" alt="The photo editor on a phone"></div>
       <div class="shot" role="tabpanel" id="s-emoji" aria-labelledby="t-emoji" hidden><img class="desk" src="shots/emoji.webp" width="1120" height="1400" loading="lazy" alt="The emoji drawer open above the message box on a computer"><img class="ph" src="shots/phone-stickers.webp" width="720" height="1560" loading="lazy" alt="Stickers on a phone"></div>
@@ -77,17 +78,20 @@
     <section class="wrap" id="features">
       <h2>In the app</h2>
       <div class="features">
-        <div><h3>Messages</h3><p>Replies, reactions, edits, pins, forwarding, mentions, search and read ticks. Bold, italic, lists, quotes and code.</p></div>
+        <div><h3>Messages</h3><p>Replies, reactions, edits, pins, forwarding, mentions, link previews, search and read ticks. Bold, italic, lists, quotes and code.</p></div>
         <div><h3>Nudges</h3><p>Shake someone's chat window.</p></div>
         <div><h3>Voice messages</h3><p>Record in the message box. Play back at 1×, 1.5× or 2×.</p></div>
-        <div><h3>Calls</h3><p>One to one or in a group, with video and screen sharing. A call stays open while anyone is in it, so you can leave and come back.</p></div>
-        <div><h3>Photos and videos</h3><p>Crop, draw, write on a photo or hide part of it. Trim a video or send it without sound. Standard or HD.</p></div>
+        <div><h3>Calls</h3><p>One to one or in a group, with video and screen sharing. Blur your background or replace it with a colour. A call stays open while anyone is in it, so you can leave and come back.</p></div>
+        <div><h3>Photos and videos</h3><p>Crop, draw, write on a photo or hide part of it. Trim a video or send it without sound. Standard or HD. Common video formats play, including iPhone videos.</p></div>
         <div><h3>Shared media</h3><p>Every photo, video, file and voice message from a chat, sorted by month.</p></div>
-        <div><h3>Stickers and GIFs</h3><p>Sticker packs come from the server and follow your account to each device. GIF search is built in.</p></div>
+        <div><h3>Stickers and GIFs</h3><p>Sticker packs come from the server and follow your account to each device. Save your favourites. GIF search is built in.</p></div>
         <div><h3>Encryption</h3><p>Chats can be end-to-end encrypted, including their files and calls.</p></div>
         <div><h3>Backups</h3><p>Keys, settings, stickers and GIFs come back when you sign in on another phone or computer.</p></div>
         <div><h3>Two-step sign-in</h3><p>Use an authenticator app, with recovery codes in case you lose it.</p></div>
         <div><h3>Status</h3><p>Available, Busy, Away or Offline, with a personal message. It goes to Away after 20 minutes idle.</p></div>
+        <div><h3>Groups</h3><p>Name a group, give it a picture and add people. Its maker can remove people.</p></div>
+        <div><h3>Contacts</h3><p>Add people with a friend code. You can block someone, or cancel a request you sent.</p></div>
+        <div><h3>Notifications</h3><p>Mute a chat for an hour, 8 hours, a week or until you turn it back on. On a computer the taskbar button lights up when a message arrives.</p></div>
         <div><h3>Samsung DeX</h3><p>Each chat opens in its own window, with right-click menus and keyboard shortcuts.</p></div>
       </div>
     </section>
