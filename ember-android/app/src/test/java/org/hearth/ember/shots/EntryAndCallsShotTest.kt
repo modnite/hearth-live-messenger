@@ -1,5 +1,14 @@
 package org.hearth.ember.shots
 
+import org.hearth.ember.ui.hearth.call.CallSettingsState
+import org.hearth.ember.ui.hearth.call.CallSettingsCard
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import org.hearth.ember.ui.hearth.HearthTheme
 import org.hearth.ember.ui.hearth.call.CallParticipant
@@ -82,8 +91,21 @@ class EntryAndCallsShotTest {
                     ),
                     elapsedSeconds = 252, notice = "jonas's battery is at 15%",
                 ),
-                {}, {}, {}, {}, {}, {}, {}, {}, {},
+                {}, {}, {}, {}, {}, {}, {}, {},
             )
         }
     }
+
+    private fun settings(name: String, state: CallSettingsState) = shot(name, 390, 844) {
+        HearthTheme {
+            Box(Modifier.fillMaxSize().background(Color.Black).padding(20.dp), contentAlignment = Alignment.Center) { CallSettingsCard(state, {}, {}, {}, {}, {}, {}, {}, {}) }
+        }
+    }
+
+    private val some = CallSettingsState(
+        qualities = listOf("Gaming", "Everyday", "Sharp"), quality = 1, lenses = listOf(CameraLens("front", "Front", true), CameraLens("main", "Main")), lensId = "front",
+    )
+
+    @Test fun b8Settings() = settings("b8-settings", some)
+    @Test fun b8SettingsRemove() = settings("b8-settings-remove", some.copy(background = org.hearth.ember.call.CallBackground.Remove))
 }

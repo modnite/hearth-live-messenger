@@ -175,7 +175,17 @@ pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<Call
     let c = CallWindow::new()?;
     c.set_call_title(if group { "Weekend crew" } else { "Mira" }.into());
     c.set_connected(true);
-    c.set_show_fit(true);
+    let names = |v: &[&str]| ModelRc::new(VecModel::from(v.iter().map(|n| slint::SharedString::from(*n)).collect::<Vec<_>>()));
+    c.set_mics(names(&["System default", "Headset", "HD Webcam"]));
+    c.set_speakers(names(&["System default", "Headset"]));
+    c.set_cameras(names(&["HD Webcam"]));
+    c.set_qualities(names(&["Gaming", "Everyday", "Sharp"]));
+    c.set_colours(crate::calls::colours());
+    // --settings, or --settings=2 with the background removed
+    if let Some(a) = std::env::args().find(|a| a.starts_with("--settings")) {
+        c.set_backdrop(a.strip_prefix("--settings=").and_then(|n| n.parse().ok()).unwrap_or(0));
+        c.invoke_open_settings();
+    }
     c.set_state_line(if group { format!("{people} connected · 12:40") } else { "2 connected · 3:12".into() }.into());
     let t = |n: &str, local: bool, mic: bool, sp: bool| CallTile { id: n.into(), name: n.into(), letter: n[..1].to_uppercase().into(),
         fill: crate::pictures::name_colour(n, None), mic_on: mic, speaking: sp, is_local: local, ..Default::default() };

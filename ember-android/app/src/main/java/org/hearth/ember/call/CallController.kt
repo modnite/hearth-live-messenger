@@ -444,6 +444,12 @@ class CallController(private val app: EmberApp) {
         }
     }
 
+    /** WebRTC's own echo cancelling, or the phone's. The sound engine takes it only when it starts, so a running call joins itself again. */
+    fun setExtraEcho(on: Boolean) {
+        app.prefs.setSoftwareEcho(on)
+        if (_state.value.phase == Phase.Connected && !_state.value.screenOn) rejoin("echo cancelling changed")
+    }
+
     fun selectLens(lens: Lens) {
         _state.update { it.copy(lens = lens) }
         val c = capturer

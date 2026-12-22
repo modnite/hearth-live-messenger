@@ -107,6 +107,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("io.livekit:livekit-android:2.23.0")
+    implementation("com.google.ai.edge.litert:litert:1.4.0") // finds the person for blurring or removing the background in calls
     implementation("androidx.core:core-telecom:1.0.0")
     implementation("com.google.crypto.tink:tink-android:1.15.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1") // Argon2id for the backup password (PasswordWrap)
