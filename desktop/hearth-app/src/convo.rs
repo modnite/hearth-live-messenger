@@ -10,6 +10,27 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+/// Someone's newest nudge line: when, how many it counts, and its text in `extra_lines`.
+struct NudgeLine {
+    at: i64,
+    count: u32,
+    text: String,
+}
+
+fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeLine>, from: &str, name: &str, now: i64) {
+    const MERGE_MS: i64 = 60_000;
+    let count = match nudges.get(from) {
+        Some(n) if now - n.at < MERGE_MS => {
+            lines.retain(|(at, text)| !(*at == n.at && *text == n.text));
+            n.count + 1
+        }
+        _ => 1,
+    };
+    let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
+    lines.push((now, text.clone()));
+    nudges.insert(from.to_string(), NudgeLine { at: now, count, text });
+}
+
 pub struct Conv {
     pub win: ConversationWindow,
     pub room_id: String,
@@ -20,8 +41,10 @@ pub struct Conv {
     row_ids: RefCell<Vec<Option<String>>>,
     messages: RefCell<Vec<Message>>,
     extra_lines: RefCell<Vec<(i64, String)>>,
-    /// The newest nudge line, as on Android (NudgeNotes.kt): who sent it, when, how many in a row, and its place in `extra_lines`.
-    last_nudge: RefCell<Option<(String, i64, u32, usize)>>,
+    /// Everyone's newest nudge line, as on Android (NudgeNotes.kt).
+    nudges: RefCell<HashMap<String, NudgeLine>>,
+    /// When someone was last seen typing here, for the typing sound.
+    typing_heard: Cell<Option<Instant>>,
     reply_to: RefCell<Option<String>>,
     editing: RefCell<Option<String>>,
     typing_sent: Cell<Option<Instant>>,
@@ -130,7 +153,8 @@ impl Conv {
             row_ids: RefCell::new(vec![]),
             messages: RefCell::new(vec![]),
             extra_lines: RefCell::new(vec![]),
-            last_nudge: RefCell::new(None),
+            nudges: RefCell::new(HashMap::new()),
+            typing_heard: Cell::new(None),
             reply_to: RefCell::new(None),
             editing: RefCell::new(None),
             typing_sent: Cell::new(None),
@@ -294,7 +318,7 @@ impl Conv {
                     let _ = s.api().nudge(&room).await;
                 });
             }
-            c.note_nudge(&app, &app.me_id());
+            // The line is added when the server sends the nudge back to us (see `nudged`), so each one is counted once.
             crate::shake::shake(&c.win);
             crate::sounds::nudge(Some(app.main.global::<MainState>().get_server().to_string()));
         });
@@ -902,6 +926,11 @@ impl Conv {
             return;
         }
         if typing {
+            // clients repeat "typing" on every key: one sound when someone starts, and none again until 10 s without typing
+            let before = self.typing_heard.replace(Some(Instant::now()));
+            if before.map(|t| t.elapsed().as_secs() >= 10).unwrap_or(true) {
+                crate::sounds::play(crate::sounds::Kind::Typing);
+            }
             self.typers.borrow_mut().insert(user_id.to_string(), Instant::now());
         } else {
             self.typers.borrow_mut().remove(user_id);
@@ -920,32 +949,18 @@ impl Conv {
         self.win.set_typing_line(line.into());
     }
 
-    /// Adds a nudge line, Ember's rule (NudgeNotes.kt, from the web client): the same person nudging again within a minute
-    /// of their last nudge turns that line into "Name sent a nudge ×N", moved down to now, instead of adding another line.
+    /// Adds a nudge line, Ember's rule (NudgeNotes.kt): someone nudging again within a minute of their last nudge turns
+    /// their line into "Name sent a nudge ×N", moved down to now, also when others nudged in between.
     fn note_nudge(&self, app: &App, from: &str) {
-        const MERGE_MS: i64 = 60_000;
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
-        let now = chrono::Utc::now().timestamp_millis();
-        let mut lines = self.extra_lines.borrow_mut();
-        let mut last = self.last_nudge.borrow_mut();
-        let count = match last.as_ref() {
-            Some((who, at, count, i)) if who == from && now - at < MERGE_MS && *i < lines.len() => {
-                lines.remove(*i);
-                count + 1
-            }
-            _ => 1,
-        };
-        let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
-        lines.push((now, text));
-        *last = Some((from.to_string(), now, count, lines.len() - 1));
-        drop(lines);
-        drop(last);
+        add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis());
         self.rebuild(app);
     }
 
     pub fn nudged(&self, app: &App, from: &str) {
         self.note_nudge(app, from);
-        if app.prefs.borrow().shake_on_nudge {
+        // Our own nudge already shook the window when the button was pressed.
+        if from != app.me_id() && app.prefs.borrow().shake_on_nudge {
             crate::shake::shake(&self.win);
         }
     }
@@ -1367,7 +1382,7 @@ impl Conv {
         } else if key == "clear" {
             self.messages.borrow_mut().clear();
             self.extra_lines.borrow_mut().clear();
-            *self.last_nudge.borrow_mut() = None;
+            self.nudges.borrow_mut().clear();
             s.with_store(&self.room_id, |st| st.clear());
             self.rebuild(app);
         }
@@ -1874,5 +1889,29 @@ mod link_tests {
         assert_eq!(l, vec!["https://example.com/a?b=1", "www.test.org"]);
         assert_eq!(super::blocks_of(t, &[]).len(), 1);
         assert!(super::blocks_of("plain text 2*3*4\n\n- ", &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod nudge_tests {
+    use super::*;
+
+    fn run(seq: &[(&str, i64)]) -> Vec<String> {
+        let (mut lines, mut nudges) = (vec![], HashMap::new());
+        for (who, at) in seq {
+            add_nudge(&mut lines, &mut nudges, who, who, *at);
+        }
+        lines.into_iter().map(|(_, t)| t).collect()
+    }
+
+    #[test]
+    fn back_and_forth_keeps_one_line_each() {
+        assert_eq!(run(&[("B", 0), ("You", 1_000), ("B", 2_000)]), ["You sent a nudge", "B sent a nudge \u{00D7}2"]);
+        assert_eq!(run(&[("B", 0), ("You", 1_000), ("B", 2_000), ("You", 3_000)]), ["B sent a nudge \u{00D7}2", "You sent a nudge \u{00D7}2"]);
+    }
+
+    #[test]
+    fn a_pause_over_a_minute_starts_a_new_line() {
+        assert_eq!(run(&[("B", 0), ("B", 30_000), ("B", 91_000)]), ["B sent a nudge \u{00D7}2", "B sent a nudge"]);
     }
 }

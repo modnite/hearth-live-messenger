@@ -225,7 +225,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     }
     val typers = typing[roomId].orEmpty().filter { it != meId }
     val someoneTyping = typers.isNotEmpty()
-    LaunchedEffect(roomId, someoneTyping) { if (someoneTyping) app.sounds.play(SoundPlayer.Kind.Typing) }
+    LaunchedEffect(roomId, someoneTyping) { app.sounds.typing(someoneTyping) }
 
     var draft by remember(roomId) { mutableStateOf("") }
     var replyTo by remember(roomId) { mutableStateOf<Message?>(null) }

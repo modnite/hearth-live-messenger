@@ -24,7 +24,16 @@ class SoundPlayer(private val context: Context) {
         Kind.Typing to pool.load(context, R.raw.chat_typing, 1),
         Kind.End to pool.load(context, R.raw.call_end, 1),
     )
+    private var someoneTyping = false
     private var lastTyping = 0L
+
+    /** Someone in the open chat started or stopped typing: one sound when they start, and none again until 10 s without typing. */
+    fun typing(on: Boolean) {
+        val now = System.currentTimeMillis()
+        if (on && now - lastTyping >= 10_000) play(Kind.Typing)
+        if (on || someoneTyping) lastTyping = now
+        someoneTyping = on
+    }
 
     fun play(kind: Kind) {
         val app = context.ember
@@ -32,11 +41,6 @@ class SoundPlayer(private val context: Context) {
         val audio = context.getSystemService(AudioManager::class.java)
         if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
         if (kind != Kind.End && app.callController?.state?.value?.phase.let { it != null && it != org.hearth.ember.call.Phase.Idle }) return
-        if (kind == Kind.Typing) {
-            val now = System.currentTimeMillis()
-            if (now - lastTyping < 4000) return
-            lastTyping = now
-        }
         val stream = ids[kind]?.let { pool.play(it, 0.7f, 0.7f, 1, 0, 1f) }
         android.util.Log.d("ChatSound", "$kind stream=$stream")
     }

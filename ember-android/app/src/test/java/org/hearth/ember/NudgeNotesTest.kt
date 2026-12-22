@@ -26,10 +26,12 @@ class NudgeNotesTest {
         assertEquals(listOf("B sent a nudge", "B sent a nudge ×2"), l.map { it.text })
     }
 
-    @Test fun anotherPersonBreaksTheRun() {
+    @Test fun backAndForthKeepsOneLineEach() {
         var l = NudgeNotes.add(emptyList(), "b", "B", 0, ::id)
         l = NudgeNotes.add(l, "me", "You", 1_000, ::id)
         l = NudgeNotes.add(l, "b", "B", 2_000, ::id)
-        assertEquals(listOf("B sent a nudge", "You sent a nudge", "B sent a nudge"), l.map { it.text })
+        assertEquals(listOf("B sent a nudge ×2", "You sent a nudge"), l.map { it.text })
+        l = NudgeNotes.add(l, "me", "You", 3_000, ::id)
+        assertEquals(listOf("You sent a nudge ×2", "B sent a nudge ×2"), l.map { it.text })
     }
 }

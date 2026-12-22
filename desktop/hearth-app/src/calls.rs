@@ -346,7 +346,12 @@ impl CallCtl {
                 continue;
             }
             self.serials.borrow_mut().insert(t.id.to_string(), pic.serial);
-            let buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
+            let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
+            // I see myself like in a mirror, as on Android. Only here: the others get the
+            // camera's picture as it is, so writing stays readable for them.
+            if t.is_local && !t.is_screen {
+                mirror(buf.make_mut_slice(), pic.width);
+            }
             t.video = slint::Image::from_rgba8(buf);
             t.has_video = true;
             self.tiles.set_row_data(i, t);
@@ -578,7 +583,10 @@ impl CallCtl {
 
 /// The Call button: join the call going on in this chat, or start one.
 pub fn start(app: &Rc<App>, room_id: &str) {
-    if let Some(c) = app.call.borrow().clone() {
+    // Not `if let ... = app.call.borrow().clone()`: that keeps the borrow for the whole block, and leaving the
+    // other call clears app.call, which then panicked and closed Hearth.
+    let current = app.call.borrow().clone();
+    if let Some(c) = current {
         if c.room_id == room_id {
             crate::front::raise(c.win.window());
             return;
@@ -609,7 +617,8 @@ pub fn join(app: &Rc<App>, room_id: &str, _answering: bool) {
 }
 
 pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
-    if let Some(c) = app.call.borrow().clone() {
+    let current = app.call.borrow().clone();
+    if let Some(c) = current {
         if c.room_id == room_id {
             return;
         }
@@ -636,5 +645,21 @@ pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
         if c.win.get_ringing_in() && !c.joined() {
             c.close(app);
         }
+    }
+}
+
+/// Swaps left and right, row by row.
+fn mirror<P>(pixels: &mut [P], width: u32) {
+    pixels.chunks_exact_mut((width as usize).max(1)).for_each(|row| row.reverse());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mirror_swaps_left_and_right_only() {
+        // an "L", which reads wrong when mirrored
+        let mut l = *b"#..#..##.";
+        super::mirror(&mut l, 3);
+        assert_eq!(&l, b"..#..#.##");
     }
 }
