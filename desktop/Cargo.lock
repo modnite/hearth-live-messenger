@@ -3101,11 +3101,14 @@ version = "2.2.0"
 dependencies = [
  "cpal",
  "futures",
+ "libloading",
  "livekit",
  "log",
  "nokhwa",
  "parking_lot",
  "tokio",
+ "v4l",
+ "zbus 5.19.0",
  "zune-jpeg 0.4.21",
 ]
 

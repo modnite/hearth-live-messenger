@@ -71,17 +71,19 @@ pub struct ScreenShare {
 
 impl ScreenShare {
     /// Starts capturing on its own thread. `ended` runs once if the capture cannot start or the
-    /// person stops it outside the app (the portal's or the system's own Stop).
+    /// person stops it outside the app (the portal's or the system's own Stop). `showing` runs
+    /// once the first picture is there (on Wayland: after the person picked a screen).
     pub fn start(
         source: NativeVideoSource,
         quality: ShareQuality,
+        showing: impl FnOnce() + Send + 'static,
         ended: impl FnOnce(Option<String>) + Send + 'static,
     ) -> ScreenShare {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         std::thread::Builder::new()
             .name("screen-share".into())
-            .spawn(move || run(source, quality, flag, ended))
+            .spawn(move || run(source, quality, flag, showing, ended))
             .expect("screen share thread");
         ScreenShare { stop }
     }
@@ -97,7 +99,13 @@ impl Drop for ScreenShare {
     }
 }
 
-fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, ended: impl FnOnce(Option<String>)) {
+fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, ended: impl FnOnce(Option<String>)) {
+    #[cfg(target_os = "linux")]
+    if let Err(why) = linux::ready() {
+        log::warn!("screen share: {why}");
+        ended(Some(why));
+        return;
+    }
     // Wayland: the desktop portal's own picker (a screen or a window). Elsewhere: the whole screen.
     let portal = wayland();
     #[cfg(target_os = "linux")]
@@ -115,15 +123,15 @@ fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, 
     let failed = Arc::new(AtomicBool::new(false));
     let fail = failed.clone();
     let started = Instant::now();
-    let mut first = true;
+    let mut showing = Some(showing);
     capturer.start_capture(pick, move |result| match result {
         Ok(frame) => {
             let (w, h) = (frame.width().max(0) as u32, frame.height().max(0) as u32);
             if w < 2 || h < 2 {
                 return;
             }
-            if first {
-                first = false;
+            if let Some(showing) = showing.take() {
+                showing();
                 log::info!("screen share: first picture {w}x{h} after {} ms", started.elapsed().as_millis());
             }
             // even sizes for I420
@@ -172,8 +180,65 @@ fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, 
     }
 }
 
-fn wayland() -> bool {
-    cfg!(target_os = "linux")
-        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").map(|v| v == "wayland").unwrap_or(false))
+/// Whether the person first picks what to share in the desktop's own dialog.
+pub fn wayland() -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::wayland();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+#[cfg(target_os = "linux")]
+pub mod linux {
+    /// The compositor the app is really running on: WAYLAND_DISPLAY can be left over from an
+    /// earlier session, so it has to answer.
+    fn compositor() -> bool {
+        let Some(name) = std::env::var_os("WAYLAND_DISPLAY").filter(|n| !n.is_empty()) else { return false };
+        // An absolute name stands on its own when joined.
+        let path = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default()).join(name);
+        std::os::unix::net::UnixStream::connect(path).is_ok()
+    }
+
+    pub fn wayland() -> bool {
+        compositor() || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
+    }
+
+    /// WebRTC only uses the portal when XDG_SESSION_TYPE says "wayland", but a compositor started
+    /// from a console login (sway and Hyprland often are) leaves it at "tty". Must run before
+    /// the app starts any thread, as it changes the environment.
+    pub fn prepare_session() {
+        if compositor() && std::env::var("XDG_SESSION_TYPE").map_or(true, |v| v != "wayland") {
+            std::env::set_var("XDG_SESSION_TYPE", "wayland");
+        }
+    }
+
+    /// Checks what WebRTC needs for capturing, because it reports a missing portal like a
+    /// cancelled picker, and ends the whole app when one of these libraries is missing.
+    pub fn ready() -> Result<(), String> {
+        let portal = wayland();
+        let needed: &[&str] = if portal {
+            &["libX11.so.6", "libXext.so.6", "libXfixes.so.3", "libXdamage.so.1", "libXrandr.so.2", "libXcomposite.so.1", "libgbm.so.1", "libdrm.so.2", "libpipewire-0.3.so.0"]
+        } else {
+            &["libX11.so.6", "libXext.so.6", "libXfixes.so.3", "libXdamage.so.1", "libXrandr.so.2", "libXcomposite.so.1"]
+        };
+        for lib in needed {
+            // SAFETY: plain system libraries, the ones WebRTC is about to load itself.
+            if unsafe { libloading::Library::new(lib) }.is_err() {
+                return Err(format!("Your screen can't be shared: {lib} is not installed."));
+            }
+        }
+        if portal {
+            return screen_cast().map_err(|e| {
+                log::warn!("screen share: portal: {e}");
+                "Your screen can't be shared: this desktop's screen sharing portal (xdg-desktop-portal) isn't available.".into()
+            });
+        }
+        Ok(())
+    }
+
+    fn screen_cast() -> zbus::Result<()> {
+        let bus = zbus::blocking::Connection::session()?;
+        let portal = zbus::blocking::Proxy::new(&bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast")?;
+        portal.get_property::<u32>("version").map(|_| ())
+    }
 }

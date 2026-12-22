@@ -6,8 +6,8 @@ pkgdesc="Hearth Live Messenger"
 arch=(x86_64)
 url="https://github.com/modnite/hearth-live-messenger"
 license=(custom)
-depends=(alsa-lib fontconfig freetype2 libxkbcommon libxkbcommon-x11 libx11 libxcursor libxi libxrandr wayland libpulse)
-optdepends=('xdg-desktop-portal: screen sharing on Wayland' 'pipewire-alsa: call sound through PipeWire (most desktops)' 'pulseaudio-alsa: call sound through PulseAudio')
+depends=(alsa-lib fontconfig freetype2 libxkbcommon libxkbcommon-x11 libx11 libxcursor libxi libxrandr libxext libxfixes libxdamage libxcomposite libdrm mesa wayland libpulse)
+optdepends=('xdg-desktop-portal: screen sharing on Wayland' 'libpipewire: screen sharing on Wayland')
 options=(!strip !debug)
 
 package() {

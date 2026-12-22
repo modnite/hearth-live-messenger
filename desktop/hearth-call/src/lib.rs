@@ -2,7 +2,7 @@
 //!
 //! One [`CallEngine`] per call window. It joins the LiveKit room with a token from the Hearth
 //! server, publishes the microphone and plays everyone else through the speakers with Hearth's
-//! own sound path ([`audio`]: each device opened in its native format, with WebRTC's echo
+//! own sound path ([`audio`]: each device opened in its native format or through the Linux sound server, with WebRTC's echo
 //! cancelling, noise suppression and gain control), and sends the webcam. The window listens to [`CallEvent`]s and asks
 //! for the latest [`Picture`] of each person on its own frame timer.
 //!
@@ -17,8 +17,16 @@
 mod audio;
 mod camera;
 mod model;
+#[cfg(target_os = "linux")]
+mod pulse;
 mod screen;
+#[cfg(target_os = "linux")]
+mod v4l2;
 
+#[cfg(target_os = "linux")]
+pub use audio::{MicRecording, Playback, RATE};
+#[cfg(target_os = "linux")]
+pub use screen::linux::prepare_session;
 pub use screen::ShareQuality;
 
 pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
@@ -777,6 +785,10 @@ impl CallEngine {
             video_encoding: Some(livekit::options::VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 }),
             ..Default::default()
         };
+        if screen::wayland() {
+            self.share_picked(room, source, track, options, q).await;
+            return;
+        }
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
         if let Err(e) = result {
             self.inner.state.lock().screen_starting = false;
@@ -786,7 +798,7 @@ impl CallEngine {
         }
         let me = self.clone();
         let rt = self.inner.rt.clone();
-        let share = screen::ScreenShare::start(source, q, move |why| {
+        let share = screen::ScreenShare::start(source, q, || {}, move |why| {
             rt.spawn(async move {
                 me.stop_screen().await;
                 if let Some(msg) = why {
@@ -801,6 +813,58 @@ impl CallEngine {
             s.screen_track = Some(track);
         }
         log::info!("screen share: started ({})", q.label());
+        self.report_local();
+    }
+
+    /// Wayland: the desktop asks what to share, which can take a while or be cancelled, so the
+    /// others are only shown a shared screen once there is one.
+    async fn share_picked(&self, room: Arc<Room>, source: NativeVideoSource, track: LocalVideoTrack, options: TrackPublishOptions, q: ShareQuality) {
+        let (tx, picked) = tokio::sync::oneshot::channel::<()>();
+        let me = self.clone();
+        let rt = self.inner.rt.clone();
+        {
+            // Under the lock, so `ended` can't clean up before the share is stored.
+            let mut s = self.inner.state.lock();
+            s.screen_starting = false;
+            s.screen = Some(screen::ScreenShare::start(
+                source,
+                q,
+                move || {
+                    let _ = tx.send(());
+                },
+                move |why| {
+                    rt.spawn(async move {
+                        me.stop_screen().await;
+                        if let Some(msg) = why {
+                            me.emit(CallEvent::Failed(msg));
+                        }
+                    });
+                },
+            ));
+        }
+        if picked.await.is_err() {
+            return; // cancelled, stopped or failed; the share cleaned up after itself
+        }
+        let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
+        let stopped = {
+            let mut s = self.inner.state.lock();
+            let current = s.screen.is_some() && s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room));
+            if current && result.is_ok() {
+                s.screen_track = Some(track.clone());
+            }
+            !current
+        };
+        match result {
+            Ok(_) if stopped => {
+                let _ = room.local_participant().unpublish_track(&track.sid()).await;
+            }
+            Ok(_) => log::info!("screen share: started ({})", q.label()),
+            Err(_) if stopped => {}
+            Err(e) => {
+                self.stop_screen().await;
+                self.emit(CallEvent::Failed(format!("Your screen could not be shared ({e}).")));
+            }
+        }
         self.report_local();
     }
 
