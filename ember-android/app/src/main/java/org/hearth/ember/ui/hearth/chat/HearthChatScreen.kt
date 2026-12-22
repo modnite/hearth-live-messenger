@@ -123,6 +123,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.navigation.NavHostController
+import org.hearth.ember.ui.openCall
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -528,7 +529,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     // A call in this chat, unless this phone is already in it.
     val callState = app.callController?.state?.collectAsState()?.value
     val inCallHere = callState?.let { it.roomId == roomId && (it.phase == org.hearth.ember.call.Phase.Connected || it.phase == org.hearth.ember.call.Phase.Connecting) } == true
-    fun call() = nav.navigate("call/$roomId")
+    fun call() = nav.openCall(roomId)
 
     val wallChoice by app.prefs.wallpaper.collectAsState()
     val wallDim by app.prefs.wallpaperDim.collectAsState()

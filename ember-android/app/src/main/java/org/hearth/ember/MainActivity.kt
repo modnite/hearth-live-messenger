@@ -29,7 +29,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.navigation.NavHostController
+import org.hearth.ember.ui.isCall
+import org.hearth.ember.ui.openCall
+import org.hearth.ember.ui.openOnTop
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -255,16 +263,17 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
     val pip by (app.callController?.pipMode ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
     val callState by (app.callController?.state ?: kotlinx.coroutines.flow.MutableStateFlow(org.hearth.ember.call.CallState())).collectAsState()
     LaunchedEffect(pip) {
+        if (windowRoom != null) return@LaunchedEffect // only the main window floats a call
         val id = callState.roomId
         if (pip && id != null && callState.phase == org.hearth.ember.call.Phase.Connected && nav.currentDestination?.route?.startsWith("call/") != true) {
-            nav.navigate("call/$id") { launchSingleTop = true }
+            nav.openCall(id)
         }
     }
 
     // Something shared from another app: ask which chat it goes to (waits for sign-in; the login screen does not reach here).
     val shared by app.share.collectAsState()
     LaunchedEffect(shared) {
-        if (windowRoom == null && shared != null && nav.currentDestination?.route != "share") nav.navigate("share") { launchSingleTop = true }
+        if (windowRoom == null && shared != null && nav.currentDestination?.route != "share") nav.openOnTop("share")
     }
 
     val room = pendingRoom.value
@@ -279,7 +288,7 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
     LaunchedEffect(answer) {
         if (answer != null) {
             app.callNotifier.stop(answer)
-            nav.navigate("call/$answer?answer=true") { launchSingleTop = true }
+            nav.openCall(answer, answer = true)
             pendingAnswer.value = null
         }
     }
@@ -296,7 +305,7 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
     val activityShown = backupActivity != null && !pip && !onCallScreen && !onBackupPage
     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
         if (callBarShown) {
-            org.hearth.ember.call.CallReturnBar(callState) { nav.navigate("call/${callState.roomId}") { launchSingleTop = true } }
+            org.hearth.ember.call.CallReturnBar(callState) { nav.openCall(callState.roomId!!) }
         }
         // A backup or restore going on: one strip over every screen says what it is doing; tapping opens the backup page.
         backupActivity?.let { a ->
@@ -309,7 +318,7 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
             EmberNav(nav, if (windowRoom != null) "chat/$windowRoom" else "home")
             // The other person's picture stays on screen over the rest of the app while a call goes on.
             if (ongoing && !pip && !onCallScreen && callState.roomId != null) org.hearth.ember.call.CallMini(app.callController!!, callState) {
-                nav.navigate("call/${callState.roomId}") { launchSingleTop = true }
+                nav.openCall(callState.roomId!!)
             }
         }
     }
@@ -323,12 +332,18 @@ private fun EmberRoot(pendingRoom: androidx.compose.runtime.MutableState<String?
     var dismissedUpdate by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
     update?.let { if (dismissedUpdate != it.version) org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.settings.UpdateDialog(it) { dismissedUpdate = it.version } } }
     // Someone calling while the app is open: full screen over everything, answer takes you straight into the call.
-    org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.call.HearthIncomingCall(onAnswer = { room -> nav.navigate("call/$room?answer=true") { launchSingleTop = true } }) }
+    org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.call.HearthIncomingCall(onAnswer = { room -> nav.openCall(room, answer = true) }) }
 }
 
 @Composable
 private fun EmberNav(nav: NavHostController, start: String = "home") {
-    NavHost(navController = nav, startDestination = start) {
+    // Leaving a call shows the screen under it at once: by then the call's picture and buttons are gone, and a fade would only hold its empty
+    // dark background up over the chat.
+    NavHost(
+        navController = nav, startDestination = start,
+        popEnterTransition = { if (initialState.isCall) EnterTransition.None else fadeIn(tween(700)) },
+        popExitTransition = { if (initialState.isCall) ExitTransition.None else fadeOut(tween(700)) },
+    ) {
         composable("home") { org.hearth.ember.ui.hearth.HearthTheme { org.hearth.ember.ui.hearth.home.HearthHome(nav) } }
         composable("chat/{roomId}") { entry ->
             val id = entry.arguments?.getString("roomId") ?: ""
