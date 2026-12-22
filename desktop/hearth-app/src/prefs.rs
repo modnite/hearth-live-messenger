@@ -29,6 +29,7 @@ pub struct Prefs {
     pub list_w: f32,
     pub list_h: f32,
     pub share_quality: String, // "Gaming", "Everyday" or "Sharp" (Android's screen sharing qualities)
+    pub enter_sends: bool,     // Android's switch; off: Enter adds a line and Ctrl+Enter sends
     pub send_hd: bool,         // photos go in HD unless told otherwise (Android's switch)
     pub update_notify: bool,   // "Tell me about updates" (Android's switch)
     pub update_notified: String, // the version a notification was last shown for
@@ -40,7 +41,7 @@ impl Default for Prefs {
             theme: SYSTEM_THEME, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, notify_text: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
-            share_quality: "Everyday".into(), send_hd: false, update_notify: true, update_notified: String::new(),
+            share_quality: "Everyday".into(), enter_sends: true, send_hd: false, update_notify: true, update_notified: String::new(),
         }
     }
 }

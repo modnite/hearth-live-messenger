@@ -199,6 +199,7 @@ impl App {
         apply(self.main.global::<H>(), self.main.global::<T>());
         for c in self.convs.borrow().values() {
             apply(c.win.global::<H>(), c.win.global::<T>());
+            c.win.set_enter_sends(p.enter_sends);
         }
         if let Some(o) = self.options.borrow().as_ref() {
             apply(o.win.global::<H>(), o.win.global::<T>());

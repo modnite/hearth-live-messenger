@@ -179,6 +179,7 @@ impl Options {
                 items
             }
             "Chats and calls" => vec![
+                switch("enter-sends", "Enter sends", p.enter_sends),
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
                 switch("send-hd", "Send photos in HD", p.send_hd),
@@ -280,6 +281,7 @@ impl Options {
             match key {
                 "says" => p.says = v,
                 "shake" => p.shake_on_nudge = v,
+                "enter-sends" => p.enter_sends = v,
                 "send-hd" => p.send_hd = v,
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
