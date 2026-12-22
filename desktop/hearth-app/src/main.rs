@@ -123,7 +123,7 @@ fn select_backend() {
         #[cfg(target_os = "linux")]
         let a = {
             use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
-            a.with_name("hearth-live-messenger", "hearth-live-messenger")
+            front::new_window(a.with_name(tray::APP_ID, tray::APP_ID))
         };
         a
     });

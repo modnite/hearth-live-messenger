@@ -210,7 +210,7 @@ pub fn open(room: &str, to: &str, picks: Vec<Pick>, hd: bool) {
         s
     });
     s.add(picks);
-    crate::front::raise(s.win.window());
+    crate::front::raise(&s.win);
     s.win.invoke_to_caption();
 }
 

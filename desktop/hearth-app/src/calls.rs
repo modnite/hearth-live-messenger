@@ -89,6 +89,8 @@ impl CallCtl {
         ctl.timers.borrow_mut().extend([frames, clock]);
         *app.call.borrow_mut() = Some(ctl.clone());
         app.apply_look();
+        #[cfg(target_os = "linux")]
+        crate::front::watch(ctl.win.window());
         ctl.win.show()?;
         Ok(ctl)
     }
@@ -580,7 +582,7 @@ impl CallCtl {
 pub fn start(app: &Rc<App>, room_id: &str) {
     if let Some(c) = app.call.borrow().clone() {
         if c.room_id == room_id {
-            crate::front::raise(c.win.window());
+            crate::front::raise(&c.win);
             return;
         }
         // one call at a time: leave the other one first

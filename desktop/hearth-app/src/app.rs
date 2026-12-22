@@ -116,6 +116,8 @@ pub fn run() -> anyhow::Result<()> {
     app.apply_look();
     app.wire();
     app.load_saved();
+    #[cfg(target_os = "linux")]
+    crate::front::watch(app.main.window());
     app.main.show()?;
     crate::startup::mark("window shown");
     crate::startup::watch_first_frame(app.main.window());
@@ -540,7 +542,7 @@ impl App {
 
     /// The tray's Open: bring the contact list back.
     pub fn show_main(&self) {
-        crate::front::raise_main(self.main.window());
+        crate::front::raise_main(&self.main);
     }
 
     pub fn tray_status(self: &Rc<Self>, st: &str) {
@@ -1366,7 +1368,7 @@ impl App {
     /// Opens (or brings forward) the conversation window for a room.
     pub fn open_room(self: &Rc<Self>, room_id: &str) -> Option<Rc<Conv>> {
         if let Some(c) = self.convs.borrow().get(room_id).cloned() {
-            crate::front::raise(c.win.window());
+            crate::front::raise(&c.win);
             return Some(c);
         }
         let c = Conv::open(self, room_id).ok()?;

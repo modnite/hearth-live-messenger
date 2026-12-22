@@ -153,8 +153,7 @@ impl Conv {
         c.wire(app);
         c.refresh_header(app);
         c.call_changed(app);
-        c.win.show()?;
-        crate::front::raise(c.win.window());
+        crate::front::raise(&c.win);
         c.reload(app);
         // the typing line fades by itself
         let w = Rc::downgrade(&c);
