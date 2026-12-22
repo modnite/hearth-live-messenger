@@ -167,6 +167,7 @@ impl Options {
             "Privacy" => {
                 let mut items = vec![
                     action("friend-code", "My friend code", "Show", false),
+                    action("new-friend-code", "", "New code", false),
                     action("invite", "Invite someone", "Make an invite code", false),
                     action("forget-device", "Forget this device", "Forget", true),
                 ];
@@ -510,6 +511,10 @@ impl Options {
             "friend-code" => {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move { cb(api.friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
+            }
+            "new-friend-code" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move { cb(api.regenerate_friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
             }
             "invite" => {
                 let cb = self.busy_then(|_, _| {});
