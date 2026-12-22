@@ -19,6 +19,7 @@ pub struct Ring {
 
 /// The server says a call rings here.
 pub fn incoming(app: &Rc<App>, room_id: &str, from_id: &str, from_name: &str) {
+    crate::calls::step("a call is ringing");
     if find(app, room_id).is_some() || crate::calls::is_in(app, room_id) {
         return;
     }
@@ -138,6 +139,7 @@ pub fn stop_all(app: &App) {
 
 /// Answer, from the ring window, the notification or the chat's Call button.
 pub fn answer(app: &Rc<App>, room_id: &str) {
+    crate::calls::step("answering");
     if stop(app, room_id) {
         crate::calls::accept(app, room_id);
     }
