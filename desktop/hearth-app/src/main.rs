@@ -22,6 +22,9 @@ mod photo_edit;
 mod photo_words;
 mod pictures;
 mod prefs;
+mod ring;
+#[cfg(windows)]
+mod ring_toast;
 mod send;
 mod shake;
 mod sounds;
