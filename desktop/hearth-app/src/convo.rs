@@ -1687,11 +1687,11 @@ impl Conv {
     }
 
     fn mic_start(&self, app: &App) {
-        let _ = app;
         if self.recorder.borrow().is_some() {
             return;
         }
-        match crate::voice::Recorder::start() {
+        let mic = app.prefs.borrow().mic.clone();
+        match crate::voice::Recorder::start(mic) {
             Ok(r) => {
                 self.rec_levels.borrow_mut().clear();
                 self.win.set_rec_levels(ModelRc::default());

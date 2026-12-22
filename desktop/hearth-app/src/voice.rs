@@ -1,5 +1,6 @@
 //! Voice notes, as on Android: record in the message box (saved as 16 kHz mono WAV, which every Hearth client plays),
 //! and play them in the chat with a seek bar and a speed button. Only one plays at a time.
+#[cfg(not(target_os = "linux"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -214,7 +215,10 @@ pub fn guess_secs(size: i64, mime: &str) -> f32 {
 // ---------------------------------------------------------------- recording
 
 pub struct Recorder {
+    #[cfg(not(target_os = "linux"))]
     stop: mpsc::Sender<()>,
+    #[cfg(target_os = "linux")]
+    mic: hearth_call::MicRecording,
     data: Arc<Mutex<Vec<f32>>>,
     rate: u32,
     peak: Arc<AtomicU32>,
@@ -224,8 +228,19 @@ pub struct Recorder {
 const OUT_RATE: u32 = 16_000;
 
 impl Recorder {
+    /// Opens the microphone chosen for calls, the way calls open it, and starts recording.
+    #[cfg(target_os = "linux")]
+    pub fn start(mic: Option<String>) -> Result<Recorder, String> {
+        let data = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let peak = Arc::new(AtomicU32::new(0));
+        let (d, p) = (data.clone(), peak.clone());
+        let mic = hearth_call::MicRecording::start(mic, move |s| store(s.iter().copied(), &d, &p))?;
+        Ok(Recorder { mic, data, rate: hearth_call::RATE, peak, started: Instant::now() })
+    }
+
     /// Opens the default microphone and starts recording.
-    pub fn start() -> Result<Recorder, String> {
+    #[cfg(not(target_os = "linux"))]
+    pub fn start(_: Option<String>) -> Result<Recorder, String> {
         let data = Arc::new(Mutex::new(Vec::<f32>::new()));
         let peak = Arc::new(AtomicU32::new(0));
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -274,12 +289,16 @@ impl Recorder {
     }
 
     pub fn cancel(self) {
+        #[cfg(not(target_os = "linux"))]
         let _ = self.stop.send(());
     }
 
     /// Stops and returns the recording as WAV bytes (None when it is too short to send).
     pub fn finish(self) -> Option<Vec<u8>> {
+        #[cfg(not(target_os = "linux"))]
         let _ = self.stop.send(());
+        #[cfg(target_os = "linux")]
+        drop(self.mic);
         std::thread::sleep(Duration::from_millis(60));
         let src = std::mem::take(&mut *self.data.lock().unwrap());
         if src.len() < (self.rate as usize) / 2 {
@@ -304,6 +323,18 @@ impl Recorder {
     }
 }
 
+/// Adds mono samples to the recording and keeps the loudest for the level bars.
+fn store(samples: impl Iterator<Item = f32>, data: &Mutex<Vec<f32>>, peak: &AtomicU32) {
+    let mut out = data.lock().unwrap();
+    let mut top = f32::from_bits(peak.load(Ordering::Relaxed));
+    for v in samples {
+        top = top.max(v.abs() * 3.0);
+        out.push(v);
+    }
+    peak.store(top.to_bits(), Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "linux"))]
 fn build<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, ch: usize, data: Arc<Mutex<Vec<f32>>>, peak: Arc<AtomicU32>) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample,
@@ -313,14 +344,7 @@ where
     dev.build_input_stream(
         sc,
         move |d: &[T], _| {
-            let mut out = data.lock().unwrap();
-            let mut top = f32::from_bits(peak.load(Ordering::Relaxed));
-            for f in d.chunks(ch.max(1)) {
-                let v = f.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / f.len() as f32;
-                top = top.max(v.abs() * 3.0);
-                out.push(v);
-            }
-            peak.store(top.to_bits(), Ordering::Relaxed);
+            store(d.chunks(ch.max(1)).map(|f| f.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / f.len() as f32), &data, &peak);
         },
         |e| log::warn!("microphone: {e}"),
         None,

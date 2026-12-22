@@ -16,6 +16,7 @@ mod files;
 mod front;
 mod group;
 mod idle;
+mod keep_awake;
 mod mentions;
 mod notify;
 mod options;
@@ -50,6 +51,8 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--warmup") {
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    hearth_call::prepare_session();
     startup::mark("main");
     notify::register();
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
@@ -78,7 +81,16 @@ fn main() -> anyhow::Result<()> {
         demo_site::run()?;
     } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
-        demo::demo_call(has("--demo-group-call"), people, has("--focus"))?.run()?;
+        let w = demo::demo_call(has("--demo-group-call"), people, has("--focus"))?;
+        // as in a real call: attached again and again until the window is there
+        let mut awake = keep_awake::KeepAwake::new();
+        let (t, weak) = (slint::Timer::default(), w.as_weak());
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+            if let Some(w) = weak.upgrade() {
+                awake.attach(w.window());
+            }
+        });
+        w.run()?;
     } else if let Some(path) = args.iter().find_map(|a| a.strip_prefix("--demo-viewer=")) {
         let bytes = std::fs::read(path)?;
         viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes);

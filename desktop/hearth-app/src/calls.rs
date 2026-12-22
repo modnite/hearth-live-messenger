@@ -24,6 +24,8 @@ pub struct CallCtl {
     reconnecting: Cell<bool>,
     last_report: Cell<Option<Instant>>,
     closed: Cell<bool>,
+    /// Holds the screen on while the call is going.
+    awake: RefCell<Option<crate::keep_awake::KeepAwake>>,
 }
 
 impl CallCtl {
@@ -67,6 +69,7 @@ impl CallCtl {
             reconnecting: Cell::new(false),
             last_report: Cell::new(None),
             closed: Cell::new(false),
+            awake: RefCell::new(None),
         });
         ctl.wire(app);
         ctl.listen();
@@ -359,7 +362,18 @@ impl CallCtl {
         }
     }
 
+    /// The screen stays on from joining or ringing out until the call ends, with or without video.
+    fn stay_awake(&self) {
+        let mut awake = self.awake.borrow_mut();
+        if self.closed.get() || !(self.joined() || self.reconnecting.get()) {
+            *awake = None;
+        } else {
+            awake.get_or_insert_with(crate::keep_awake::KeepAwake::new).attach(self.win.window());
+        }
+    }
+
     fn tick(&self, app: &App) {
+        self.stay_awake();
         let line = if self.reconnecting.get() {
             "Reconnecting".to_string()
         } else if !self.joined.get() {
@@ -509,6 +523,7 @@ impl CallCtl {
 
     /// Leave without the UI (the app is closing).
     pub fn leave_now(&self) {
+        drop(self.awake.borrow_mut().take());
         let engine = self.engine.clone();
         let _ = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build();
@@ -534,6 +549,7 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
+        drop(self.awake.borrow_mut().take());
         if self.joined.get() {
             crate::sounds::set_in_call(false);
             crate::sounds::play(crate::sounds::Kind::CallEnd);
