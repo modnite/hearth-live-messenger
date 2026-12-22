@@ -1,5 +1,6 @@
 //! Voice notes, as on Android: record in the message box (saved as 16 kHz mono WAV, which every Hearth client plays),
 //! and play them in the chat with a seek bar and a speed button. Only one plays at a time.
+#[cfg(not(target_os = "linux"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -92,21 +93,61 @@ struct Track {
     rate: u32,
 }
 
-fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
-    let out = rodio::OutputStream::try_default();
-    let handle = match &out {
-        Ok((_, h)) => Some(h.clone()),
-        Err(e) => {
-            log::warn!("no audio output: {e}");
-            None
+/// The speakers, as rodio opens them.
+struct Speakers(Option<(rodio::OutputStream, rodio::OutputStreamHandle)>);
+
+impl Speakers {
+    fn open() -> Speakers {
+        Speakers(rodio::OutputStream::try_default().map_err(|e| log::warn!("no audio output: {e}")).ok())
+    }
+}
+
+/// A voice note being played, and on Linux the sound server's stream it plays through.
+struct Live {
+    sink: rodio::Sink,
+    #[cfg(target_os = "linux")]
+    _server: Option<hearth_call::Playback>,
+}
+
+impl std::ops::Deref for Live {
+    type Target = rodio::Sink;
+    fn deref(&self) -> &rodio::Sink {
+        &self.sink
+    }
+}
+
+impl Live {
+    #[cfg(not(target_os = "linux"))]
+    fn new(out: &std::cell::OnceCell<Speakers>) -> Option<Live> {
+        let (_, h) = out.get_or_init(Speakers::open).0.as_ref()?;
+        Some(Live { sink: rodio::Sink::try_new(h).ok()? })
+    }
+
+    /// Straight to the sound server; rodio (ALSA) only where there is none.
+    #[cfg(target_os = "linux")]
+    fn new(out: &std::cell::OnceCell<Speakers>) -> Option<Live> {
+        let (sink, queue) = rodio::Sink::new_idle();
+        let mut samples = rodio::source::UniformSourceIterator::<_, f32>::new(queue, 1, hearth_call::RATE);
+        if let Some(p) = hearth_call::Playback::start(move |out| out.iter_mut().for_each(|o| *o = samples.next().unwrap_or(0.0).clamp(-1.0, 1.0))) {
+            return Some(Live { sink, _server: Some(p) });
         }
-    };
+        let (_, h) = out.get_or_init(Speakers::open).0.as_ref()?;
+        Some(Live { sink: rodio::Sink::try_new(h).ok()?, _server: None })
+    }
+}
+
+fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
+    let out = std::cell::OnceCell::new();
+    if cfg!(not(target_os = "linux")) {
+        out.get_or_init(Speakers::open);
+    }
     let mut track: Option<Track> = None;
-    let mut sink: Option<rodio::Sink> = None;
+    let mut sink: Option<Live> = None;
+    #[cfg(target_os = "linux")]
+    let mut quiet_since: Option<Instant> = None;
     let mut base = 0f32;
-    let start_at = |track: &Track, off: f32, speed: f32| -> Option<rodio::Sink> {
-        let h = handle.as_ref()?;
-        let s = rodio::Sink::try_new(h).ok()?;
+    let start_at = |track: &Track, off: f32, speed: f32| -> Option<Live> {
+        let s = Live::new(&out)?;
         let ch = track.channels.max(1) as usize;
         let idx = ((off.max(0.0) * track.rate as f32) as usize * ch).min(track.samples.len());
         let idx = idx - idx % ch;
@@ -195,11 +236,22 @@ fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
                 if s.empty() {
                     st.playing = false;
                     st.pos = 0.0;
-                    sink = None;
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        sink = None;
+                    }
                 } else {
                     st.pos = (base + s.get_pos().as_secs_f32()).min(st.dur);
                 }
             }
+        }
+        // Closed a moment after it falls quiet: the server still has the last tenth of a second to play, and an
+        // open stream would keep the sound card awake.
+        #[cfg(target_os = "linux")]
+        if st.playing || sink.is_none() {
+            quiet_since = None;
+        } else if quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(1) {
+            sink = None;
         }
     }
 }
@@ -226,7 +278,10 @@ pub fn guess_secs(size: i64, mime: &str) -> f32 {
 // ---------------------------------------------------------------- recording
 
 pub struct Recorder {
+    #[cfg(not(target_os = "linux"))]
     stop: mpsc::Sender<()>,
+    #[cfg(target_os = "linux")]
+    mic: hearth_call::MicRecording,
     data: Arc<Mutex<Vec<f32>>>,
     rate: u32,
     peak: Arc<AtomicU32>,
@@ -236,8 +291,19 @@ pub struct Recorder {
 const OUT_RATE: u32 = 16_000;
 
 impl Recorder {
+    /// Opens the microphone chosen for calls, the way calls open it, and starts recording.
+    #[cfg(target_os = "linux")]
+    pub fn start(mic: Option<String>) -> Result<Recorder, String> {
+        let data = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let peak = Arc::new(AtomicU32::new(0));
+        let (d, p) = (data.clone(), peak.clone());
+        let mic = hearth_call::MicRecording::start(mic, move |s| store(s.iter().copied(), &d, &p))?;
+        Ok(Recorder { mic, data, rate: hearth_call::RATE, peak, started: Instant::now() })
+    }
+
     /// Opens the default microphone and starts recording.
-    pub fn start() -> Result<Recorder, String> {
+    #[cfg(not(target_os = "linux"))]
+    pub fn start(_: Option<String>) -> Result<Recorder, String> {
         let data = Arc::new(Mutex::new(Vec::<f32>::new()));
         let peak = Arc::new(AtomicU32::new(0));
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -286,12 +352,16 @@ impl Recorder {
     }
 
     pub fn cancel(self) {
+        #[cfg(not(target_os = "linux"))]
         let _ = self.stop.send(());
     }
 
     /// Stops and returns the recording as WAV bytes (None when it is too short to send).
     pub fn finish(self) -> Option<Vec<u8>> {
+        #[cfg(not(target_os = "linux"))]
         let _ = self.stop.send(());
+        #[cfg(target_os = "linux")]
+        drop(self.mic);
         std::thread::sleep(Duration::from_millis(60));
         let src = std::mem::take(&mut *self.data.lock().unwrap());
         if src.len() < (self.rate as usize) / 2 {
@@ -316,6 +386,18 @@ impl Recorder {
     }
 }
 
+/// Adds mono samples to the recording and keeps the loudest for the level bars.
+fn store(samples: impl Iterator<Item = f32>, data: &Mutex<Vec<f32>>, peak: &AtomicU32) {
+    let mut out = data.lock().unwrap();
+    let mut top = f32::from_bits(peak.load(Ordering::Relaxed));
+    for v in samples {
+        top = top.max(v.abs() * 3.0);
+        out.push(v);
+    }
+    peak.store(top.to_bits(), Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "linux"))]
 fn build<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, ch: usize, data: Arc<Mutex<Vec<f32>>>, peak: Arc<AtomicU32>) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample,
@@ -325,14 +407,7 @@ where
     dev.build_input_stream(
         sc,
         move |d: &[T], _| {
-            let mut out = data.lock().unwrap();
-            let mut top = f32::from_bits(peak.load(Ordering::Relaxed));
-            for f in d.chunks(ch.max(1)) {
-                let v = f.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / f.len() as f32;
-                top = top.max(v.abs() * 3.0);
-                out.push(v);
-            }
-            peak.store(top.to_bits(), Ordering::Relaxed);
+            store(d.chunks(ch.max(1)).map(|f| f.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / f.len() as f32), &data, &peak);
         },
         |e| log::warn!("microphone: {e}"),
         None,
