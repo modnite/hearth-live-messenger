@@ -335,7 +335,7 @@ pub fn tile(key: TileKey, ready: impl FnOnce() + Send + 'static) -> Option<Image
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let buf = render_tile(key.ink, key.dark, key.scale_x100 as f32 / 100.0);
-        log::info!("doodle tile drawn in {:?}", started.elapsed());
+        log::info!("doodle tile at {} % drawn in {:?}", key.scale_x100, started.elapsed());
         let _ = slint::invoke_from_event_loop(move || {
             PENDING.with(|p| p.borrow_mut().retain(|k| *k != key));
             TILES.with(|t| {
