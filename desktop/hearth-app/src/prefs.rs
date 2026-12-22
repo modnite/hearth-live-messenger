@@ -30,6 +30,7 @@ pub struct Prefs {
     pub list_h: f32,
     pub share_quality: String, // "Gaming", "Everyday" or "Sharp" (Android's screen sharing qualities)
     pub enter_sends: bool,     // Android's switch; off: Enter adds a line and Ctrl+Enter sends
+    pub emoji_use: Vec<(String, u32)>, // reactions I used, and how often, for the quick ones
     pub send_hd: bool,         // photos go in HD unless told otherwise (Android's switch)
     pub update_notify: bool,   // "Tell me about updates" (Android's switch)
     pub update_notified: String, // the version a notification was last shown for
@@ -41,7 +42,7 @@ impl Default for Prefs {
             theme: SYSTEM_THEME, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, notify_text: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
-            share_quality: "Everyday".into(), enter_sends: true, send_hd: false, update_notify: true, update_notified: String::new(),
+            share_quality: "Everyday".into(), enter_sends: true, emoji_use: vec![], send_hd: false, update_notify: true, update_notified: String::new(),
         }
     }
 }
@@ -63,6 +64,32 @@ impl Prefs {
         }
     }
 
+    /// The six quick reactions: the ones used most, then the usual ones (Android's Prefs.topSix).
+    pub fn quick_reactions(&self) -> Vec<String> {
+        let mut used: Vec<&(String, u32)> = self.emoji_use.iter().collect();
+        used.sort_by_key(|e| std::cmp::Reverse(e.1));
+        let mut six: Vec<String> = vec![];
+        for e in used.into_iter().map(|e| e.0.as_str()).chain(["👍", "❤️", "😂", "😮", "😢", "🙏"]) {
+            if six.len() < 6 && !six.iter().any(|s| s == e) {
+                six.push(e.to_string());
+            }
+        }
+        six
+    }
+
+    /// Counts a reaction. Only the 60 most used are kept.
+    pub fn use_emoji(&mut self, emoji: &str) {
+        match self.emoji_use.iter_mut().find(|e| e.0 == emoji) {
+            Some(e) => e.1 += 1,
+            None => self.emoji_use.push((emoji.to_string(), 1)),
+        }
+        if self.emoji_use.len() > 60 {
+            if let Some(i) = (0..self.emoji_use.len()).min_by_key(|&i| self.emoji_use[i].1) {
+                self.emoji_use.remove(i);
+            }
+        }
+    }
+
     pub fn load() -> Prefs {
         std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -77,6 +104,21 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_reactions_are_the_most_used_then_the_usual_ones() {
+        let mut p = Prefs::default();
+        assert_eq!(p.quick_reactions(), ["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+        p.use_emoji("🔥");
+        p.use_emoji("😢");
+        p.use_emoji("😢");
+        assert_eq!(p.quick_reactions(), ["😢", "🔥", "👍", "❤️", "😂", "😮"]);
+        for i in 0..80 {
+            p.use_emoji(&i.to_string());
+        }
+        assert_eq!(p.emoji_use.len(), 60);
+        assert_eq!(p.quick_reactions()[0], "😢");
+    }
 
     #[test]
     fn a_saved_theme_stays_and_the_default_follows_the_computer() {

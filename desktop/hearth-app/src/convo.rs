@@ -152,6 +152,7 @@ impl Conv {
         });
         c.wire(app);
         c.refresh_header(app);
+        c.show_quick_reactions(app);
         c.call_changed(app);
         c.win.show()?;
         crate::front::raise(c.win.window());
@@ -1040,6 +1041,12 @@ impl Conv {
         self.messages.borrow().iter().find(|m| m.id.as_deref() == Some(id)).cloned()
     }
 
+    /// The six emoji over a message's menu.
+    fn show_quick_reactions(&self, app: &App) {
+        let six: Vec<SharedString> = app.prefs.borrow().quick_reactions().into_iter().map(Into::into).collect();
+        self.win.set_quick_reactions(ModelRc::new(VecModel::from(six)));
+    }
+
     fn message_action(self: &Rc<Self>, app: &Rc<App>, i: usize, action: &str) {
         let Some(id) = self.message_id(i) else { return };
         let Some(s) = app.session() else { return };
@@ -1047,6 +1054,14 @@ impl Conv {
         let body = s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default();
         if let Some(emoji) = action.strip_prefix("react:") {
             let emoji = emoji.to_string();
+            {
+                let mut p = app.prefs.borrow_mut();
+                p.use_emoji(&emoji);
+                p.save();
+            }
+            for c in app.convs.borrow().values() {
+                c.show_quick_reactions(app);
+            }
             tokio::spawn(async move {
                 let _ = s.api().toggle_reaction(&id, &emoji).await;
             });

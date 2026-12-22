@@ -484,6 +484,7 @@ export component ConversationWindow inherits Window {
     in-out property <bool> loading-older: false;
     in-out property <bool> blocked: false;
     in-out property <bool> enter-sends: true;       // off: Enter adds a line, Ctrl+Enter sends
+    in-out property <[string]> quick-reactions: ["👍", "❤️", "😂", "😮", "😢", "🙏"];
     in-out property <bool> muted: false;
     in-out property <string> notify-level: "all";   // all, mentions or none
     property <bool> search-open: false;
@@ -1350,7 +1351,7 @@ export component ConversationWindow inherits Window {
         HorizontalLayout {
             padding: 4px;
             spacing: 2px;
-            for e in ["👍", "❤️", "😂", "😮", "😢", "🙏"]: Rectangle {
+            for e in root.quick-reactions: Rectangle {
                 width: 28px;
                 height: 28px;
                 border-radius: 14px;
