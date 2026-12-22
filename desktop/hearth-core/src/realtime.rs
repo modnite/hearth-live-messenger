@@ -256,6 +256,8 @@ pub enum RealtimeEvent {
     Reopened { attempts: u32 },
     /// The node demoted us (close 4001). Reconnecting to the same host will not help; the channel has stopped.
     Demoted { reason: String },
+    /// The server refused the session (401). The channel has stopped; signing in again is the way back.
+    SignedOut,
     /// A connection attempt or an open channel failed (the channel retries on its own unless stopped).
     Faulted { error: String },
 
@@ -496,7 +498,7 @@ impl Realtime {
             loop {
                 match rx.recv().await {
                     Ok(RealtimeEvent::Opened) => return Ok(()),
-                    Ok(RealtimeEvent::Demoted { reason }) => return Err(Error::WebSocket(reason)),
+                    Ok(RealtimeEvent::SignedOut) => return Err(Error::SignedOut),
                     Ok(RealtimeEvent::StateChanged(ConnectionState::Closed)) => return Err(Error::WebSocket("the realtime channel closed".into())),
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -625,6 +627,12 @@ impl Realtime {
             };
             match connected {
                 Err(_) => failure = Some("realtime connect timed out".into()),
+                Ok(Err(Error::SignedOut)) => {
+                    self.close_current().await;
+                    self.emit(RealtimeEvent::SignedOut);
+                    self.set_state(ConnectionState::Closed);
+                    return;
+                }
                 Ok(Err(e)) => {
                     let text = e.to_string();
                     demotion = demotion_in(&text);
@@ -658,10 +666,9 @@ impl Realtime {
             if lifetime.is_cancelled() {
                 break;
             }
+            // The sign-in stays good: this server, or the one that took over, lets the client back in.
             if let Some(reason) = demotion {
-                self.set_state(ConnectionState::Closed);
                 self.emit(RealtimeEvent::Demoted { reason });
-                return;
             }
             if let Some(error) = failure {
                 log::debug!("realtime: {error}");
@@ -701,7 +708,10 @@ impl Realtime {
         let connector = tokio_tungstenite::Connector::Rustls(crate::tls::client_config());
         let (socket, _response) = tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector))
             .await
-            .map_err(|e| Error::WebSocket(e.to_string()))?;
+            .map_err(|e| match &e {
+                tokio_tungstenite::tungstenite::Error::Http(r) if r.status().as_u16() == 401 => Error::SignedOut,
+                _ => Error::WebSocket(e.to_string()),
+            })?;
         let (writer, reader) = socket.split();
         *self.inner.writer.lock().await = Some(writer);
         Ok(reader)
@@ -1025,5 +1035,33 @@ mod tests {
         }
         assert!(saw_fault);
         assert!(!rt.auto_reconnect());
+    }
+
+    /// A server that answers every socket with `replies` in turn (the last one again after that).
+    async fn answering(replies: &'static [&'static str]) -> (Url, Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(replies[i.min(replies.len() - 1)].as_bytes()).await;
+            }
+        });
+        (url, asked)
+    }
+
+    #[tokio::test]
+    async fn a_refused_session_ends_the_channel_but_a_standby_server_does_not() {
+        let options = RealtimeOptions { min_backoff: Duration::from_millis(10), max_backoff: Duration::from_millis(20), ..Default::default() };
+        let (url, asked) = answering(&["HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n", "HTTP/1.1 401 Unauthorized\r\n\r\n"]).await;
+        let rt = Realtime::new(&url, Arc::new(|| Some("c".into())), "test", options);
+        assert!(matches!(rt.connect().await, Err(Error::SignedOut)));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2, "503 is tried again, 401 is not");
     }
 }

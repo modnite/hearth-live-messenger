@@ -56,8 +56,10 @@ pub enum SessionEvent {
     PinHistoryChanged { room_id: String },
     ReadChanged { room_id: String, user_id: String, at: i64 },
     ConnectionChanged(ConnectionState),
-    /// The server node demoted this connection; sign in again (possibly to another address).
+    /// The server handed over to another one. The client reconnects by itself.
     Demoted(String),
+    /// The server no longer accepts this session: sign in again.
+    SignedOut,
     Faulted(String),
     /// After a reconnect: how many missed messages were merged into the open chats.
     Resynced(usize),
@@ -319,17 +321,29 @@ impl Session {
     pub async fn sign_in(&self, username: &str, password: &str, code: Option<&str>) -> Result<HearthUser> {
         let user = self.inner.api.login(username, password, code).await?;
         self.inner.state.lock().me = Some(user.clone());
-        self.start().await?;
+        self.start_or_keep_trying().await?;
         Ok(user)
     }
 
-    /// Signs in with a stored device token and returns the rotated replacement.
+    /// Signs in with a stored device token and returns the rotated replacement. The old token is worthless from
+    /// here on, so the caller saves the new one before it goes on to [`Session::start_or_keep_trying`].
     pub async fn remember_sign_in(&self, id: &str, token: &str) -> Result<RememberedDevice> {
         let result = self.inner.api.remember_login(id, token).await?;
         self.inner.state.lock().me = result.user.clone();
-        let rotated = RememberedDevice { id: Some(id.to_string()), token: result.token.clone() };
-        self.start().await?;
-        Ok(rotated)
+        Ok(RememberedDevice { id: Some(id.to_string()), token: result.token.clone() })
+    }
+
+    /// Opens the realtime channel. One that is slow to open does not undo a sign-in the server accepted: the
+    /// channel goes on trying by itself.
+    pub async fn start_or_keep_trying(&self) -> Result<()> {
+        match self.start().await {
+            Err(Error::SignedOut) => Err(Error::SignedOut),
+            Err(e) => {
+                log::warn!("signed in, but the realtime channel is not open yet: {e}");
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
     }
 
     pub async fn remember_device(&self, label: Option<&str>) -> Result<RememberedDevice> {
@@ -528,6 +542,14 @@ impl Session {
 
     /// Resyncs in the background, again when the connection drops meanwhile, and a few times more when it fails.
     fn spawn_resync(&self) {
+        // Keys handed out while this computer was away are fetched, and devices waiting for one are let in.
+        if let Some(e) = self.e2ee() {
+            tokio::spawn(async move {
+                if let Err(err) = e.init(false).await {
+                    log::warn!("encryption check-in failed: {err}");
+                }
+            });
+        }
         self.inner.resync_wanted.store(true, Ordering::SeqCst);
         if self.inner.resyncing.swap(true, Ordering::SeqCst) {
             return;
@@ -724,6 +746,7 @@ impl Session {
             RealtimeEvent::Opened => {}
             RealtimeEvent::Reopened { .. } => self.spawn_resync(),
             RealtimeEvent::Demoted { reason } => self.emit(SessionEvent::Demoted(reason)),
+            RealtimeEvent::SignedOut => self.emit(SessionEvent::SignedOut),
             RealtimeEvent::Faulted { error } => self.emit(SessionEvent::Faulted(error)),
             RealtimeEvent::Ready { me, online, calls } => {
                 {

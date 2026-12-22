@@ -440,7 +440,11 @@ impl App {
             match r.status {
                 AutoSignInStatus::SignedIn => ui(move |app| app.signed_in(account, None)),
                 AutoSignInStatus::Skipped => ui(|app| app.main.global::<MainState>().set_signing_in(false)),
-                AutoSignInStatus::Expired => ui(|app| app.sign_in_failed("Sign in again, please.".into())),
+                AutoSignInStatus::Expired => ui(|app| {
+                    // the device is forgotten, so its password dots go too
+                    app.fill_remembered_password();
+                    app.sign_in_failed("Sign in again, please.".into())
+                }),
                 AutoSignInStatus::Failed => {
                     let msg = r.error.map(|e| friendly(&e)).unwrap_or_else(|| "The server did not answer.".into());
                     ui(move |app| app.sign_in_failed(msg))
@@ -855,9 +859,16 @@ impl App {
             // a dropped connection or a failed catch-up (the server restarting, the network going away) is not a
             // sign-out: the connection line says so and the client reconnects by itself
             Faulted(e) => log::warn!("session: {e}"),
-            Demoted(_) => {
-                // the server ended this session: back to the sign-in screen, with the reason shown there only
+            Demoted(e) => log::warn!("session: the server handed over: {e}"),
+            SignedOut => {
+                // A computer that signs in by itself does so again; if it was removed from the account, that says so.
+                let saved = self.account.borrow().as_ref().map(|a| a.settings());
                 self.sign_out();
+                if let Some(server) = saved.filter(|s| s.sign_in_automatically && s.has_remembered_device()).and_then(|s| s.server_url) {
+                    self.auto_sign_in(server);
+                    return;
+                }
+                // back to the sign-in screen, with the reason shown there only
                 let s = self.main.global::<MainState>();
                 s.set_notice(SharedString::new());
                 s.set_notice_action(SharedString::new());

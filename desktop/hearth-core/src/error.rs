@@ -104,6 +104,9 @@ pub enum Error {
     Timeout(String),
     #[error("cancelled")]
     Cancelled,
+    /// The server no longer accepts this session.
+    #[error("the server ended this session")]
+    SignedOut,
     #[error("realtime channel: {0}")]
     WebSocket(String),
 }
