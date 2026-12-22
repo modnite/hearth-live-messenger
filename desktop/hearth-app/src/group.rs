@@ -160,7 +160,7 @@ fn mute_line(room: &Room, now_ms: i64) -> (String, &'static str) {
     }
 }
 
-/// Everyone online first (Available, Busy, Away).
+/// Everyone online first (Available, Busy, Away); me first of those with my status.
 fn rank(status: &str) -> u8 {
     match status {
         "online" => 0,
@@ -237,7 +237,7 @@ impl Details {
                 p
             })
             .collect();
-        people.sort_by_key(|p| rank(&p.status));
+        people.sort_by_key(|p| (rank(&p.status), !p.me));
         // a question about somebody who has gone, or that is not mine to answer any more, goes away with them
         let asked = w.get_dialog();
         if (asked == "maker" || asked == "remove") && !(manage && people.iter().any(|p| p.id == w.get_who())) {
