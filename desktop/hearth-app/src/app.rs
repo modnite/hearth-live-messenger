@@ -69,6 +69,7 @@ pub struct App {
     pub data: RefCell<ListData>,
     pub convs: RefCell<HashMap<String, Rc<Conv>>>,
     pub call: RefCell<Option<Rc<CallCtl>>>,
+    pub rings: RefCell<Vec<Rc<crate::ring::Ring>>>,
     pub options: RefCell<Option<Rc<crate::options::Options>>>,
     pub pictures: Pictures,
     pub prefs: RefCell<Prefs>,
@@ -103,6 +104,7 @@ pub fn run() -> anyhow::Result<()> {
         data: RefCell::new(ListData::default()),
         convs: RefCell::new(HashMap::new()),
         call: RefCell::new(None),
+        rings: RefCell::new(vec![]),
         options: RefCell::new(None),
         pictures: Pictures::default(),
         prefs: RefCell::new(prefs),
@@ -209,6 +211,9 @@ impl App {
         }
         if let Some(c) = self.call.borrow().as_ref() {
             apply(c.win.global::<H>(), c.win.global::<T>());
+        }
+        for r in self.rings.borrow().iter() {
+            apply(r.win.global::<H>(), r.win.global::<T>());
         }
         crate::shared::each_window(apply);
     }
@@ -594,6 +599,7 @@ impl App {
     }
 
     fn sign_out(self: &Rc<Self>) {
+        crate::ring::stop_all(self);
         if let Some(c) = self.call.borrow_mut().take() {
             c.leave_now();
         }
@@ -847,11 +853,13 @@ impl App {
                 }
             }
             CallStateChanged(c) => self.call_state_changed(c),
-            IncomingCall { room_id, from_user_id: _, from_name } => crate::calls::incoming(self, &room_id, &from_name),
-            RingStopped { room_id } => crate::calls::ring_stopped(self, &room_id),
+            IncomingCall { room_id, from_user_id, from_name } => crate::ring::incoming(self, &room_id, &from_user_id, &from_name),
+            RingStopped { room_id } => {
+                crate::ring::stop(self, &room_id);
+            }
             CallAccepted { .. } | CallDeclined { .. } => {}
             CallEnded { room_id } => {
-                crate::calls::ring_stopped(self, &room_id);
+                crate::ring::stop(self, &room_id);
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.call_changed(self);
                 }
@@ -881,9 +889,14 @@ impl App {
         if let Some(conv) = self.convs.borrow().get(&room).cloned() {
             conv.call_changed(self);
         }
-        let call = self.call.borrow().clone();
-        if let Some(ctl) = call {
-            ctl.server_state(self, &c);
+        if c.ringing {
+            // someone else joined while it rings here
+            let ring = self.rings.borrow().iter().find(|r| r.room_id == room).cloned();
+            if let Some(r) = ring {
+                r.refresh(self);
+            }
+        } else {
+            crate::ring::stop(self, &room);
         }
         self.schedule_rebuild();
     }
@@ -1019,6 +1032,9 @@ impl App {
         }
         if let Some(c) = self.call.borrow().as_ref() {
             c.refresh_tiles(self);
+        }
+        for r in self.rings.borrow().iter() {
+            r.refresh(self);
         }
     }
 
