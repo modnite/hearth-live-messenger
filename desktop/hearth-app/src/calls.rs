@@ -594,6 +594,14 @@ pub fn start(app: &Rc<App>, room_id: &str) {
         crate::ring::answer(app, room_id);
         return;
     }
+    // Without the chat's key this computer could not join, so nobody is rung for it.
+    if let Some(Err(e)) = app.session().map(|s| s.call_key(room_id)) {
+        let conv = app.convs.borrow().get(room_id).cloned();
+        if let Some(c) = conv {
+            c.win.set_notice(e.to_string().into());
+            return;
+        }
+    }
     enter(app, room_id, true);
 }
 

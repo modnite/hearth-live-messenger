@@ -92,7 +92,7 @@
 //! session.call_state("room-id", true, false).await?;       // mic on, camera off
 //! session.call_leave("room-id").await?;
 //! // Answering: session.call_accept(room) then call_join(room); refusing: call_decline(room).
-//! # let _ = (token, media_key); Ok(()) }
+//! # let _ = (token, key); Ok(()) }
 //! ```
 
 pub mod format;
