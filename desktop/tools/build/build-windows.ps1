@@ -15,6 +15,10 @@ try {
     # Naming only the package being built made cargo build 160 of them a second time for the installer. The last step
     # names all three programs again for the same reason; the first two are already done by then.
     $all = "-p", "hearth-app", "-p", "hearth-launch", "-p", "hearth-setup"
+    # Our own crates always start clean (the libraries stay cached). Cargo goes by file dates, so if another checkout
+    # ever builds into this target folder, its screens or code could end up in the release without any error.
+    cargo clean --release -p hearth-ui -p hearth-core -p hearth-call @all
+    if ($LASTEXITCODE) { throw "clean failed" }
     cargo build --release @all --bin hearth-app --bin hearth-launch
     if ($LASTEXITCODE) { throw "app build failed" }
     # The installer packs copies: the next cargo command puts the originals in place again while the installer is
