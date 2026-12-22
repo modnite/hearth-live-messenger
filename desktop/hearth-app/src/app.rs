@@ -136,6 +136,7 @@ pub fn run() -> anyhow::Result<()> {
     }
     slint::run_event_loop_until_quit()?;
     crate::tray::stop();
+    crate::notify::clear_all();
     // the window closed: leave any call cleanly, sign the socket off
     if let Some(c) = app.call.borrow().clone() {
         c.leave_now();
@@ -578,6 +579,7 @@ impl App {
         if let Some(o) = self.options.borrow_mut().take() {
             let _ = o.win.hide();
         }
+        crate::notify::clear_all();
         crate::shared::close_all();
         crate::viewer::close();
         crate::media::signed_out();
@@ -1367,6 +1369,7 @@ impl App {
 
     /// Opens (or brings forward) the conversation window for a room.
     pub fn open_room(self: &Rc<Self>, room_id: &str) -> Option<Rc<Conv>> {
+        crate::notify::clear(room_id);
         if let Some(c) = self.convs.borrow().get(room_id).cloned() {
             crate::front::raise(&c.win);
             return Some(c);
