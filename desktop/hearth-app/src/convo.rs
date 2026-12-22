@@ -774,7 +774,11 @@ impl Conv {
                 .filter(|_| !deleted)
                 .map(|a| {
                     let kind = kind_of(a);
-                    let pic = if matches!(kind, "image" | "gif" | "sticker") { self.attachment_picture(app, a) } else { None };
+                    let pic = match kind {
+                        "image" | "gif" | "sticker" => self.attachment_picture(app, a),
+                        "video" => self.video_picture(app, a),
+                        _ => None,
+                    };
                     let aspect = match (a.width, a.height) {
                         (Some(w), Some(h)) if w > 0 && h > 0 => w as f32 / h as f32,
                         _ => pic.as_ref().map(|p| p.1).unwrap_or(1.33),
@@ -789,6 +793,7 @@ impl Conv {
                         name: a.filename.clone().unwrap_or_else(|| "file".into()).into(),
                         detail: size_text(a.size).into(),
                         has_picture: pic.is_some(),
+                        no_picture: app.pictures.failed(&format!("att:{key}")),
                         picture: pic.map(|p| p.0).unwrap_or_default(),
                         aspect,
                         progress: DOWNLOADS.with(|d| d.borrow().get(&key).copied().unwrap_or(-1.0)),
@@ -874,6 +879,13 @@ impl Conv {
         let room = self.room_id.clone();
         let a = a.clone();
         app.pictures.get(&format!("att:{id}"), 900, move || async move { session.download_attachment(&room, &a).await.ok().flatten() })
+    }
+
+    fn video_picture(&self, app: &App, a: &CoreAttachment) -> Option<(slint::Image, f32)> {
+        let id = a.id.clone()?;
+        let session = app.session()?;
+        let (room, a) = (self.room_id.clone(), a.clone());
+        app.pictures.video(&format!("att:{id}"), move || async move { crate::media::video_still(&session, &room, &a, 600).await.map(|s| s.0) })
     }
 
     pub fn refresh_read_line(&self, app: &App) {

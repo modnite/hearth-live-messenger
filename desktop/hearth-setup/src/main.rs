@@ -647,7 +647,7 @@ mod sys {
         let desktop: String = key.get_value("DesktopLink").unwrap_or_default();
         close_running();
         if !folder.is_empty() {
-            for name in ["hearth-app.exe", EXE] {
+            for name in ["hearth-app.exe", EXE, "hearthmedia.dll", "hearthmedia-licenses.txt"] {
                 let f = Path::new(&folder).join(name);
                 if f.exists() && std::fs::remove_file(&f).is_err() {
                     anyhow::bail!("Hearth is still open. Close it and try again.");
@@ -696,8 +696,9 @@ mod tests {
             println!("{name}: {} bytes", data.len());
         }
         if !super::PAYLOAD.is_empty() {
-            assert_eq!(files.len(), 2);
+            assert_eq!(files.len(), 4);
             assert_eq!(files[1].0, "Hearth Live Messenger.exe");
+            assert_eq!(files[2].0, "hearthmedia.dll");
         }
     }
 }

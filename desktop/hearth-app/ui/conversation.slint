@@ -18,6 +18,7 @@ export struct Attachment {
     detail: string,     // size or duration
     picture: image,
     has-picture: bool,
+    no-picture: bool,   // it could not be had: no spinner
     aspect: float,      // width / height
     progress: float,    // < 0 none, 0..1 downloading
     key: string,        // attachment id
@@ -265,7 +266,7 @@ component AttachmentView inherits Rectangle {
         frame-ms: a.frame-ms;
         image-fit: a.kind == "sticker" ? contain : cover;
     }
-    if !a.has-picture && (a.kind == "image" || a.kind == "video" || a.kind == "gif"): HearthSpinner { }
+    if !a.has-picture && !a.no-picture && (a.kind == "image" || a.kind == "video" || a.kind == "gif"): HearthSpinner { }
     if a.kind == "video": Rectangle {
         width: 48px;
         height: 48px;

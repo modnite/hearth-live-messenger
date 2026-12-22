@@ -23,6 +23,8 @@ jobs:
         run: |
           $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
           $env:HEARTH_LAUNCHER = "$PWD\target\release\hearth-launch.exe"
+          $env:HEARTH_MEDIA = "$PWD\media\prebuilt\windows\hearthmedia.dll"
+          $env:HEARTH_MEDIA_LICENSES = "$PWD\media\hearthmedia-licenses.txt"
           cargo test --release -p hearth-setup
           cargo build --release -p hearth-setup
       - name: Package
@@ -70,8 +72,10 @@ jobs:
           cp desktop/target/release/hearth-app pkg/hearth-live-messenger
           cp desktop/hearth-app/ui/icons/hearth-256.png pkg/hearth-live-messenger.png
           cp desktop/packaging/linux/hearth-live-messenger.desktop desktop/packaging/linux/PKGBUILD pkg/
+          cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt pkg/
           sed -i "s/^pkgver=.*/pkgver=$V/" pkg/PKGBUILD
           cp pkg/hearth-live-messenger AppDir/usr/bin/
+          mkdir -p AppDir/usr/lib/hearth-live-messenger && cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt AppDir/usr/lib/hearth-live-messenger/
           cp pkg/hearth-live-messenger.desktop pkg/hearth-live-messenger.png AppDir/
           cp desktop/packaging/linux/AppRun AppDir/
           ln -s hearth-live-messenger.png AppDir/.DirIcon

@@ -70,6 +70,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -81,6 +82,11 @@ import kotlinx.coroutines.withContext
 import org.hearth.ember.EmberApp
 import org.hearth.ember.data.Attachment
 import org.hearth.ember.ember
+import org.hearth.ember.media.ChannelIo
+import org.hearth.ember.media.Native
+import org.hearth.ember.media.SoftPlayer
+import org.hearth.ember.media.WebFile
+import org.hearth.ember.media.softStill
 
 private const val TAG = "VideoViewer"
 
@@ -123,7 +129,7 @@ object VideoThumbs {
     suspend fun of(app: EmberApp, a: Attachment): Thumb? {
         cache.get(a.id)?.let { return it }
         return withContext(Dispatchers.IO) {
-            runCatching {
+            val own = runCatching {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(app.store.server + "/api/attachments/" + a.id, mapOf("Cookie" to "hearth_session=" + app.store.cookie))
@@ -137,7 +143,12 @@ object VideoThumbs {
                 } finally {
                     retriever.release()
                 }
-            }.getOrNull()?.also { cache.put(a.id, it) }
+            }.getOrNull()
+            // what the phone can't read, the app's own library may
+            val thumb = own?.takeIf { it.bitmap != null }
+                ?: runCatching { softStill(WebFile(app.client, app.store.server + "/api/attachments/" + a.id, a.size).open(), 640) }.getOrNull()?.let { Thumb(it.first, it.second) }
+                ?: own
+            thumb?.also { cache.put(a.id, it) }
         }
     }
 }
@@ -158,6 +169,7 @@ fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls:
         return
     }
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val latestControls by androidx.compose.runtime.rememberUpdatedState(onControls)
     var tries by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
@@ -188,11 +200,36 @@ fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls:
     // black screen, no audio, controller still offering play. Say what happened instead.
     val playError = remember { mutableStateOf<PlaybackException?>(null) }
     val suppression = remember { mutableStateOf(0) }
+    // Plays instead of the phone's own player once that one turned out not to know the format.
+    var soft by remember { mutableStateOf<SoftPlayer?>(null) }
+    fun takeOver(): Boolean {
+        val from = source
+        if (soft != null) return true
+        if (!Native.ready || from == null) return false
+        player.stop()
+        val open: () -> org.hearth.ember.media.MediaIo = when (from) {
+            is VideoSource.Remote -> WebFile(app.client, from.url, attachment.size).let { f -> { f.open() } }
+            is VideoSource.Local -> { { ChannelIo.of(from.file) } }
+        }
+        soft = SoftPlayer(context.applicationContext, 1280, open)
+        return true
+    }
+    DisposableEffect(Unit) { onDispose { soft?.release() } }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "playback failed: ${error.errorCodeName}: ${error.message}", error)
-                playError.value = error
+                // 2xxx is reading the file: another player would not get further
+                val network = error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                if (network || !takeOver()) playError.value = error
+            }
+
+            /** A picture or a sound the phone has no decoder for is no error to its player: it just leaves it out. */
+            override fun onTracksChanged(tracks: Tracks) {
+                if (tracks.isEmpty) return
+                val picture = tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)
+                val sound = !tracks.containsType(C.TRACK_TYPE_AUDIO) || tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, true)
+                if (!picture || !sound) takeOver()
             }
 
             override fun onPlaybackSuppressionReasonChanged(reason: Int) {
@@ -210,9 +247,16 @@ fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls:
     var length by remember { mutableLongStateOf(0L) }
     LaunchedEffect(player) {
         while (true) {
-            playing = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
-            position = player.currentPosition.coerceAtLeast(0L)
-            length = player.duration.takeIf { it > 0 } ?: 0L
+            val s = soft
+            if (s != null) {
+                playing = s.playing
+                position = s.position
+                length = s.length
+            } else {
+                playing = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+                position = player.currentPosition.coerceAtLeast(0L)
+                length = player.duration.takeIf { it > 0 } ?: 0L
+            }
             delay(200)
         }
     }
@@ -230,12 +274,23 @@ fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls:
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+            soft?.let { s ->
+                androidx.compose.runtime.DisposableEffect(s) {
+                    view.keepScreenOn = true
+                    onDispose { view.keepScreenOn = false }
+                }
+                s.picture?.let { b ->
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        androidx.compose.foundation.Image(remember(b) { b.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                    }
+                }
+            }
             val latestShown by androidx.compose.runtime.rememberUpdatedState(controls)
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { latestControls(!latestShown) } })
-            val ready = source != null && playError.value == null
+            val ready = source != null && playError.value == null && soft?.failed != true
             androidx.compose.animation.AnimatedVisibility(ready && controls, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
-                    ViewerButton({ if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }; latestControls(true) }, Modifier.align(Alignment.Center), size = 64.dp) {
+                    ViewerButton({ val s = soft; if (s != null) s.toggle() else if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }; latestControls(true) }, Modifier.align(Alignment.Center), size = 64.dp) {
                         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(34.dp))
                     }
                     Row(
@@ -246,7 +301,7 @@ fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls:
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(callTimer(position), style = H.small.copy(color = Color.White))
-                        Scrubber(if (length > 0) position.toFloat() / length else 0f, Modifier.weight(1f)) { f -> player.seekTo((f * length).toLong()); position = (f * length).toLong(); latestControls(true) }
+                        Scrubber(if (length > 0) position.toFloat() / length else 0f, Modifier.weight(1f)) { f -> soft?.seek((f * length).toLong()) ?: player.seekTo((f * length).toLong()); position = (f * length).toLong(); latestControls(true) }
                         Text(callTimer(length), style = H.small.copy(color = Color.White.copy(alpha = 0.75f)))
                     }
                 }
@@ -273,14 +328,14 @@ fun VideoPage(attachment: Attachment, roomId: String, active: Boolean, controls:
                     }
                 } else HearthSpinner(Modifier.align(Alignment.Center), size = 36.dp, color = Color.White, track = Color.White.copy(alpha = 0.2f))
             }
-            playError.value?.let {
+            if (playError.value != null || soft?.failed == true) {
                 Text(
                     "This video could not be played.",
                     style = H.body.copy(color = Color.White.copy(alpha = 0.85f)),
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 64.dp, start = 24.dp, end = 24.dp),
                 )
             }
-            if (playError.value == null && suppression.value != 0) {
+            if (soft == null && playError.value == null && suppression.value != 0) {
                 Text(
                     "Paused while a call or another app has the sound.",
                     style = H.body.copy(color = Color.White.copy(alpha = 0.85f)),

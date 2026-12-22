@@ -15,6 +15,8 @@ try {
     if ($LASTEXITCODE) { throw "app build failed" }
     $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
     $env:HEARTH_LAUNCHER = "$PWD\target\release\hearth-launch.exe"
+    $env:HEARTH_MEDIA = "$PWD\media\prebuilt\windows\hearthmedia.dll"
+    $env:HEARTH_MEDIA_LICENSES = "$PWD\media\hearthmedia-licenses.txt"
     cargo test --release -p hearth-setup
     if ($LASTEXITCODE) { throw "installer test failed" }
     cargo build --release -p hearth-setup
