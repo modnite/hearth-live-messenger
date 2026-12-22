@@ -1,0 +1,415 @@
+// The details of a group in their own window (Android: GroupDetails.kt), and the card that stands in for the message box while
+// this computer cannot read an encrypted chat. Rust fills both (group.rs).
+import { H, T } from "theme.slint";
+import { BarWord, CapsTitle, Card, Caret, DialogCard, FramedTile, HearthCheck, HearthField, HScroll, MenuCard, MenuItem, NoticeStrip,
+    PillButton, PillKind, Row, SectionTitle, SkyBand, Strip, WordButton } from "parts.slint";
+
+export struct GroupPerson {
+    id: string,
+    name: string,
+    detail: string,     // the status in words, or the username where people are picked
+    status: string,
+    letter: string,
+    fill: color,
+    picture: image,
+    has-picture: bool,
+    maker: bool,
+    me: bool,
+    chosen: bool,
+}
+
+component Person inherits Rectangle {
+    in property <GroupPerson> p;
+    height: 44px;
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            FramedTile { size: 30px; status: p.status; letter: p.letter; fill: p.fill; picture: p.picture; has-picture: p.has-picture; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: p.name + (p.maker ? " · maker" : ""); font-weight: 600; color: H.text; overflow: elide; height: 16px; vertical-alignment: center; }
+            Text { text: p.detail; font-size: T.small; color: H.text-soft; overflow: elide; height: 16px; vertical-alignment: center; }
+        }
+        @children
+    }
+}
+
+component MemberRow inherits HorizontalLayout {
+    in property <GroupPerson> p;
+    in property <bool> can-manage;
+    callback make-maker();
+    callback remove();
+    padding-left: 4px;
+    Person {
+        p: root.p;
+        if root.can-manage && !p.me: HorizontalLayout {
+            if !p.maker: VerticalLayout { alignment: center; WordButton { text: "Make maker"; clicked => { root.make-maker(); } } }
+            VerticalLayout { alignment: center; WordButton { text: "Remove"; danger: true; clicked => { root.remove(); } } }
+        }
+    }
+}
+
+component SettingRow inherits Rectangle {
+    in property <string> text;
+    in property <string> value;
+    callback clicked();
+    height: 45px;
+    HorizontalLayout {
+        spacing: 6px;
+        Text { text: root.text; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: root.value; color: H.text-soft; vertical-alignment: center; }
+        VerticalLayout { alignment: center; Caret { } }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component RowLine inherits Rectangle {
+    height: 1px;
+    background: H.line-soft;
+}
+
+export component GroupWindow inherits Window {
+    in property <string> name;
+    in property <string> topic;
+    in property <string> letter: "?";
+    in property <color> fill;
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <[GroupPerson]> online;
+    in property <[GroupPerson]> offline;
+    in-out property <bool> folded: false;
+    in property <bool> can-manage;
+    in property <string> mute-value: "Off";
+    in property <string> mute-choice: "off";        // off, ever, or "" for a mute that ends by itself
+    in property <string> notify-value: "All";
+    in property <string> notify-choice: "all";
+    in-out property <string> notice;
+    in property <[GroupPerson]> candidates;
+    in property <int> chosen: 0;
+    // "" none, else picture, mute, notify
+    in-out property <string> menu;
+    // "" none, else edit, add, maker, remove, leave
+    in-out property <string> dialog;
+    in-out property <string> who;                   // the person a question is about
+    in-out property <string> who-name;
+    callback act(string, string);                   // what, and for whom (or which choice)
+    callback pick(string);
+    callback save(string, string);
+    callback close-group();
+    public function open-edit() { root.dialog = "edit"; }
+    property <length> menu-y;                       // where the open menu's row is
+    property <length> menu-x;
+
+    function ask(what: string, p: GroupPerson) {
+        root.who = p.id;
+        root.who-name = p.name;
+        root.dialog = what;
+    }
+    function open-menu(what: string, y: length) {
+        root.menu-y = y;
+        root.menu = what;
+    }
+
+    title: root.name;
+    background: H.surface;
+    default-font-family: T.font;
+    default-font-size: T.body;
+    preferred-width: 389px;
+    preferred-height: 680px;
+    min-width: 340px;
+    min-height: 360px;
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.text != Key.Escape) { return reject; }
+            if (root.menu != "") { root.menu = ""; } else if (root.dialog != "") { root.dialog = ""; self.focus(); } else { root.close-group(); }
+            return accept;
+        }
+        VerticalLayout {
+            Strip {
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.name;
+                        overflow: elide;
+                        color: H.on-bar;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout { alignment: center; BarWord { text: "Edit"; clicked => { root.dialog = "edit"; } } }
+                }
+            }
+            SkyBand {
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 13px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        FramedTile { size: 72px; status: "online"; letter: root.letter; fill: root.fill; picture: root.picture; has-picture: root.has-picture; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: root.name; font-size: 18px; color: H.caption; overflow: elide; height: 23px; vertical-alignment: center; }
+                        if root.topic != "": Text { text: "Topic: " + root.topic; font-size: T.small; color: H.reply-text; wrap: word-wrap; }
+                        Rectangle { height: 7px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            change := PillButton {
+                                text: "Change picture";
+                                clicked => {
+                                    if (root.has-picture) {
+                                        root.menu-x = change.absolute-position.x;
+                                        root.open-menu("picture", change.absolute-position.y + change.height + 2px);
+                                    } else {
+                                        root.act("picture", "");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.notice != "": HorizontalLayout {
+                padding: 8px;
+                padding-bottom: 0;
+                NoticeStrip { text: root.notice; close => { root.notice = ""; } }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                HScroll {
+                    width: 100%;
+                    height: 100%;
+                    content-height: body.preferred-height;
+                    body := VerticalLayout {
+                        y: 0;
+                        width: parent.width;
+                        height: self.preferred-height;
+                        padding: 14px;
+                        padding-top: 10px;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-bottom: 4px;
+                            CapsTitle { text: (root.online.length + root.offline.length) + (root.online.length + root.offline.length == 1 ? " MEMBER" : " MEMBERS"); }
+                        }
+                        for p in root.online: MemberRow {
+                            p: p;
+                            can-manage: root.can-manage;
+                            make-maker => { root.ask("maker", p); }
+                            remove => { root.ask("remove", p); }
+                        }
+                        if root.offline.length > 0: Rectangle {
+                            height: 26px;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-top: 4px;
+                                spacing: 6px;
+                                alignment: start;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        width: 9px;
+                                        height: 9px;
+                                        viewbox-width: 10;
+                                        viewbox-height: 10;
+                                        commands: !root.folded ? "M 1 3 L 9 3 L 5 8 Z" : "M 3 1 L 8 5 L 3 9 Z";
+                                        fill: H.section;
+                                    }
+                                }
+                                SectionTitle { text: "Offline"; count: "(" + root.offline.length + ")"; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.folded = !root.folded; root.act("fold", ""); } }
+                        }
+                        if !root.folded: VerticalLayout {
+                            for p in root.offline: MemberRow {
+                                p: p;
+                                can-manage: root.can-manage;
+                                make-maker => { root.ask("maker", p); }
+                                remove => { root.ask("remove", p); }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 34px;
+                            alignment: start;
+                            VerticalLayout { alignment: center; WordButton { text: "+ Add people"; bold: true; clicked => { root.act("candidates", ""); root.dialog = "add"; } } }
+                        }
+                        Rectangle { height: 6px; }
+                        Card {
+                            VerticalLayout {
+                                padding: 4px;
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                mute := SettingRow {
+                                    text: "Mute this chat";
+                                    value: root.mute-value;
+                                    clicked => { root.open-menu("mute", mute.absolute-position.y); }
+                                }
+                                RowLine { }
+                                notify := SettingRow {
+                                    text: "Notify me";
+                                    value: root.notify-value;
+                                    clicked => { root.open-menu("notify", notify.absolute-position.y); }
+                                }
+                                RowLine { }
+                                HorizontalLayout {
+                                    height: 45px;
+                                    Text { text: "Leave group"; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
+                                    VerticalLayout { alignment: center; PillButton { text: "Leave"; kind: PillKind.danger; clicked => { root.dialog = "leave"; } } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.menu != "": TouchArea { clicked => { root.menu = ""; } scroll-event(e) => { accept } }
+    if root.menu == "picture": MenuCard {
+        x: root.menu-x;
+        y: root.menu-y;
+        width: 170px;
+        MenuItem { text: "Choose a picture"; clicked => { root.menu = ""; root.act("picture", ""); } }
+        MenuItem { text: "Remove the picture"; clicked => { root.menu = ""; root.act("no-picture", ""); } }
+    }
+    if root.menu == "mute": MenuCard {
+        x: root.width - self.width - 14px;
+        y: max(4px, root.menu-y + 9px - self.height);
+        width: 206px;
+        MenuItem { text: "Off"; checked: root.mute-choice == "off"; clicked => { root.menu = ""; root.act("mute", "off"); } }
+        MenuItem { text: "1 hour"; clicked => { root.menu = ""; root.act("mute", "hour"); } }
+        MenuItem { text: "8 hours"; clicked => { root.menu = ""; root.act("mute", "8-hours"); } }
+        MenuItem { text: "1 week"; clicked => { root.menu = ""; root.act("mute", "week"); } }
+        MenuItem { text: "Until I turn it off"; checked: root.mute-choice == "ever"; clicked => { root.menu = ""; root.act("mute", "ever"); } }
+    }
+    if root.menu == "notify": MenuCard {
+        x: root.width - self.width - 14px;
+        y: max(4px, root.menu-y + 9px - self.height);
+        width: 206px;
+        MenuItem { text: "Every message"; checked: root.notify-choice == "all"; clicked => { root.menu = ""; root.act("notify", "all"); } }
+        MenuItem { text: "Only when someone names me"; checked: root.notify-choice == "mentions"; clicked => { root.menu = ""; root.act("notify", "mentions"); } }
+        MenuItem { text: "Nothing at all"; checked: root.notify-choice == "none"; clicked => { root.menu = ""; root.act("notify", "none"); } }
+    }
+
+    if root.dialog != "": Rectangle {
+        background: T.scrim;
+        TouchArea { clicked => { root.dialog = ""; } scroll-event(e) => { accept } }
+    }
+    if root.dialog == "add": DialogCard {
+        width: min(320px, root.width - 28px);
+        x: (root.width - self.width) / 2;
+        height: self.preferred-height;
+        y: (root.height - self.height) / 2;
+        title: "Add people";
+        HScroll {
+            height: min(root.height - 170px, root.candidates.length * 44px);
+            content-height: root.candidates.length * 44px;
+            for p[i] in root.candidates: Rectangle {
+                y: i * 44px;
+                height: 44px;
+                width: parent.width;
+                Person {
+                    p: p;
+                    VerticalLayout { alignment: center; HearthCheck { width: 15px; checked: p.chosen; } }
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { root.pick(p.id); } }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            PillButton { text: "Cancel"; clicked => { root.dialog = ""; } }
+            PillButton {
+                text: root.chosen > 0 ? "Add " + root.chosen : "Add";
+                kind: PillKind.primary;
+                enabled: root.chosen > 0;
+                clicked => { root.dialog = ""; root.act("add", ""); }
+            }
+        }
+    }
+    if root.dialog == "edit": DialogCard {
+        width: min(320px, root.width - 28px);
+        x: (root.width - self.width) / 2;
+        height: self.preferred-height;
+        y: (root.height - self.height) / 2;
+        title: "Edit group";
+        name-field := HearthField {
+            hint: "Group name";
+            accepted => { save-pill.clicked(); }
+            init => { self.text = root.name; self.focus-input(); }
+        }
+        topic-field := HearthField {
+            hint: "Topic";
+            multi-line: true;
+            init => { self.text = root.topic; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            PillButton { text: "Cancel"; clicked => { root.dialog = ""; } }
+            save-pill := PillButton {
+                text: "Save";
+                kind: PillKind.primary;
+                enabled: !name-field.text.is-empty;
+                clicked => {
+                    if (self.enabled) {
+                        root.save(name-field.text, topic-field.text);
+                        root.dialog = "";
+                    }
+                }
+            }
+        }
+    }
+    if root.dialog == "remove" || root.dialog == "maker" || root.dialog == "leave": DialogCard {
+        width: min(320px, root.width - 28px);
+        x: (root.width - self.width) / 2;
+        height: self.preferred-height;
+        y: (root.height - self.height) / 2;
+        title: root.dialog == "leave" ? "Leave this group?" : root.dialog == "remove" ? "Remove " + root.who-name + "?" : "Make " + root.who-name + " the maker?";
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            PillButton { text: "Cancel"; clicked => { root.dialog = ""; } }
+            PillButton {
+                property <string> what: root.dialog;
+                text: what == "leave" ? "Leave" : what == "remove" ? "Remove" : "Make maker";
+                kind: what == "maker" ? PillKind.primary : PillKind.danger;
+                clicked => { root.act(root.dialog, root.who); root.dialog = ""; }
+            }
+        }
+    }
+    init => { keys.focus(); }
+}
+
+// In place of the message box in an encrypted chat this computer cannot read yet.
+export component EncryptionCard inherits Card {
+    in property <bool> waiting;
+    callback check(bool);       // look again; true: also make the key if nobody has one yet
+    VerticalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: 9px;
+        Text {
+            text: root.waiting ? "Waiting to be let in from a device that can read this chat." : "End-to-end encryption isn't set up yet.";
+            color: H.text;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            PillButton { text: "Check again"; clicked => { root.check(false); } }
+            if !root.waiting: PillButton { text: "Set up here"; kind: PillKind.primary; clicked => { root.check(true); } }
+        }
+    }
+}

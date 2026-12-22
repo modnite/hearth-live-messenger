@@ -152,6 +152,16 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     Ok(c)
 }
 
+/// `--demo-encryption=setup|waiting`: a chat this computer cannot read yet, with the card in place of the message box.
+pub fn demo_encryption(waiting: bool) -> anyhow::Result<ConversationWindow> {
+    let c = demo_conv(false)?;
+    c.set_e2ee(true);
+    c.set_gate(if waiting { 2 } else { 1 });
+    c.set_typing_line("".into());
+    c.set_messages(ModelRc::new(VecModel::from(if waiting { vec![msg(false, "Mira says:", "🔒"), msg(false, "", "🔒")] } else { vec![] })));
+    Ok(c)
+}
+
 pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<CallWindow> {
     let c = CallWindow::new()?;
     c.set_call_title(if group { "Weekend crew" } else { "Mira" }.into());

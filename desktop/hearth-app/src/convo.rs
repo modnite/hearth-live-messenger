@@ -111,7 +111,7 @@ fn day_line(ms: i64) -> String {
 }
 
 /// The fold state of the Offline heading in group member lists, kept with the contact list's folded sections.
-const GROUP_OFFLINE: &str = "group:Offline";
+pub const GROUP_OFFLINE: &str = "group:Offline";
 
 fn kind_of(a: &CoreAttachment) -> &'static str {
     let mime = a.real_mime().unwrap_or_default();
@@ -362,6 +362,7 @@ impl Conv {
             c.clear_picks()
         });
         on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
+        on!(on_gate_check, |c, app, create| crate::group::check(&app, Some(c.room_id.clone()), create));
         on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
         on!(on_offline_folded_changed, |_c, app, folded| {
             let mut p = app.prefs.borrow_mut();
@@ -436,6 +437,7 @@ impl Conv {
         let group = !room.is_direct();
         self.win.set_is_group(group);
         self.win.set_e2ee(room.encrypted);
+        self.win.set_gate(crate::group::gate(app, &room));
         self.win.set_notify_level(room.effective_notify_level().into());
         self.win.set_muted(room.is_muted(chrono::Utc::now().timestamp_millis()));
         let title = room.title(&me);
@@ -694,6 +696,8 @@ impl Conv {
             let deleted = m.deleted_at.is_some();
             let body = if deleted {
                 "This message was deleted.".to_string()
+            } else if m.locked {
+                "🔒".to_string()
             } else {
                 session.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_else(|| m.body.clone().unwrap_or_default())
             };
@@ -1576,8 +1580,7 @@ impl Conv {
                 }
             }
             "settings" => {
-                let name = self.room(app).map(|r| r.title(&app.me_id())).unwrap_or_default();
-                app.prompt(&format!("rename:{}", self.room_id), "Rename group", "", "Group name", &name, "Save");
+                crate::group::open(app, &self.room_id);
             }
             _ => {}
         }
@@ -1695,7 +1698,7 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
 }
 
 /// The end of a mute for one of the menu's choices, in the server's words (None: not muted).
-fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
+pub fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
     const HOUR: i64 = 60 * 60_000;
     match choice {
         "hour" => Some(now_ms + HOUR),
