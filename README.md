@@ -35,13 +35,13 @@ Sign in with your Hearth server address.
 
 | Client | Where | Stack | Build |
 |---|---|---|---|
-| Windows and Linux | `desktop/` | Rust, Slint UI, LiveKit Rust SDK (native calls) | `cargo build --release` in `desktop/` (CI: `.github/workflows/desktop.yml`) |
+| Windows and Linux | `desktop/` | Rust, Slint UI, LiveKit Rust SDK (native calls) | `cargo build --release` in `desktop/` |
 | Android | `ember-android/` | Kotlin, Jetpack Compose | `./gradlew assembleDebug` in `ember-android/` |
 
-The Rust desktop app is one codebase for Windows and Linux: `hearth-core` (server API,
-session, stickers), `hearth-call` (calls) and `hearth-app` (the Slint UI in
-`hearth-app/ui/`). Its colours come from the Android client
-(`desktop/tools/gen_palette.py`), so the family looks the same everywhere.
+The Rust desktop app is one codebase for Windows and Linux: `hearth-core` (server API, session, stickers),
+`hearth-call` (calls), `hearth-app` (the app, with its Slint screens in `hearth-app/ui/`) and `media/` (video decoding, on
+FFmpeg and dav1d). Its colours come from the Android client (`desktop/tools/gen_palette.py`), so the family looks the same
+everywhere.
 
 ### Older clients
 

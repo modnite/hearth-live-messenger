@@ -41,6 +41,8 @@ import org.hearth.ember.ui.hearth.Palette
 import org.hearth.ember.ui.hearth.Presence
 import org.hearth.ember.ui.hearth.call.CallParticipant
 import org.hearth.ember.ui.hearth.call.InCallState
+import org.hearth.ember.ui.hearth.call.IncomingCallState
+import org.hearth.ember.ui.hearth.call.IncomingCallView
 import org.hearth.ember.ui.hearth.call.InCallView
 import org.hearth.ember.ui.hearth.chat.ChatHead
 import org.hearth.ember.ui.hearth.chat.Chip
@@ -203,6 +205,10 @@ class SiteShotTest {
             ),
             listOf(Request("kai", "Kai", true)), "K7Q-4MX", "robin", {}, {}, {}, {}, {}, {}, {}, Modifier.weight(1f),
         )
+    }
+
+    @Test fun ring() = shot("site-ring", 360, 780) {
+        HearthTheme { IncomingCallView(IncomingCallState("Mira", "Mira", emptyList(), picture = pic("mira")), {}, {}) }
     }
 
     @Test fun call() = shot("site-call", 360, 780) {

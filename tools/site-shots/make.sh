@@ -15,10 +15,10 @@ if [ -z "${NO_PHONE:-}" ]; then
   (cd "$repo/ember-android" && SITE_PICS=$pics ./gradlew testDebugUnitTest --tests '*SiteShotTest' --tests '*SendScreenShotTest.phone')
 fi
 web() { cwebp -quiet -q 84 -sharp_yuv "$1" -o "$out/$2.webp"; }
-rm -f "$desk"/list.png "$desk"/chat.png
+rm -f "$desk"/{list,chat,signin,call-settings}.png
 for f in "$desk"/*.png; do web "$f" "$(basename "$f" .png)"; done
 phone=$repo/ember-android/app/build/shots
 for f in "$phone"/site-chat-*.png; do n=$(basename "$f" .png); web "$f" "phone-${n#site-chat-}"; done
-for n in list group call contacts stickers; do web "$phone/site-$n.png" "phone-$n"; done
+for n in list group call ring contacts stickers; do web "$phone/site-$n.png" "phone-$n"; done
 web "$phone/send-text.png" phone-photo
 du -sh "$out"

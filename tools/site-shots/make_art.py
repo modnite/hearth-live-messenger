@@ -31,8 +31,11 @@ with open(os.path.join(OUT, "canoe.svg"), "w") as f:
     f.write(near)
 
 # --- call video, 1280 x 720: a person in a room
-def person(name, wall, wall2, extra, skin, shade, hair, hairfront, shirt, more=""):
-    save(name, 1280, 720, grad("a", wall, wall2) + f'''<rect width="1280" height="720" fill="url(#a)"/>{extra}
+def person(name, wall, wall2, extra, skin, shade, hair, hairfront, shirt, more="", blur=False):
+    room = f'<rect x="-60" y="-60" width="1400" height="840" fill="url(#a)"/>{extra}'
+    if blur:  # as the call's own background blur shows it: the room blurred, the person sharp
+        room = f'<filter id="b"><feGaussianBlur stdDeviation="26"/></filter><g filter="url(#b)">{room}</g>'
+    save(name, 1280, 720, grad("a", wall, wall2) + f'''{room}
 {hair}<path d="M330 720c8-120 90-176 220-190h180c130 14 212 70 220 190z" fill="{shirt}"/>
 <path d="M570 440h140v106c-30 44-110 44-140 0z" fill="{shade}"/>
 <ellipse cx="500" cy="340" rx="24" ry="36" fill="{shade}"/><ellipse cx="780" cy="340" rx="24" ry="36" fill="{shade}"/>
@@ -49,4 +52,4 @@ frame = '<g><rect x="90" y="110" width="220" height="170" fill="#fff"/><rect x="
 person("cam-mira", "#f3e3cf", "#e2c5a4", shelf + window, "#f0bd95", "#d99e76", '<path d="M470 560c-40-120-40-420 170-440s220 300 176 440z" fill="#7a3b22"/>', '<path d="M494 330c0-150 90-200 160-196 90 6 132 80 132 196-30-30-50-70-60-110-50 40-150 50-180 40-16 20-32 40-52 70z" fill="#8a4526"/>', "#2f93c4")
 person("cam-jonas", "#c9d8dd", "#93abb5", frame + lamp, "#e3ab7f", "#c98d62", '', '<path d="M490 310c-14-130 40-196 150-196s170 60 150 196c-14-20-22-50-28-80-70 10-160 10-240-4-10 30-20 60-32 84z" fill="#2c2622"/><path d="M510 400c10 120 70 124 130 124s120-4 130-124c-20 24-40 20-60 0-40-16-100-16-140 0-20 20-40 24-60 0z" fill="#2c2622"/><path d="M596 426q44 34 88 0z" fill="#fff"/>', "#4b7a52")
 person("cam-priya", "#d9d2ec", "#a99bcf", window.replace("#7dbb86", "#e8a35c") + frame.replace("#3f7d58", "#e2725b"), "#b97a50", "#99613c", '<path d="M476 620c-50-180-40-500 164-500s214 320 164 500z" fill="#1f1a1e"/>', '<path d="M496 320c4-130 60-190 144-190v0c-20 80-80 150-144 190zm288 0c-4-130-60-190-144-190 20 80 80 150 144 190z" fill="#1f1a1e"/>', "#e0a02e", '<g fill="none" stroke="#33404a" stroke-width="9"><circle cx="582" cy="332" r="44"/><circle cx="698" cy="332" r="44"/><path d="M626 326q14-8 28 0"/></g>')
-person("cam-me", "#bcd9cf", "#7fb0a4", shelf.replace("#e2725b", "#2f93c4") + lamp, "#f4cba6", "#dba67c", '', '<path d="M492 300c-20-120 60-190 150-184 120-20 170 80 146 184-20-20-30-50-34-70-60 20-120-10-140-30-20 50-80 60-122 100z" fill="#d9a441"/>', "#44506b")
+person("cam-me", "#bcd9cf", "#7fb0a4", shelf.replace("#e2725b", "#2f93c4") + lamp, "#f4cba6", "#dba67c", '', '<path d="M492 300c-20-120 60-190 150-184 120-20 170 80 146 184-20-20-30-50-34-70-60 20-120-10-140-30-20 50-80 60-122 100z" fill="#d9a441"/>', "#44506b", blur=True)
