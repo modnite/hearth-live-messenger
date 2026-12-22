@@ -158,6 +158,14 @@ class Prefs(context: Context) {
     val mirrorSelfPicture: StateFlow<Boolean> = _mirrorSelf.asStateFlow()
     fun setMirrorSelfPicture(on: Boolean) { p.edit().putBoolean("mirrorSelfPicture", on).apply(); _mirrorSelf.value = on }
 
+    /** What stands behind me in calls: "off", "blur" or "remove" (then one of the plain colours). */
+    private val _callBackground = MutableStateFlow(org.hearth.ember.call.CallBackground.of(p.getString("callBackground", null)))
+    val callBackground: StateFlow<org.hearth.ember.call.CallBackground> = _callBackground.asStateFlow()
+    fun setCallBackground(b: org.hearth.ember.call.CallBackground) { p.edit().putString("callBackground", b.key).apply(); _callBackground.value = b }
+    private val _callColour = MutableStateFlow(p.getInt("callColour", 0).coerceIn(org.hearth.ember.call.CallBackground.Colours.indices))
+    val callColour: StateFlow<Int> = _callColour.asStateFlow()
+    fun setCallColour(i: Int) { p.edit().putInt("callColour", i).apply(); _callColour.value = i }
+
     /** Send crash reports to my Hearth server so they can be looked at and fixed. */
     private val _crashReports = MutableStateFlow(p.getBoolean("crashReports", true))
     val crashReports: StateFlow<Boolean> = _crashReports.asStateFlow()
