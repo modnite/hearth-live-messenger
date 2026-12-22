@@ -406,7 +406,11 @@ fn square_jpeg(path: &std::path::Path) -> Option<Vec<u8>> {
 /// How often a computer that cannot read yet looks whether it can now.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
+/// How often a computer with the key looks for devices that wait for it.
+const LET_IN_EVERY: Duration = Duration::from_secs(60);
+
 thread_local! {
+    static LETTING_IN: slint::Timer = slint::Timer::default();
     /// The account and the keys the open windows were last drawn with.
     static KEYS: RefCell<(String, BTreeSet<String>)> = RefCell::default();
     static LOOKING: slint::Timer = slint::Timer::default();
@@ -467,9 +471,33 @@ pub fn check(app: &Rc<App>, tell: Option<String>, create: bool) {
     });
 }
 
-/// A new connection: this computer is known to the server, and lets in my devices that wait for it (Android does the same).
+/// A new connection: this computer is known to the server, and lets in the devices that wait for the key (Android does the same).
 pub fn connected(app: &Rc<App>) {
     check(app, None, false);
+}
+
+/// Android connects anew often; a computer stays on for days, so while it is signed in and has the key it also looks every minute.
+pub fn signed_in() {
+    LETTING_IN.with(|t| t.start(slint::TimerMode::Repeated, LET_IN_EVERY, || ui(let_others_in)));
+}
+
+fn let_others_in(app: &Rc<App>) {
+    let Some(s) = app.session() else { return };
+    let Some(e) = s.e2ee().filter(|e| e.ready()) else { return };
+    if s.rooms().iter().any(|r| r.encrypted) {
+        tokio::spawn(async move { e.let_others_in().await });
+    }
+}
+
+/// Chats I am not in any more (removed, or left or deleted on another device) close their windows.
+pub fn close_gone(app: &App) {
+    let Some(s) = app.session() else { return };
+    // one that never had a name is a new chat the list does not hold yet
+    let gone: Vec<_> = app.convs.borrow().iter().filter(|(id, c)| s.room(id).is_none() && !c.win.get_peer_name().is_empty()).map(|(id, c)| (id.clone(), c.clone())).collect();
+    for (id, c) in gone {
+        app.conv_closed(&id);
+        let _ = c.win.hide();
+    }
 }
 
 /// The keys were looked at: the cards follow, and what could not be opened before is read again.

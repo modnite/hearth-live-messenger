@@ -531,6 +531,7 @@ impl App {
         self.events_gen.set(gen);
         let session = account.session().clone();
         let mut rx = session.subscribe();
+        crate::group::signed_in();
         // a key that arrives late opens what could not be opened before
         if let Some(mut keys) = session.e2ee().map(|e| e.subscribe_changed()) {
             tokio::spawn(async move {
@@ -771,6 +772,7 @@ impl App {
                 }
             }
             RoomChanged(_) | RoomRemoved { .. } | RoomsReloaded(_) => {
+                crate::group::close_gone(self);
                 self.schedule_rebuild();
                 for c in self.convs.borrow().values() {
                     c.refresh_header(self);

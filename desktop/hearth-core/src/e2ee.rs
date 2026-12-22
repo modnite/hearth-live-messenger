@@ -398,6 +398,12 @@ impl<A: E2eeApi> E2ee<A> {
         Ok(())
     }
 
+    /// Lets in the devices that came since the last look, when this one has the key. The same devices as [`E2ee::init`] lets in.
+    pub async fn let_others_in(&self) {
+        let _gate = self.init_gate.lock().await;
+        self.approve_others().await;
+    }
+
     /// Hand the key to any of this person's other devices that does not have it yet (a new device being let in).
     async fn approve_others(&self) {
         let (latest, group) = {
@@ -677,6 +683,21 @@ mod tests {
         assert_eq!(desktop.decrypt_text("room1", &sealed).as_deref(), Some("see you at nine"));
         assert_eq!(phone.latest_key_id(), desktop.latest_key_id());
         assert_eq!(phone.media_key("room1"), desktop.media_key("room1"));
+    }
+
+    #[tokio::test]
+    async fn a_device_that_stays_on_lets_a_later_one_in() {
+        let server = Arc::new(FakeServer::default());
+        let phone = device(&server, "phone");
+        phone.init(true).await.unwrap();
+        let desktop = device(&server, "desktop");
+        desktop.init(false).await.unwrap();
+        desktop.let_others_in().await; // has no key itself: nothing to hand out
+        desktop.init(false).await.unwrap();
+        assert_eq!(desktop.status(), E2eeStatus::Waiting);
+        phone.let_others_in().await;
+        desktop.init(false).await.unwrap();
+        assert_eq!(desktop.status(), E2eeStatus::Ready);
     }
 
     #[tokio::test]
