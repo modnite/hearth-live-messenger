@@ -2,7 +2,7 @@ use crate::*;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
 
-fn row(kind: &str, name: &str, message: &str, status: &str, count: &str) -> ListRow {
+pub(crate) fn row(kind: &str, name: &str, message: &str, status: &str, count: &str) -> ListRow {
     ListRow {
         kind: kind.into(), id: name.into(), name: name.into(), message: message.into(), status: status.into(),
         count: count.into(), expanded: true, ..Default::default()
@@ -45,11 +45,11 @@ pub fn demo(w: &MainWindow, signed_in: bool) {
 
 const FORMATTED: &str = "Here's the refreshed list.\n\n**Merged**\n- Android and DeX: custom accent colour picker ([PR 54](https://github.com/modnite/hearth-live-messenger/pull/54)).\n- Windows and Linux: Show friend code displays just the code.\n\n**Built, in testing**\n- All clients: backups run daily by default and restore when you sign in, so chats open on any client.\n\n**Just started**\n- Windows and Linux: \"Set up\" starts a **real** setup.";
 
-fn msg(own: bool, says: &str, body: &str) -> Msg {
+pub(crate) fn msg(own: bool, says: &str, body: &str) -> Msg {
     Msg { id: "".into(), kind: "msg".into(), own, says: says.into(), body: body.into(), ..Default::default() }
 }
 
-fn voice(own: bool, says: &str, playing: bool, fraction: f32, detail: &str) -> Msg {
+pub(crate) fn voice(own: bool, says: &str, playing: bool, fraction: f32, detail: &str) -> Msg {
     let a = crate::Attachment { kind: "voice".into(), name: "voice.aac".into(), detail: detail.into(), playing, fraction, speed: "1×".into(), key: "v".into(), progress: -1.0, ..Default::default() };
     Msg { kind: "msg".into(), own, says: says.into(), attachments: ModelRc::new(VecModel::from(vec![a])), ..msg(own, says, "") }
 }

@@ -8,6 +8,7 @@ mod calls;
 mod clipboard;
 mod convo;
 mod demo;
+mod demo_site;
 mod emoji;
 mod emoji_font;
 mod front;
@@ -57,7 +58,9 @@ fn main() -> anyhow::Result<()> {
     emoji_font::load();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
-    if has("--demo-call") || has("--demo-group-call") {
+    if args.iter().any(|a| a.starts_with("--demo-site=")) {
+        demo_site::run()?;
+    } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
         demo::demo_call(has("--demo-group-call"), people, has("--focus"))?.run()?;
     } else if let Some(path) = args.iter().find_map(|a| a.strip_prefix("--demo-viewer=")) {
