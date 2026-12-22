@@ -19,6 +19,7 @@ mod idle;
 mod keep_awake;
 mod link_card;
 mod mentions;
+mod news;
 mod notify;
 mod options;
 mod out;
@@ -30,7 +31,7 @@ mod pictures;
 mod prefs;
 mod ring;
 #[cfg(windows)]
-mod ring_toast;
+mod win_toast;
 mod send;
 mod shake;
 mod sounds;

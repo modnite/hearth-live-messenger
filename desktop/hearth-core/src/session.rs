@@ -845,11 +845,16 @@ impl Session {
                 {
                     // keep the room's read marks current, so ✓✓ shows without a reload
                     let mut st = self.inner.state.lock();
+                    let mine = st.me.as_ref().is_some_and(|m| m.id.as_deref() == Some(user_id.as_str()));
                     if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room_id.as_str())) {
                         let reads = r.reads.get_or_insert_with(Vec::new);
                         match reads.iter_mut().find(|x| x.user_id.as_deref() == Some(user_id.as_str())) {
                             Some(x) => x.last_read_at = x.last_read_at.max(at),
                             None => reads.push(ReadState { user_id: Some(user_id.clone()), last_read_at: at }),
+                        }
+                        // read on another device: nothing waits here either, unless something came since
+                        if mine && r.last_message.as_ref().is_none_or(|m| m.created_at <= at) {
+                            r.unread = 0;
                         }
                     }
                 }
@@ -892,6 +897,10 @@ impl Session {
             RealtimeEvent::Presence { user: Some(user) } => {
                 {
                     let mut st = self.inner.state.lock();
+                    st.online.retain(|u| u.id != user.id);
+                    if user.status.as_deref().is_some_and(|s| s != presence::OFFLINE) {
+                        st.online.push(user.clone());
+                    }
                     for room in st.rooms.iter_mut() {
                         for m in room.members.iter_mut().flatten() {
                             if m.id.is_some() && m.id == user.id {
@@ -1010,8 +1019,27 @@ mod tests {
         s.on_realtime_event(frame(r#"{"t":"presence","user":{"id":"u1","status":"online","displayName":"Ann"}}"#)).await;
         let room = s.room("r1").unwrap();
         assert_eq!(room.members.as_ref().unwrap()[0].status.as_deref(), Some("online"));
+        assert_eq!(s.online().len(), 1);
+        s.on_realtime_event(frame(r#"{"t":"presence","user":{"id":"u1","status":"busy"}}"#)).await;
+        assert_eq!(s.online().iter().map(|u| u.status.as_deref()).collect::<Vec<_>>(), [Some("busy")]);
+        s.on_realtime_event(frame(r#"{"t":"presence","user":{"id":"u1","status":"offline"}}"#)).await;
+        assert!(s.online().is_empty());
         s.on_realtime_event(frame(r#"{"t":"room.removed","roomId":"r1"}"#)).await;
         assert!(s.room("r1").is_none());
+    }
+
+    #[tokio::test]
+    async fn reading_on_another_device_clears_the_count() {
+        let s = session();
+        s.on_realtime_event(frame(r#"{"t":"ready","me":{"id":"me"},"online":[],"calls":[]}"#)).await;
+        s.on_realtime_event(frame(r#"{"t":"room.updated","room":{"id":"r1","kind":"dm","members":[]}}"#)).await;
+        s.on_realtime_event(frame(r#"{"t":"message","message":{"id":"m1","roomId":"r1","userId":"ann","body":"hi","createdAt":50}}"#)).await;
+        assert_eq!(s.room("r1").unwrap().unread, 1);
+        s.on_realtime_event(frame(r#"{"t":"read","roomId":"r1","userId":"ann","at":60}"#)).await;
+        s.on_realtime_event(frame(r#"{"t":"read","roomId":"r1","userId":"me","at":40}"#)).await;
+        assert_eq!(s.room("r1").unwrap().unread, 1, "someone else's mark, and one from before the message");
+        s.on_realtime_event(frame(r#"{"t":"read","roomId":"r1","userId":"me","at":60}"#)).await;
+        assert_eq!(s.room("r1").unwrap().unread, 0);
     }
 
     /// A server that answers the chat list and one chat's history, with as many messages as `total` says.

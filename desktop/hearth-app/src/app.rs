@@ -73,6 +73,7 @@ pub struct App {
     pub account: RefCell<Option<Arc<Account>>>,
     pub data: RefCell<ListData>,
     pub convs: RefCell<HashMap<String, Rc<Conv>>>,
+    news: RefCell<crate::news::News>,
     pub call: RefCell<Option<Rc<CallCtl>>>,
     pub rings: RefCell<Vec<Rc<crate::ring::Ring>>>,
     pub options: RefCell<Option<Rc<crate::options::Options>>>,
@@ -108,6 +109,7 @@ pub fn run() -> anyhow::Result<()> {
         account: RefCell::new(None),
         data: RefCell::new(ListData::default()),
         convs: RefCell::new(HashMap::new()),
+        news: Default::default(),
         call: RefCell::new(None),
         rings: RefCell::new(vec![]),
         options: RefCell::new(None),
@@ -357,6 +359,7 @@ impl App {
             s.set_server(display_server(&server).into());
         }
         self.check_server();
+        s.set_sign_in_as(self.prefs.borrow().status.as_str().into());
         if saved.sign_in_automatically && saved.has_remembered_device() && forced.as_deref().map(|f| saved.server_url.as_deref().map(|s| s.contains(display_server(f).as_str())).unwrap_or(false)).unwrap_or(true) {
             if let Some(server) = saved.server_url {
                 self.auto_sign_in(server);
@@ -398,7 +401,7 @@ impl App {
                     } else {
                         account.forget_remembered_device().await;
                     }
-                    ui(move |app| app.signed_in(account, None))
+                    ui(move |app| app.signed_in(account, None, true))
                 }
                 AutoSignInStatus::Failed => {
                     let msg = r.error.map(|e| friendly(&e)).unwrap_or_else(|| "The server did not answer.".into());
@@ -438,7 +441,7 @@ impl App {
             };
             let r = account.try_auto_sign_in().await;
             match r.status {
-                AutoSignInStatus::SignedIn => ui(move |app| app.signed_in(account, None)),
+                AutoSignInStatus::SignedIn => ui(move |app| app.signed_in(account, None, false)),
                 AutoSignInStatus::Skipped => ui(|app| app.main.global::<MainState>().set_signing_in(false)),
                 AutoSignInStatus::Expired => ui(|app| {
                     // the device is forgotten, so its password dots go too
@@ -497,7 +500,7 @@ impl App {
             };
             let code = if code.trim().is_empty() { None } else { Some(code.trim().to_string()) };
             match account.sign_in(&user, &pass, code.as_deref(), remember).await {
-                Ok(_) => ui(move |app| app.signed_in(account, Some(pass))),
+                Ok(_) => ui(move |app| app.signed_in(account, Some(pass), true)),
                 Err(e) if e.needs_two_factor() => {
                     // The first time only the code box appears; after a wrong or used code, say so.
                     let msg = if code.is_some() { friendly(&e) } else { String::new() };
@@ -523,9 +526,11 @@ impl App {
     }
 
     /// `password`: what was typed to sign in, or `None` when this computer was remembered.
-    fn signed_in(self: &Rc<Self>, account: Arc<Account>, password: Option<String>) {
+    /// `chosen`: signed in from the form, so with the status picked there. Otherwise the server's own memory of it stands.
+    fn signed_in(self: &Rc<Self>, account: Arc<Account>, password: Option<String>, chosen: bool) {
         let s = self.main.global::<MainState>();
-        let status = s.get_sign_in_as().to_string();
+        let status = chosen.then(|| s.get_sign_in_as().to_string());
+        *self.news.borrow_mut() = Default::default();
         *self.account.borrow_mut() = Some(account.clone());
         s.set_signing_in(false);
         crate::sounds::fetch_nudge(Some(s.get_server().to_string()));
@@ -575,9 +580,11 @@ impl App {
             if let Err(e) = acc.session().start().await {
                 log::warn!("session start: {e}");
             }
-            let st = if status == "offline" { presence::INVISIBLE.to_string() } else { status };
-            let msg = acc.me().and_then(|u| u.status_message);
-            let _ = acc.session().set_presence(&st, msg.as_deref()).await;
+            if let Some(status) = status {
+                let st = if status == "offline" { presence::INVISIBLE.to_string() } else { status };
+                let msg = acc.me().and_then(|u| u.status_message);
+                let _ = acc.session().set_presence(&st, msg.as_deref()).await;
+            }
             ui(|app| app.reload_everything());
         });
     }
@@ -757,31 +764,40 @@ impl App {
                 crate::media::message_added(self, &m);
                 let mine = m.user_id.as_deref() == Some(self.me_id().as_str());
                 if let Some(c) = self.convs.borrow().get(&room).cloned() {
-                    if !mine && !m.is_system_text() {
+                    self.news.borrow_mut().arrived(&room, m.id.as_deref().unwrap_or(""), m.created_at);
+                    if !mine && !m.is_system_text() && self.message_alert(&room, &m, crate::attention::wants_notification(self, &room), false, 0) {
                         crate::sounds::play(crate::sounds::Kind::In);
                     }
-                    if !mine && !m.is_system_text() {
-                        self.message_alert(&room, &m, crate::attention::wants_notification(self, &room), false);
-                    }
                     c.message_added(self, m);
-                } else if !mine && !m.is_system_text() {
-                    self.message_alert(&room, &m, true, true);
+                } else if self.news.borrow_mut().arrived(&room, m.id.as_deref().unwrap_or(""), m.created_at) && !mine && !m.is_system_text() {
+                    self.message_alert(&room, &m, true, true, 0);
                 }
                 self.schedule_rebuild();
             }
             MessageUpdated(m) => {
                 let room = m.room_id.clone().unwrap_or_default();
+                if m.deleted_at.is_some() && self.news.borrow_mut().deleted(&room, m.id.as_deref().unwrap_or("")) {
+                    crate::notify::clear(&room);
+                }
                 if let Some(c) = self.convs.borrow().get(&room).cloned() {
                     c.message_updated(self, m);
                 }
+                self.schedule_rebuild(); // the list shows the last message
             }
             MessageRemoved { room_id, message_id } => {
                 crate::media::message_removed(self, &room_id, &message_id);
+                if self.news.borrow_mut().deleted(&room_id, &message_id) {
+                    crate::notify::clear(&room_id);
+                }
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.message_removed(self, &message_id);
                 }
+                self.schedule_rebuild();
             }
-            RoomChanged(_) | RoomRemoved { .. } | RoomsReloaded(_) => {
+            ev @ (RoomChanged(_) | RoomRemoved { .. } | RoomsReloaded(_)) => {
+                if let RoomsReloaded(rooms) = &ev {
+                    self.missed(rooms);
+                }
                 crate::group::close_gone(self);
                 self.schedule_rebuild();
                 for c in self.convs.borrow().values() {
@@ -821,8 +837,15 @@ impl App {
                     c.typing(self, &user_id, typing);
                 }
             }
+            // My own, sent from another device, or in an archived chat: noted if the chat is open, but it doesn't open it.
+            Nudged { room_id, from_user_id } if from_user_id == self.me_id() || self.archived(&room_id) => {
+                let c = self.convs.borrow().get(&room_id).cloned();
+                if let Some(c) = c {
+                    c.nudged(self, &from_user_id);
+                }
+            }
             Nudged { room_id, from_user_id } => {
-                if from_user_id != self.me_id() {
+                {
                     crate::sounds::nudge(Some(self.main.global::<MainState>().get_server().to_string()));
                 }
                 let c = self.open_room(&room_id);
@@ -841,9 +864,16 @@ impl App {
                     c.pins_changed(self, pinned);
                 }
             }
-            ReadChanged { room_id, user_id, .. } => {
+            ReadChanged { room_id, user_id, at } => {
                 if user_id == self.me_id() {
-                    crate::attention::read(self, &room_id);
+                    // read here or on another device; a message that came after that stays announced
+                    if self.session().and_then(|s| s.room(&room_id)).is_none_or(|r| r.unread == 0) {
+                        crate::attention::read(self, &room_id);
+                    }
+                    if self.news.borrow_mut().read(&room_id, at) {
+                        crate::notify::clear(&room_id);
+                    }
+                    self.schedule_rebuild();
                 }
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.reads_changed(self);
@@ -946,32 +976,59 @@ impl App {
     }
 
     /// A message that reaches me: the taskbar button, and with `toast` a notification (with its sound, `chime`).
-    fn message_alert(self: &Rc<Self>, room_id: &str, m: &hearth_core::models::Message, toast: bool, chime: bool) {
+    /// `more`: how many older ones wait with it. False when the chat is quiet.
+    fn message_alert(self: &Rc<Self>, room_id: &str, m: &hearth_core::models::Message, toast: bool, chime: bool, more: i32) -> bool {
         let who = m.user.as_ref().map(|u| u.name().to_string()).unwrap_or_default();
         let readable = self.session().and_then(|s| s.readable(room_id, m.body.as_deref()));
         if !self.reaches_me(room_id, readable.as_deref()) {
-            return;
+            return false;
         }
         crate::attention::message(self, room_id);
         if !toast || !self.prefs.borrow().notify {
-            return;
+            return true;
         }
         let body = if !self.prefs.borrow().notify_text {
             "New message".to_string()
         } else {
             readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() })
         };
-        crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
+        let mut body = hearth_core::format::strip(&body);
+        if more > 0 {
+            body.push_str(&format!(" (+{more} more)"));
+        }
+        crate::notify::message(room_id, &who, &body);
+        self.news.borrow_mut().shown(room_id, m.id.as_deref().unwrap_or(""), m.created_at);
         if chime {
             crate::sounds::play(crate::sounds::Kind::Notify);
         }
+        true
     }
 
-    /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted or set to
+    /// The chats' list after a reconnect: one notification for each closed chat that got messages in the meantime. (An open chat
+    /// lights up when its history is caught up.)
+    fn missed(self: &Rc<Self>, rooms: &[hearth_core::models::Room]) {
+        let missed = self.news.borrow_mut().listed(rooms, &self.me_id());
+        let mut chime = true;
+        for r in missed.iter().rev() {
+            let Some(m) = r.last_message.as_deref() else { continue };
+            if self.convs.borrow().contains_key(r.id_str()) {
+                continue;
+            }
+            if self.message_alert(r.id_str(), m, true, chime, r.unread - 1) {
+                chime = false;
+            }
+        }
+    }
+
+    fn archived(&self, room_id: &str) -> bool {
+        self.session().and_then(|s| s.room(room_id)).is_some_and(|r| r.archived)
+    }
+
+    /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted, archived or set to
     /// "none"; set to "mentions", only when the text names me (an encrypted body that can't be read counts as naming me).
     pub fn reaches_me(&self, room_id: &str, body: Option<&str>) -> bool {
         let Some(room) = self.session().and_then(|s| s.room(room_id)) else { return true };
-        if room.is_muted(chrono::Utc::now().timestamp_millis()) {
+        if room.archived || room.is_muted(chrono::Utc::now().timestamp_millis()) {
             return false;
         }
         match room.effective_notify_level() {
@@ -1017,6 +1074,12 @@ impl App {
     fn set_status(self: &Rc<Self>, st: &str) {
         let Some(session) = self.session() else { return };
         let wire = if st == "offline" { presence::INVISIBLE } else { st }.to_string();
+        self.main.global::<MainState>().set_sign_in_as(st.into());
+        {
+            let mut p = self.prefs.borrow_mut();
+            p.status = st.to_string();
+            p.save();
+        }
         let msg = self.my_message();
         let me = self.me_id();
         if let Some(u) = self.data.borrow_mut().users.get_mut(&me) {
@@ -1718,6 +1781,7 @@ impl App {
             "message" => {
                 busy(&s);
                 let st = self.data.borrow().users.get(&self.me_id()).and_then(|u| u.status.clone()).unwrap_or_else(|| "online".into());
+                let st = if st == presence::OFFLINE { presence::INVISIBLE.to_string() } else { st };
                 tokio::spawn(async move {
                     let r = session.set_presence(&st, Some(&text)).await.map_err(|e| friendly(&e));
                     if r.is_ok() {
