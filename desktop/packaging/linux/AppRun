@@ -1,3 +1,6 @@
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="$HERE"
+# left by the AppImage's start code: ARGV0 would rename every program that zsh starts from here on
+unset ARGV0 OWD
 exec "$HERE/usr/bin/hearth-live-messenger" "$@"

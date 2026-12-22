@@ -58,11 +58,11 @@ pub fn pasted(png: Vec<u8>) -> Pick {
 
 /// Asks for files.
 pub async fn choose(photos: bool) -> Vec<Pick> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title(if photos { "Send photos and videos" } else { "Send a file" });
+    let mut ask = crate::files::Ask { title: if photos { "Send photos and videos" } else { "Send a file" }, ..Default::default() };
     if photos {
-        dialog = dialog.add_filter("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp"]);
+        ask.kinds = ("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp"]);
     }
-    files(dialog.pick_files().await.unwrap_or_default().iter().map(|f| f.path().to_path_buf()).collect())
+    files(crate::files::pick_many(ask).await)
 }
 
 struct Film {
@@ -180,6 +180,11 @@ struct Sender {
 
 thread_local! {
     static OPEN: RefCell<Vec<Rc<Sender>>> = const { RefCell::new(vec![]) };
+}
+
+#[cfg(target_os = "linux")]
+pub fn with_windows(f: &mut impl FnMut(&slint::Window)) {
+    OPEN.with(|o| o.borrow().iter().for_each(|s| f(s.win.window())));
 }
 
 fn find(id: u64) -> Option<Rc<Sender>> {

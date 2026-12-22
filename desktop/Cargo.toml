@@ -17,6 +17,10 @@ log = "0.4"
 futures = "0.3"
 parking_lot = "0.12"
 
+# see its lib.rs: files dragged onto a chat on KDE
+[patch.crates-io]
+smithay-clipboard = { path = "patches/smithay-clipboard" }
+
 [profile.release]
 # thin, not fat: fat merges the whole app into one piece and optimises it on a single core, which took over 9 of the
 # 15 minutes of a build, every time. Thin does the same work in parallel for a slightly bigger download.

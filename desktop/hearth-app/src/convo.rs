@@ -335,7 +335,7 @@ impl Conv {
                     app.show_profile(id);
                 }
             } else if u.starts_with("https://") || u.starts_with("http://") {
-                let _ = open::that_detached(u);
+                crate::files::open(u);
             }
         });
         on!(on_composer_edited, |c, app, text, caret| c.composer_edited(&app, &text, caret.max(0) as usize));
@@ -1822,8 +1822,8 @@ pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
         show_download(&room, &key, None);
         let Ok(Some(bytes)) = r else { return };
         let path = if save {
-            match rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
-                Some(f) => f.path().to_path_buf(),
+            match crate::files::save(&name, Default::default()).await {
+                Some(f) => f,
                 None => return,
             }
         } else {
@@ -1832,7 +1832,7 @@ pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
             dir.join(&name)
         };
         if std::fs::write(&path, bytes).is_ok() && !save {
-            let _ = open::that_detached(path);
+            crate::files::open(path);
         }
     });
 }
@@ -1888,6 +1888,8 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
 /// Pasting text copied from a page or a document keeps its formatting, and a copied picture opens in the send window; false leaves the
 /// paste to the text field.
 pub fn wire_paste(win: &ConversationWindow, room: &str) {
+    #[cfg(target_os = "linux")]
+    crate::files::takes_drops(win, room);
     let (w, id) = (win.as_weak(), room.to_string());
     win.on_paste_picture(move || {
         let (Some(win), Some(p)) = (w.upgrade(), crate::clipboard::picture()) else { return false };
