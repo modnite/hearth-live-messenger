@@ -25,8 +25,8 @@ export component LinkCard inherits Rectangle {
         VerticalLayout {
             padding: 8px;
             if l.site != "": Text { text: l.site; font-size: T.tiny; color: root.own ? H.out-text.with-alpha(0.8) : H.link; overflow: elide; }
-            if l.title != "": Text { text: l.title; font-weight: 600; color: root.ink; wrap: word-wrap; overflow: elide; max-height: 35px; }
-            if l.text != "": Text { text: l.text; font-size: T.small; color: root.ink.with-alpha(0.75); wrap: word-wrap; overflow: elide; max-height: 34px; }
+            if l.title != "": Text { text: l.title; font-weight: 600; color: root.ink; wrap: word-wrap; overflow: elide; height: min(self.preferred-height, 35px); }
+            if l.text != "": Text { text: l.text; font-size: T.small; color: root.ink.with-alpha(0.75); wrap: word-wrap; overflow: elide; height: min(self.preferred-height, 34px); }
         }
     }
 }
