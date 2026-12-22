@@ -148,7 +148,6 @@ fn call() -> anyhow::Result<CallWindow> {
     let c = CallWindow::new()?;
     c.set_call_title("Weekend plans".into());
     c.set_connected(true);
-    c.set_show_fit(true);
     c.set_state_line("4 connected · 12:40".into());
     let t = |n: &str, cam: &str, mic: bool, speaking: bool, is_local: bool| CallTile {
         id: n.into(), name: n.into(), letter: n[..1].into(), video: pic(cam), has_video: true, mic_on: mic, speaking, is_local, ..Default::default()

@@ -56,14 +56,10 @@ data class InCallState(
     val cameraOn: Boolean = false,
     val audioRoute: String = "Speaker",
     val sharingScreen: Boolean = false,
-    val fitVideo: Boolean = true,
-    val qualityLabel: String = "Everyday",
     /** Replaces the "n connected · time" line while connecting or ringing ("Connecting…", "Ringing…"). */
     val status: String? = null,
     /** The tile shown large; null picks whoever speaks. */
     val featuredId: String? = null,
-    /** Whether the Fit/Fill pill is offered (only when there is video to fit). */
-    val showFit: Boolean = true,
 ) {
     val connected: Int get() = participants.size
     val elapsedText: String
@@ -73,6 +69,23 @@ data class InCallState(
             return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
         }
 }
+
+/** What the Settings button in a call opens. */
+@Immutable
+data class CallSettingsState(
+    val sharingScreen: Boolean = false,
+    val qualities: List<String> = emptyList(),
+    val quality: Int = 0,
+    /** Short names for the picked quality, shown on its row. */
+    val qualityLabel: String = "Everyday",
+    val lenses: List<CameraLens> = emptyList(),
+    val lensId: String? = null,
+    val background: org.hearth.ember.call.CallBackground = org.hearth.ember.call.CallBackground.Off,
+    val colour: Int = 0,
+    val mirror: Boolean = true,
+    val fitVideo: Boolean = true,
+    val extraEcho: Boolean = false,
+)
 
 /** The ringing screen: [caller] is calling, [others] are already in the call. */
 @Immutable
