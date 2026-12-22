@@ -483,10 +483,11 @@ export component ConversationWindow inherits Window {
     in-out property <bool> editing: false;
     in-out property <bool> loading-older: false;
     in-out property <bool> blocked: false;
+    in-out property <bool> muted: false;
     in-out property <string> notify-level: "all";   // all, mentions or none
     property <bool> search-open: false;
     property <bool> peer-menu-open: false;
-    property <string> peer-menu-page;   // "" the menu itself, or the choices it opens: "notify"
+    property <string> peer-menu-page;   // "" the menu itself, or the choices it opens: "mute", "notify"
     in-out property <int> drawer: 0;   // 0 closed, 1 emoji, 2 stickers, 3 GIFs, 4 attach
     property <length> drag-dy: 0;
     in-out property <string> sticker-shelf;
@@ -616,7 +617,7 @@ export component ConversationWindow inherits Window {
                 VerticalLayout { alignment: center; BarWord { text: "Search"; on: root.search-open; clicked => { root.search-open = !root.search-open; if (!root.search-open) { root.search(""); } } } }
                 if root.is-group: VerticalLayout { alignment: center; BarWord { text: "Invite"; clicked => { root.invite(); } } }
                 Rectangle { horizontal-stretch: 1; }
-                VerticalLayout { alignment: center; BarWord { text: "»"; clicked => { root.peer-menu-page = ""; root.peer-menu-open = true; } } }
+                VerticalLayout { alignment: center; BarWord { text: "»"; clicked => { root.peer-action("opened"); root.peer-menu-page = ""; root.peer-menu-open = true; } } }
             }
         }
         // Sky band: the peer's large framed tile, name (status), personal message, lock line.
@@ -1381,6 +1382,15 @@ export component ConversationWindow inherits Window {
         if m.own: MenuLine { }
         if m.own: MenuItem { text: "Delete"; danger: true; clicked => { root.message-action(root.menu-index, "delete"); root.menu-index = -1; } }
     }
+    if root.peer-menu-open && root.peer-menu-page == "mute": MenuCard {
+        x: root.width - self.width - 6px;
+        y: 30px;
+        width: 200px;
+        MenuItem { text: "1 hour"; clicked => { root.peer-menu-open = false; root.peer-action("mute:hour"); } }
+        MenuItem { text: "8 hours"; clicked => { root.peer-menu-open = false; root.peer-action("mute:8-hours"); } }
+        MenuItem { text: "1 week"; clicked => { root.peer-menu-open = false; root.peer-action("mute:week"); } }
+        MenuItem { text: "Until I turn it off"; clicked => { root.peer-menu-open = false; root.peer-action("mute:ever"); } }
+    }
     if root.peer-menu-open && root.peer-menu-page == "notify": MenuCard {
         x: root.width - self.width - 6px;
         y: 30px;
@@ -1396,7 +1406,13 @@ export component ConversationWindow inherits Window {
         if !root.is-group: MenuItem { text: "View profile"; clicked => { root.peer-menu-open = false; root.peer-action("profile"); } }
         if root.is-group: MenuItem { text: "Group settings"; clicked => { root.peer-menu-open = false; root.peer-action("settings"); } }
         MenuItem { text: "Shared media"; clicked => { root.peer-menu-open = false; root.shared(); } }
-        MenuItem { text: "Mute notifications"; clicked => { root.peer-menu-open = false; root.peer-action("mute"); } }
+        MenuItem {
+            text: root.muted ? "Unmute" : "Mute this chat";
+            clicked => {
+                if (root.muted) { root.peer-menu-open = false; root.peer-action("mute:off"); }
+                else { root.peer-menu-page = "mute"; }
+            }
+        }
         MenuItem { text: "Notify me"; clicked => { root.peer-menu-page = "notify"; } }
         MenuItem { text: "Clear history on this device"; clicked => { root.peer-menu-open = false; root.peer-action("clear"); } }
         MenuLine { }

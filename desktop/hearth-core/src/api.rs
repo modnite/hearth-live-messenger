@@ -568,7 +568,7 @@ impl ApiClient {
         self.update_room(room_id, Some(name), None, None).await
     }
 
-    /// Mute a chat until a time (ms since 1970; 0 = for ever), or pass `None` to unmute. Kept on the server.
+    /// Mute a chat until a time (ms since 1970, or `MUTED_FOREVER`), or pass `None` to unmute. Kept on the server.
     pub async fn set_room_muted(&self, room_id: &str, until_ms: Option<i64>) -> Result<Room> {
         Self::room(self.post(&format!("api/rooms/{}/mute", escape(room_id)), &json!({ "until": until_ms })).await?)
     }
