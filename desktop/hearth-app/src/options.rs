@@ -189,11 +189,17 @@ impl Options {
                     action("clear-pins", "Pinned history", "Clear", true)
                 },
             ],
-            "Notifications and sounds" => vec![
-                switch("notify", "Show a notification when a message arrives", p.notify),
-                switch("chat-sounds", "Sounds in chats", p.chat_sounds),
-                switch("sounds", "Notification sound and ringtone", p.sounds),
-            ],
+            "Notifications and sounds" => {
+                let mut items = vec![
+                    switch("notify", "Show a notification when a message arrives", p.notify),
+                    switch("chat-sounds", "Sounds in chats", p.chat_sounds),
+                    switch("sounds", "Notification sound and ringtone", p.sounds),
+                ];
+                if p.notify {
+                    items.insert(1, switch("notify-text", "Show message text", p.notify_text));
+                }
+                items
+            }
             "Files and backup" => vec![
                 value("Save downloads to", &hearth_core::store::data_dir().join("downloads").display().to_string()),
                 action("open-downloads", "", "Open folder", false),
@@ -276,6 +282,7 @@ impl Options {
                 "send-hd" => p.send_hd = v,
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
+                "notify-text" => p.notify_text = v,
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
                 "update-notify" => p.update_notify = v,
@@ -286,6 +293,9 @@ impl Options {
             }
             p.save();
             crate::sounds::set_prefs(p.chat_sounds, p.sounds);
+        }
+        if key == "notify" {
+            self.show_page(app); // "Show message text" comes and goes with it
         }
         app.apply_look();
         for c in app.convs.borrow().values() {

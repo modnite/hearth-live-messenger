@@ -885,7 +885,11 @@ impl App {
         if !self.reaches_me(room_id, readable.as_deref()) {
             return;
         }
-        let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
+        let body = if !self.prefs.borrow().notify_text {
+            "New message".to_string()
+        } else {
+            readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() })
+        };
         crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
         crate::sounds::play(crate::sounds::Kind::Notify);
     }
