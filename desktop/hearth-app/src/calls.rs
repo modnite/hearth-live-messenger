@@ -53,6 +53,7 @@ impl CallCtl {
             win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
             win.set_quality_label(q.label().into());
             win.set_mirror_me(p.mirror_me);
+            win.set_fit_video(p.call_fit);
             win.set_backdrop(BACKGROUNDS.iter().position(|b| *b == p.call_background).unwrap_or(0) as i32);
             win.set_colours(colours());
             win.set_colour_index(p.call_colour.clamp(0, COLOURS.len() as i32 - 1));
@@ -152,6 +153,12 @@ impl CallCtl {
             let _ = &c;
             let mut p = app.prefs.borrow_mut();
             p.mirror_me = on;
+            p.save();
+        });
+        on!(on_set_fit, |c, app, fit| {
+            c.win.set_fit_video(fit);
+            let mut p = app.prefs.borrow_mut();
+            p.call_fit = fit;
             p.save();
         });
         on!(on_pick_background, |c, app, kind, colour| {

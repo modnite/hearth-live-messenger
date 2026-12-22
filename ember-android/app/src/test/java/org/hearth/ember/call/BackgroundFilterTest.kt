@@ -1,6 +1,7 @@
 package org.hearth.ember.call
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,6 +37,20 @@ class BackgroundFilterTest {
             assertEquals("person at $rotation", before.at(w, bottom.first, bottom.second), y.at(w, bottom.first, bottom.second))
             assertEquals(90, u.at(w / 2, bottom.first / 2, bottom.second / 2))
         }
+    }
+
+    /** Such a picture still shows the room, so the call has to be told. */
+    @Test fun saysSoWhenItCannotHideTheRoom() {
+        val lost = object : PersonFinder {
+            override fun find(rgb: FloatArray, mask: FloatArray) = mask.fill(Float.NaN)
+            override fun close() {}
+        }
+        fun works(finder: PersonFinder, size: Int, what: CallBackground = CallBackground.Blur) =
+            BackgroundFilter(finder).apply(ByteArray(size * size), ByteArray(size * size / 4), ByteArray(size * size / 4), size, size, 0, what, 0)
+        assertTrue(works(Below(), 320))
+        assertFalse(works(lost, 320))
+        assertFalse(works(Below(), 16))
+        assertTrue(works(lost, 16, CallBackground.Off))
     }
 
     @Test fun showsTheFinderAnUprightPicture() {

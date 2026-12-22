@@ -365,7 +365,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             },
             onQuality = { controller.shareQuality = qualities[it]; shareQuality = qualities[it] },
             onLens = { id -> state.lenses.firstOrNull { it.id == id }?.let(controller::selectLens) },
-            onBackground = app.prefs::setCallBackground,
+            onBackground = controller::setBackground,
             onColour = app.prefs::setCallColour,
             onMirror = app.prefs::setMirrorSelfPicture,
             onFit = { controller.setFit(it) },
@@ -406,8 +406,7 @@ private fun PersonVideo(controller: CallController, p: CallPerson, picture: Pict
     val mirrorSelf by app.prefs.mirrorSelfPicture.collectAsState()
     var ratio by remember(p.identity) { mutableStateOf(controller.knownRatio(p.identity)) }
     val manualFit by controller.fitMode.collectAsState()
-    // Every picture starts fitted; Fill is an explicit choice.
-    val fit = forceFit || (manualFit ?: true)
+    val fit = forceFit || manualFit == true
     if (big) SideEffect { controller.shownFit.value = fit }
     else if (!p.isLocal && !forceFit) SideEffect { if (p.camOn && ratio > 0f) controller.tileFit[p.identity] = fit else controller.tileFit.remove(p.identity) }
     val track = p.camera
