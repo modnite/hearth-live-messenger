@@ -36,7 +36,7 @@ cd /src
 V=$(grep -m1 '^version' desktop/Cargo.toml | cut -d'"' -f2)
 rm -rf pkg AppDir && mkdir -p pkg AppDir/usr/bin AppDir/usr/lib/hearth-live-messenger
 cp /target/release/hearth-app pkg/hearth-live-messenger
-python3 desktop/tools/build/older_glibc.py pkg/hearth-live-messenger 2.35
+python3 desktop/tools/build/older_glibc.py pkg/hearth-live-messenger 2.35 || echo "WARNING: this build will not start on distributions older than Ubuntu 24.04"
 cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt pkg/
 cp desktop/hearth-app/ui/icons/hearth-256.png pkg/hearth-live-messenger.png
 cp desktop/packaging/linux/hearth-live-messenger.desktop desktop/packaging/linux/PKGBUILD pkg/
