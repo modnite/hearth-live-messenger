@@ -24,6 +24,8 @@ pub struct CallCtl {
     reconnecting: Cell<bool>,
     last_report: Cell<Option<Instant>>,
     closed: Cell<bool>,
+    /// Holds the screen on while the call is going.
+    awake: RefCell<Option<crate::keep_awake::KeepAwake>>,
     /// Counts the attempts to join, so an answer to an older one is ignored.
     attempt: Cell<u32>,
     /// Attempts that failed since the call was last connected.
@@ -77,6 +79,7 @@ impl CallCtl {
             reconnecting: Cell::new(false),
             last_report: Cell::new(None),
             closed: Cell::new(false),
+            awake: RefCell::new(None),
             attempt: Cell::new(0),
             failures: Cell::new(0),
         });
@@ -104,8 +107,10 @@ impl CallCtl {
         ctl.timers.borrow_mut().extend([frames, clock]);
         *app.call.borrow_mut() = Some(ctl.clone());
         app.apply_look();
+        #[cfg(target_os = "linux")]
+        crate::front::watch(ctl.win.window());
         ctl.win.show()?;
-        crate::front::raise(ctl.win.window());
+        crate::front::raise(&ctl.win);
         step("call window shown");
         Ok(ctl)
     }
@@ -385,7 +390,18 @@ impl CallCtl {
         }
     }
 
+    /// The screen stays on from joining or ringing out until the call ends, with or without video.
+    fn stay_awake(&self) {
+        let mut awake = self.awake.borrow_mut();
+        if self.closed.get() || !(self.joined() || self.reconnecting.get()) {
+            *awake = None;
+        } else {
+            awake.get_or_insert_with(crate::keep_awake::KeepAwake::new).attach(self.win.window());
+        }
+    }
+
     fn tick(&self, app: &App) {
+        self.stay_awake();
         let line = if self.reconnecting.get() {
             "Reconnecting".to_string()
         } else if !self.joined.get() {
@@ -579,6 +595,7 @@ impl CallCtl {
 
     /// Leave without the UI (the app is closing).
     pub fn leave_now(&self) {
+        drop(self.awake.borrow_mut().take());
         let engine = self.engine.clone();
         let _ = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build();
@@ -604,6 +621,7 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
+        drop(self.awake.borrow_mut().take());
         if self.joined.get() {
             crate::sounds::set_in_call(false);
             crate::sounds::play(crate::sounds::Kind::CallEnd);
@@ -656,7 +674,7 @@ fn enter(app: &Rc<App>, room_id: &str, ring: bool) {
     let current = app.call.borrow().clone();
     if let Some(c) = current {
         if c.room_id == room_id {
-            crate::front::raise(c.win.window());
+            crate::front::raise(&c.win);
             return;
         }
         // one call at a time: leave the other one first

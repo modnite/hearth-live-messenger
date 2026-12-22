@@ -42,6 +42,13 @@ thread_local! {
     static OPEN: RefCell<Option<Rc<Viewer>>> = const { RefCell::new(None) };
 }
 
+#[cfg(target_os = "linux")]
+pub fn with_window(f: &mut impl FnMut(&slint::Window)) {
+    if let Some(v) = current() {
+        f(v.win.window());
+    }
+}
+
 fn current() -> Option<Rc<Viewer>> {
     OPEN.with(|o| o.borrow().clone())
 }
@@ -56,7 +63,7 @@ pub fn open(app: &Rc<App>, room: &str, m: MediaItem) {
     let v = window();
     let list = v.media.borrow().as_ref().filter(|l| l.room == room).cloned().unwrap_or_else(|| media::of(room));
     *v.media.borrow_mut() = Some(list.clone());
-    crate::front::raise(v.win.window());
+    crate::front::raise(&v.win);
     v.show(app, m);
     list.refresh(app);
 }
@@ -66,7 +73,7 @@ pub fn open_bytes(name: String, bytes: Vec<u8>) {
     let v = window();
     let a = hearth_core::models::Attachment { filename: Some(name.clone()), mime: mime_guess::from_path(&name).first().map(|m| m.to_string()), ..Default::default() };
     let kind = media::kind(&a);
-    crate::front::raise(v.win.window());
+    crate::front::raise(&v.win);
     v.win.set_who(name.clone().into());
     let turn = v.blank(kind);
     v.show_bytes(turn, name, bytes, kind);
@@ -499,15 +506,15 @@ fn wire(v: &Rc<Viewer>) {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(name);
         if std::fs::write(&path, bytes).is_ok() {
-            let _ = open::that_detached(path);
+            crate::files::open(path);
         }
     });
 }
 
 fn save_as(name: String, bytes: Vec<u8>) {
     tokio::spawn(async move {
-        if let Some(f) = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
-            if let Err(e) = std::fs::write(f.path(), bytes) {
+        if let Some(f) = crate::files::save(&name, Default::default()).await {
+            if let Err(e) = std::fs::write(f, bytes) {
                 let why = e.to_string();
                 ui(move |app| app.alert("It could not be saved", &why));
             }

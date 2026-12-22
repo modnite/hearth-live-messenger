@@ -71,7 +71,7 @@ pub fn close_all() {
 /// Opens (or brings forward) what was shared in a chat.
 pub fn open(app: &Rc<App>, room: &str, title: &str) {
     if let Some(s) = of(room) {
-        crate::front::raise(s.win.window());
+        crate::front::raise(&s.win);
         s.media.refresh(app);
         return;
     }
@@ -92,7 +92,7 @@ pub fn open(app: &Rc<App>, room: &str, title: &str) {
     wire(app, &s);
     OPEN.with(|o| o.borrow_mut().insert(room.to_string(), s.clone()));
     app.apply_theme();
-    crate::front::raise(s.win.window());
+    crate::front::raise(&s.win);
     s.lay_out(app);
     s.media.refresh(app);
 }

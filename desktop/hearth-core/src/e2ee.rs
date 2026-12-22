@@ -120,9 +120,12 @@ pub trait E2eeApi: Send + Sync {
 /// protected on disk; [`crate::store::FileKeyStore`] is the desktop one.
 pub trait E2eeKeyStore: Send + Sync {
     fn device_id(&self) -> String;
-    /// `None` when there is none yet. An error means it may well exist but can't be read now; it must not be replaced.
-    fn secret(&self) -> Result<Option<String>>;
-    fn set_secret(&self, secret: Option<&str>) -> Result<()>;
+    fn secret(&self) -> Option<String>;
+    fn set_secret(&self, secret: Option<&str>);
+    /// There is a saved key that cannot be read right now, so `secret` being `None` does not mean "make one".
+    fn locked(&self) -> bool {
+        false
+    }
 }
 
 /// A key store held in memory only (tests, or a session that must not touch the disk).
@@ -142,12 +145,11 @@ impl E2eeKeyStore for MemoryKeyStore {
     fn device_id(&self) -> String {
         self.device_id.clone()
     }
-    fn secret(&self) -> Result<Option<String>> {
-        Ok(self.secret.lock().clone())
+    fn secret(&self) -> Option<String> {
+        self.secret.lock().clone()
     }
-    fn set_secret(&self, secret: Option<&str>) -> Result<()> {
+    fn set_secret(&self, secret: Option<&str>) {
         *self.secret.lock() = secret.map(str::to_string);
-        Ok(())
     }
 }
 
@@ -263,11 +265,14 @@ impl<A: E2eeApi> E2ee<A> {
     }
 
     fn secret(&self) -> Result<Vec<u8>> {
-        if let Some(saved) = self.store.secret()?.filter(|s| !s.is_empty()) {
+        if let Some(saved) = self.store.secret().filter(|s| !s.is_empty()) {
             return unb64(&saved);
         }
+        if self.store.locked() {
+            return Err(Error::Crypto("Your keyring is locked, so encrypted messages can't be opened.".into()));
+        }
         let fresh = random_bytes(32);
-        self.store.set_secret(Some(&b64(&fresh)))?;
+        self.store.set_secret(Some(&b64(&fresh)));
         Ok(fresh)
     }
 
@@ -393,6 +398,12 @@ impl<A: E2eeApi> E2ee<A> {
         Ok(())
     }
 
+    /// Lets in the devices that came since the last look, when this one has the key. The same devices as [`E2ee::init`] lets in.
+    pub async fn let_others_in(&self) {
+        let _gate = self.init_gate.lock().await;
+        self.approve_others().await;
+    }
+
     /// Hand the key to any of this person's other devices that does not have it yet (a new device being let in).
     async fn approve_others(&self) {
         let (latest, group) = {
@@ -480,7 +491,7 @@ impl<A: E2eeApi> E2ee<A> {
 
     /// This device's private key as text, for a backup. `None` when this device has not made one yet.
     pub fn export_secret(&self) -> Option<String> {
-        self.store.secret().ok().flatten()
+        self.store.secret()
     }
 
     /// Take a private key from a backup. Call [`E2ee::init`] afterwards so the server's keys are read with it.
@@ -489,7 +500,7 @@ impl<A: E2eeApi> E2ee<A> {
             return Ok(());
         }
         unb64(secret)?;
-        self.store.set_secret(Some(secret))?;
+        self.store.set_secret(Some(secret));
         let mut st = self.state.lock();
         st.keys.clear();
         st.latest = None;
@@ -675,6 +686,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_that_stays_on_lets_a_later_one_in() {
+        let server = Arc::new(FakeServer::default());
+        let phone = device(&server, "phone");
+        phone.init(true).await.unwrap();
+        let desktop = device(&server, "desktop");
+        desktop.init(false).await.unwrap();
+        desktop.let_others_in().await; // has no key itself: nothing to hand out
+        desktop.init(false).await.unwrap();
+        assert_eq!(desktop.status(), E2eeStatus::Waiting);
+        phone.let_others_in().await;
+        desktop.init(false).await.unwrap();
+        assert_eq!(desktop.status(), E2eeStatus::Ready);
+    }
+
+    #[tokio::test]
     async fn files_are_sealed_with_their_own_key_and_open_with_their_envelope() {
         let server = Arc::new(FakeServer::default());
         let a = device(&server, "phone");
@@ -708,11 +734,11 @@ mod tests {
             let pc = E2ee::new(server.clone(), store.clone());
             pc.init(false).await.unwrap();
             assert_eq!(pc.status(), E2eeStatus::Waiting);
-            let own = store.secret().unwrap();
+            let own = store.secret();
             pc.restore(secret.as_deref(), &keys).await.unwrap();
             assert_eq!(pc.status(), E2eeStatus::Ready);
             assert_eq!(pc.decrypt_text("room1", &sealed).as_deref(), Some("hello"));
-            assert_eq!(store.secret().unwrap(), own, "the computer keeps its own private key");
+            assert_eq!(store.secret(), own, "the computer keeps its own private key");
 
             let again = E2ee::new(server.clone(), store);
             again.init(false).await.unwrap();
@@ -729,7 +755,7 @@ mod tests {
         let store = Arc::new(MemoryKeyStore::new("new-phone"));
         E2ee::new(server.clone(), store.clone()).init(false).await.unwrap();
         phone.init(false).await.unwrap(); // lets the new phone in, under the private key it is about to lose
-        store.set_secret(phone.export_secret().as_deref()).unwrap();
+        store.set_secret(phone.export_secret().as_deref());
         let stuck = E2ee::new(server.clone(), store);
         stuck.init(false).await.unwrap();
         assert_eq!(stuck.decrypt_text("room1", &sealed).as_deref(), Some("hello"));

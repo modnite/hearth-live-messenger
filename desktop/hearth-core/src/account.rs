@@ -186,8 +186,10 @@ impl Account {
             let s = self.settings.lock();
             let same = s.username.as_deref().map(|u| u.eq_ignore_ascii_case(username)).unwrap_or(false)
                 && s.server_url.as_deref().map(|u| u.eq_ignore_ascii_case(&self.server_url)).unwrap_or(false);
-            same && s.has_remembered_device()
+            same.then(|| s.protected_token.clone()).flatten().filter(|_| s.has_remembered_device())
         };
+        // a token this computer can't open any more (its key was in a keyring that is gone) is replaced
+        let had_device = had_device.is_some_and(|t| self.protector.unprotect(&t).is_ok());
         {
             let mut s = self.settings.lock();
             s.server_url = Some(self.server_url.clone());
@@ -259,8 +261,8 @@ impl Account {
         };
         let token = match self.protector.unprotect(&protected) {
             Ok(t) => t,
-            // the key store is locked or not up yet: the saved sign-in is still good
-            Err(e @ Error::KeyStore(_)) => return AutoSignInResult::of(AutoSignInStatus::Failed, None, Some(e)),
+            // the keyring is locked or not up yet: still remembered for the next try
+            Err(e) if self.protector.waiting() => return AutoSignInResult::of(AutoSignInStatus::Failed, None, Some(e)),
             Err(e) => {
                 self.clear_remembered_device();
                 self.save();

@@ -11,10 +11,10 @@ use livekit::webrtc::video_stream::native::NativeVideoStream;
 struct Log;
 impl log::Log for Log {
     fn enabled(&self, m: &log::Metadata) -> bool {
-        m.level() <= log::Level::Info
+        m.level() <= log::max_level()
     }
     fn log(&self, r: &log::Record) {
-        if r.target().starts_with("hearth_call") || r.level() <= log::Level::Warn {
+        if std::env::var_os("LOG_ALL").is_some() || r.target().starts_with("hearth_call") || r.level() <= log::Level::Warn {
             println!("[{}] {}", r.level(), r.args());
         }
     }
@@ -22,10 +22,17 @@ impl log::Log for Log {
 }
 static LOG: Log = Log;
 
+fn main() {
+    // the environment may only be changed before there are other threads
+    #[cfg(target_os = "linux")]
+    hearth_call::prepare_session();
+    run();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run() {
     let _ = log::set_logger(&LOG);
-    log::set_max_level(log::LevelFilter::Info);
+    log::set_max_level(if std::env::var_os("LOG_ALL").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Info });
     let a: Vec<String> = std::env::args().collect();
     let (url, ta, tb) = (a[1].clone(), a[2].clone(), a[3].clone());
     let secs: u64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(12);

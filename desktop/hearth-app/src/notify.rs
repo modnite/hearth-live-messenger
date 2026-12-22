@@ -1,5 +1,6 @@
 //! Desktop notifications for messages and calls that arrive while their chat window is closed. Clicking one opens
-//! that chat. On Windows they are Hearth's own toasts (name and icon registered under Hearth's app id), not
+//! that chat; a message can be marked read (and, where the desktop has a text box in toasts, answered) and a call
+//! answered or declined right there. On Windows they are Hearth's own toasts (name and icon registered under Hearth's app id), not
 //! PowerShell's.
 
 /// Hearth's Windows app id: toasts, taskbar grouping and the Start-menu entry all use it.
@@ -36,13 +37,75 @@ pub fn icon_file() -> Option<std::path::PathBuf> {
     Some(p)
 }
 
-/// A toast's click: its chat, or (UPDATE) the update popup.
-fn open_chat(room_id: String) {
+/// What the person did with a toast.
+pub enum Click {
+    Open,
+    Read,
+    /// Linux only: the text typed into the toast.
+    #[cfg_attr(windows, allow(dead_code))]
+    Reply(String),
+    #[cfg_attr(windows, allow(dead_code))]
+    Answer,
+    #[cfg_attr(windows, allow(dead_code))]
+    Decline,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(windows, allow(dead_code))]
+pub enum Kind {
+    Message,
+    Call,
+    Update,
+}
+
+/// `token` lets a window come to the front on Wayland (see front.rs).
+fn act(room_id: String, click: Click, token: Option<String>) {
     crate::app::ui(move |app| {
-        if room_id == UPDATE {
-            crate::updater::offer(app, true);
-        } else {
-            app.open_room(&room_id);
+        crate::front::give_token(token);
+        match click {
+            Click::Open if room_id == UPDATE => {
+                #[cfg(target_os = "linux")]
+                app.show_main();
+                crate::updater::offer(app, true)
+            }
+            Click::Open => {
+                app.open_room(&room_id);
+            }
+            Click::Read => {
+                clear(&room_id);
+                let Some(s) = app.session() else { return };
+                s.note_read(&room_id);
+                app.schedule_rebuild();
+                tokio::spawn(async move {
+                    let _ = s.api().mark_read(&room_id).await;
+                });
+            }
+            Click::Reply(text) => reply(app, room_id, text),
+            Click::Answer => crate::calls::answer_ring(app, &room_id),
+            Click::Decline => crate::calls::decline_ring(app, &room_id),
+        }
+    });
+}
+
+/// Sends what was typed into a toast. When that fails, the chat opens with the text in its box.
+fn reply(app: &std::rc::Rc<crate::app::App>, room_id: String, text: String) {
+    clear(&room_id);
+    let text = text.trim().to_string();
+    let Some(s) = app.session().filter(|_| !text.is_empty()) else { return };
+    s.note_read(&room_id);
+    app.schedule_rebuild();
+    tokio::spawn(async move {
+        let _ = s.api().mark_read(&room_id).await;
+        match s.send_message(&room_id, &text, None).await {
+            Ok(_) => crate::sounds::play(crate::sounds::Kind::Out),
+            Err(e) => {
+                let msg = crate::app::friendly(&e);
+                crate::app::ui(move |app| {
+                    if let Some(c) = app.open_room(&room_id) {
+                        c.not_sent(&text, &msg);
+                    }
+                });
+            }
         }
     });
 }
@@ -51,42 +114,72 @@ const UPDATE: &str = "\u{0}update";
 
 /// "Hearth 2.1.3 is available": clicking it shows the update popup.
 pub fn update(version: &str) {
-    message(UPDATE, &format!("Hearth {version} is available"), "Click to update");
+    raise_toast(Kind::Update, UPDATE, &format!("Hearth {version} is available"), "Click to update");
 }
 
 pub fn message(room_id: &str, who: &str, body: &str) {
-    let room_id = room_id.to_string();
-    let who = who.to_string();
-    let body: String = body.chars().take(160).collect();
-    std::thread::spawn(move || show(room_id, who, body));
+    raise_toast(Kind::Message, room_id, who, body);
 }
 
-/// A call rings: stays up, with Answer and Decline, until call_over.
+/// Stays up, with Answer and Decline, until `call_over`.
 pub fn call(room_id: &str, who: &str) {
     #[cfg(windows)]
     if crate::ring_toast::show(room_id, who) {
         return;
     }
-    message(room_id, who, "is calling you");
+    raise_toast(Kind::Call, room_id, who, "is calling you");
 }
 
-/// The ring ended (answered, declined, given up): its notification goes too.
-pub fn call_over(room_id: &str) {
+fn raise_toast(kind: Kind, room_id: &str, who: &str, body: &str) {
+    let room = room_id.to_string();
+    let who = who.to_string();
+    let body: String = body.chars().take(160).collect();
     #[cfg(windows)]
-    crate::ring_toast::hide(room_id);
-    #[cfg(not(windows))]
-    let _ = room_id;
+    std::thread::spawn(move || show(kind, room, who, body));
+    #[cfg(target_os = "linux")]
+    linux::send(linux::Cmd::Show { kind, room, who, body });
 }
+
+/// The ring is over (answered, declined, stopped): its toast goes away.
+pub fn call_over(_room_id: &str) {
+    #[cfg(windows)]
+    crate::ring_toast::hide(_room_id);
+    #[cfg(target_os = "linux")]
+    linux::send(linux::Cmd::Close { kind: Kind::Call, room: _room_id.to_string() });
+}
+
+/// The chat was opened or read: its message toast goes away. (On Windows it stays in the notification centre.)
+pub fn clear(_room_id: &str) {
+    #[cfg(target_os = "linux")]
+    linux::send(linux::Cmd::Close { kind: Kind::Message, room: _room_id.to_string() });
+}
+
+/// Signed out or closing: nothing is left behind that a click could no longer answer.
+pub fn clear_all() {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        linux::send(linux::Cmd::CloseAll(tx));
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(300));
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(windows)]
-fn show(room_id: String, who: String, body: String) {
+fn show(kind: Kind, room_id: String, who: String, body: String) {
     use tauri_winrt_notification::{IconCrop, Toast};
     let mut t = Toast::new(AUMID).title(&who).text1(&body).sound(None);
     if let Some(icon) = icon_file() {
         t = t.icon(&icon, IconCrop::Square, "");
     }
-    let t = t.on_activated(move |_| {
-        open_chat(room_id.clone());
+    if kind == Kind::Message {
+        t = t.add_button("Mark as read", "read");
+    }
+    let t = t.on_activated(move |action| {
+        let click = if action.as_deref() == Some("read") { Click::Read } else { Click::Open };
+        act(room_id.clone(), click, None);
         Ok(())
     });
     if t.show().is_ok() {
@@ -95,22 +188,4 @@ fn show(room_id: String, who: String, body: String) {
         std::thread::sleep(std::time::Duration::from_secs(15 * 60));
     }
     drop(t);
-}
-
-#[cfg(not(windows))]
-fn show(room_id: String, who: String, body: String) {
-    let n = notify_rust::Notification::new()
-        .appname("Hearth Live Messenger")
-        .icon("hearth-live-messenger")
-        .summary(&who)
-        .body(&body)
-        .action("default", "Open")
-        .show();
-    if let Ok(h) = n {
-        h.wait_for_action(|a| {
-            if a == "default" {
-                open_chat(room_id.clone());
-            }
-        });
-    }
 }

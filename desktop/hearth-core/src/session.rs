@@ -442,6 +442,24 @@ impl Session {
         Ok(page)
     }
 
+    /// Reads the messages of a chat again that could not be opened when they came in, now that there may be a key for them.
+    /// Returns whether there were any.
+    pub async fn reopen_locked(&self, room_id: &str) -> Result<bool> {
+        let oldest = self.messages(room_id).iter().filter(|m| m.locked).map(|m| m.created_at).min();
+        let Some(oldest) = oldest else { return Ok(false) };
+        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before, limit), Some(oldest - 1), 50, 200).await?;
+        for mut m in got.messages {
+            self.unseal(&mut m);
+            // only the ones still locked: anything else here may be newer than what was just fetched
+            self.with_store(room_id, |s| {
+                if s.find(m.id_str()).is_some_and(|held| held.locked) {
+                    s.add_or_update(m);
+                }
+            });
+        }
+        Ok(true)
+    }
+
     /// The connection dropped, or events were lost: every chat may miss messages from here on.
     fn connection_dropped(&self) {
         let mut st = self.inner.state.lock();
@@ -636,7 +654,12 @@ impl Session {
 
     /// Downloads an attachment and, when it is encrypted, opens it. `Ok(None)` when this computer has no key.
     pub async fn download_attachment(&self, room_id: &str, attachment: &Attachment) -> Result<Option<Vec<u8>>> {
-        let bytes = self.inner.api.download_attachment(attachment.id.as_deref().unwrap_or(""), false).await?;
+        self.download_attachment_with(room_id, attachment, |_, _| {}).await
+    }
+
+    /// The same, telling `progress` how many bytes have arrived and how many there will be (when known).
+    pub async fn download_attachment_with(&self, room_id: &str, attachment: &Attachment, progress: impl FnMut(u64, Option<u64>)) -> Result<Option<Vec<u8>>> {
+        let bytes = self.inner.api.download_attachment_with(attachment.id.as_deref().unwrap_or(""), progress).await?;
         if !attachment.is_encrypted() {
             return Ok(Some(bytes));
         }

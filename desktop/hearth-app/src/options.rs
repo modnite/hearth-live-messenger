@@ -17,7 +17,9 @@ pub struct Options {
     two_step: RefCell<(String, Vec<String>)>,
 }
 
-const PAGES: [&str; 8] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
+const PAGES: [&str; 9] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Sticker packs", "Notifications and sounds", "Files and backup", "Appearance", "About"];
+pub const APPEARANCE: i32 = 7;
+pub const ABOUT: i32 = 8;
 const SWATCHES: [&str; 10] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite", "custom"];
 
 fn item(kind: &str, key: &str, label: &str) -> SettingItem {
@@ -42,14 +44,14 @@ fn field(key: &str, label: &str, v: &str, password: bool) -> SettingItem {
 
 pub fn open(app: &Rc<App>, page: &str) {
     let idx = match page {
-        "appearance" => 6,
-        "about" => 7,
+        "appearance" => APPEARANCE,
+        "about" => ABOUT,
         _ => 0,
     };
     if let Some(o) = app.options.borrow().clone() {
         o.win.set_page(idx);
         o.show_page(app);
-        crate::front::raise(o.win.window());
+        crate::front::raise(&o.win);
         return;
     }
     let Ok(win) = OptionsWindow::new() else { return };
@@ -113,10 +115,11 @@ pub fn open(app: &Rc<App>, page: &str) {
         let _ = &app;
         let _ = o.win.hide();
     });
+    crate::packs::wire(&o.win);
     *app.options.borrow_mut() = Some(o.clone());
     app.apply_look();
     o.show_page(app);
-    crate::front::raise(o.win.window());
+    crate::front::raise(&o.win);
 }
 
 impl Options {
@@ -164,13 +167,22 @@ impl Options {
                 item("two-step", "two-step", "Two-step sign-in"),
                 action("sign-out", "Sign out", "Sign out", true),
             ],
-            "Privacy" => vec![
-                action("friend-code", "My friend code", "Show", false),
-                action("invite", "Invite someone", "Make an invite code", false),
-                action("blocked", "Blocked", "Show", false),
-                action("forget-device", "Forget this device", "Forget", true),
-            ],
+            "Privacy" => {
+                let mut items = vec![
+                    action("friend-code", "My friend code", "Show", false),
+                    action("new-friend-code", "", "New code", false),
+                    action("invite", "Invite someone", "Make an invite code", false),
+                    action("forget-device", "Forget this device", "Forget", true),
+                ];
+                let d = app.data.borrow();
+                if !d.blocked_people.is_empty() {
+                    items.push(item("title", "", "Blocked"));
+                    items.extend(d.blocked_people.iter().map(|(id, name)| action(&format!("unblock:{id}"), name, "Unblock", false)));
+                }
+                items
+            }
             "Chats and calls" => vec![
+                switch("enter-sends", "Enter sends", p.enter_sends),
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
                 switch("send-hd", "Send photos in HD", p.send_hd),
@@ -182,12 +194,19 @@ impl Options {
                     action("clear-pins", "Pinned history", "Clear", true)
                 },
             ],
-            "Notifications and sounds" => vec![
-                switch("notify", "Show a notification when a message arrives", p.notify),
-                switch("taskbar", "Light up the taskbar button when a message arrives", p.taskbar),
-                switch("chat-sounds", "Sounds in chats", p.chat_sounds),
-                switch("sounds", "Notification sound and ringtone", p.sounds),
-            ],
+            "Sticker packs" => vec![],
+            "Notifications and sounds" => {
+                let mut items = vec![
+                    switch("notify", "Show a notification when a message arrives", p.notify),
+                    switch("taskbar", "Light up the taskbar button when a message arrives", p.taskbar),
+                    switch("chat-sounds", "Sounds in chats", p.chat_sounds),
+                    switch("sounds", "Notification sound and ringtone", p.sounds),
+                ];
+                if p.notify {
+                    items.insert(1, switch("notify-text", "Show message text", p.notify_text));
+                }
+                items
+            }
             "Files and backup" => vec![
                 value("Save downloads to", &hearth_core::store::data_dir().join("downloads").display().to_string()),
                 action("open-downloads", "", "Open folder", false),
@@ -196,7 +215,7 @@ impl Options {
                 app.backup.row(),
             ],
             "Appearance" => vec![
-                choice("theme", "Theme", &["Light", "Dark", "Black"], p.theme),
+                choice("theme", "Theme", &["Same as the computer", "Light", "Dark", "Black"], if p.theme == crate::prefs::SYSTEM_THEME { 0 } else { p.theme + 1 }),
                 SettingItem {
                     options: ModelRc::new(VecModel::from(SWATCHES.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())),
                     selected: p.accent,
@@ -232,6 +251,9 @@ impl Options {
         self.win.set_items(ModelRc::new(VecModel::from(items)));
         let custom = crate::app::parse_hex(&app.prefs.borrow().accent_custom);
         self.win.set_custom_accent(custom.map(hex_colour).unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)));
+        if self.win.get_packs_open() {
+            crate::packs::show(app);
+        }
         if PAGES.get(page) == Some(&"Username and password") {
             self.load_two_step(app);
         }
@@ -241,7 +263,7 @@ impl Options {
                     if let Ok(info) = s.api().server_info().await {
                         ui(move |app| {
                             if let Some(o) = app.options.borrow().clone() {
-                                if o.win.get_page() == 7 {
+                                if o.win.get_page() == ABOUT {
                                     o.win.set_status(format!("Server: {}", crate::app::server_line(&info)).into());
                                 }
                             }
@@ -267,9 +289,11 @@ impl Options {
             match key {
                 "says" => p.says = v,
                 "shake" => p.shake_on_nudge = v,
+                "enter-sends" => p.enter_sends = v,
                 "send-hd" => p.send_hd = v,
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
+                "notify-text" => p.notify_text = v,
                 "taskbar" => p.taskbar = v,
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
@@ -282,6 +306,9 @@ impl Options {
             p.save();
             crate::sounds::set_prefs(p.chat_sounds, p.sounds);
         }
+        if key == "notify" {
+            self.show_page(app); // "Show message text" comes and goes with it
+        }
         app.apply_look();
         for c in app.convs.borrow().values() {
             c.rebuild(app);
@@ -292,7 +319,7 @@ impl Options {
         {
             let mut p = app.prefs.borrow_mut();
             match key {
-                "theme" => p.theme = i,
+                "theme" => p.theme = if i == 0 { crate::prefs::SYSTEM_THEME } else { i - 1 },
                 "density" => p.compact = i == 1,
                 "accent" if i == crate::app::CUSTOM_ACCENT => {
                     drop(p);
@@ -419,13 +446,14 @@ impl Options {
                     o.show_page(app);
                 });
                 tokio::spawn(async move {
-                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file().await else {
+                    let Some(f) = crate::files::pick(crate::files::Ask { kinds: ("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]), ..Default::default() }).await else {
                         cb(Ok(String::new()));
                         return;
                     };
-                    let path = f.path().to_path_buf();
+                    let path = f;
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-                    cb(api.upload_avatar(path, &f.file_name(), &mime).await.map(|_| String::new()).map_err(|e| friendly(&e)));
+                    cb(api.upload_avatar(path, &name, &mime).await.map(|_| String::new()).map_err(|e| friendly(&e)));
                 });
             }
             "wallpaper-photo" => {
@@ -441,11 +469,11 @@ impl Options {
                     o.show_page(app);
                 });
                 tokio::spawn(async move {
-                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_file().await else {
+                    let Some(f) = crate::files::pick(crate::files::Ask { kinds: ("Pictures", &["png", "jpg", "jpeg", "webp"]), ..Default::default() }).await else {
                         cb(Ok(String::new()));
                         return;
                     };
-                    let path = f.path().to_path_buf();
+                    let path = f;
                     let r = tokio::task::spawn_blocking(move || crate::wallpaper::save_photo(&path)).await;
                     cb(match r {
                         Ok(Ok(())) => Ok(String::new()),
@@ -496,19 +524,23 @@ impl Options {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move { cb(api.friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
             }
+            "new-friend-code" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move { cb(api.regenerate_friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
+            }
             "invite" => {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move { cb(api.create_invite().await.map(|c| format!("Invite code: {c}")).map_err(|e| friendly(&e))) });
             }
-            "blocked" => {
-                let cb = self.busy_then(|_, _| {});
-                tokio::spawn(async move {
-                    cb(api
-                        .blocks()
-                        .await
-                        .map(|b| if b.is_empty() { "Nobody.".to_string() } else { b.iter().map(|u| u.display_name.clone().or(u.username.clone()).unwrap_or_default()).collect::<Vec<_>>().join(", ") })
-                        .map_err(|e| friendly(&e)))
+            _ if key.starts_with("unblock:") => {
+                let id = key["unblock:".len()..].to_string();
+                let gone = id.clone();
+                let cb = self.busy_then(move |app, o| {
+                    app.data.borrow_mut().blocked_people.retain(|p| p.0 != gone);
+                    app.reload_everything();
+                    o.show_page(app);
                 });
+                tokio::spawn(async move { cb(api.unblock(&id).await.map(|_| String::new()).map_err(|e| friendly(&e))) });
             }
             "forget-device" => {
                 if let Some(acc) = app.account.borrow().clone() {
@@ -535,7 +567,7 @@ impl Options {
             "open-downloads" => {
                 let dir = hearth_core::store::data_dir().join("downloads");
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = open::that_detached(dir);
+                crate::files::open(dir);
             }
             "reset-look" => {
                 {
@@ -665,8 +697,8 @@ impl Options {
             "save-codes" => {
                 let text = self.two_step.borrow().1.join("\n") + "\n";
                 tokio::spawn(async move {
-                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Text", &["txt"]).set_file_name("hearth-recovery-codes.txt").save_file().await else { return };
-                    let r = tokio::fs::write(f.path(), text).await;
+                    let Some(f) = crate::files::save("hearth-recovery-codes.txt", crate::files::Ask { kinds: ("Text", &["txt"]), ..Default::default() }).await else { return };
+                    let r = tokio::fs::write(f, text).await;
                     ui(move |app| {
                         let Some(o) = app.options.borrow().clone() else { return };
                         match r {
