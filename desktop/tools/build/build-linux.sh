@@ -36,6 +36,7 @@ cd /src
 V=$(grep -m1 '^version' desktop/Cargo.toml | cut -d'"' -f2)
 rm -rf pkg AppDir && mkdir -p pkg AppDir/usr/bin AppDir/usr/lib/hearth-live-messenger
 cp /target/release/hearth-app pkg/hearth-live-messenger
+python3 desktop/tools/build/older_glibc.py pkg/hearth-live-messenger 2.35
 cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt pkg/
 cp desktop/hearth-app/ui/icons/hearth-256.png pkg/hearth-live-messenger.png
 cp desktop/packaging/linux/hearth-live-messenger.desktop desktop/packaging/linux/PKGBUILD pkg/
@@ -48,7 +49,7 @@ ln -s hearth-live-messenger.png AppDir/.DirIcon
 test -s AppDir/hearth-live-messenger.png && grep -qx "Icon=hearth-live-messenger" AppDir/hearth-live-messenger.desktop
 wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x appimagetool-x86_64.AppImage
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool-x86_64.AppImage AppDir /out/Hearth-Live-Messenger-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 VERSION=$V ./appimagetool-x86_64.AppImage AppDir /out/Hearth-Live-Messenger-x86_64.AppImage
 rm -rf /out/pkg && cp -r pkg /out/pkg
 IN
 

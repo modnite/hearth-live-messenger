@@ -122,6 +122,10 @@ pub trait E2eeKeyStore: Send + Sync {
     fn device_id(&self) -> String;
     fn secret(&self) -> Option<String>;
     fn set_secret(&self, secret: Option<&str>);
+    /// There is a saved key that cannot be read right now, so `secret` being `None` does not mean "make one".
+    fn locked(&self) -> bool {
+        false
+    }
 }
 
 /// A key store held in memory only (tests, or a session that must not touch the disk).
@@ -263,6 +267,9 @@ impl<A: E2eeApi> E2ee<A> {
     fn secret(&self) -> Result<Vec<u8>> {
         if let Some(saved) = self.store.secret().filter(|s| !s.is_empty()) {
             return unb64(&saved);
+        }
+        if self.store.locked() {
+            return Err(Error::Crypto("Your keyring is locked, so encrypted messages can't be opened.".into()));
         }
         let fresh = random_bytes(32);
         self.store.set_secret(Some(&b64(&fresh)));
