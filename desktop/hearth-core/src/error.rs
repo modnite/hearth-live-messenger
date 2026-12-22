@@ -104,12 +104,6 @@ pub enum Error {
     Timeout(String),
     #[error("cancelled")]
     Cancelled,
-    /// The system's key store could not be reached. What is sealed with its key is still good: try again later.
-    #[error("The system's key store did not answer ({0}). Unlock it and try again.")]
-    KeyStore(String),
-    /// The server no longer accepts this session.
-    #[error("the server ended this session")]
-    SignedOut,
     #[error("realtime channel: {0}")]
     WebSocket(String),
 }
