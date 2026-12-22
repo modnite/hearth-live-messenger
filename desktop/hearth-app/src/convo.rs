@@ -436,6 +436,7 @@ impl Conv {
         let group = !room.is_direct();
         self.win.set_is_group(group);
         self.win.set_e2ee(room.encrypted);
+        self.win.set_notify_level(room.effective_notify_level().into());
         let title = room.title(&me);
         self.win.set_peer_name(title.clone().into());
         if group {
@@ -1534,6 +1535,15 @@ impl Conv {
                     });
                 }
             }
+            "notify:all" | "notify:mentions" | "notify:none" => {
+                if let Some(s) = app.session() {
+                    let (room, level) = (self.room_id.clone(), action["notify:".len()..].to_string());
+                    tokio::spawn(async move {
+                        let r = s.api().set_room_notify_level(&room, &level).await;
+                        room_changed(s, room, r.err()).await;
+                    });
+                }
+            }
             "clear" => {
                 self.win.set_ask_title("Clear this chat's history on this computer?".into());
                 self.win.set_ask_confirm("Clear".into());
@@ -1678,6 +1688,17 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
             _ => crate::voice::player().failed(&key),
         }
     });
+}
+
+/// After changing how a chat reaches me: show the room as the server now has it, or say why it did not work.
+pub async fn room_changed(s: hearth_core::session::Session, room: String, failed: Option<hearth_core::error::Error>) {
+    let _ = s.refresh_rooms().await;
+    if let Some(e) = failed.map(|e| friendly(&e)) {
+        ui(move |app| match app.convs.borrow().get(&room) {
+            Some(c) => c.win.set_notice(e.into()),
+            None => app.alert(&e, ""),
+        });
+    }
 }
 
 pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
