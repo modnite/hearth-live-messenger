@@ -162,7 +162,7 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
         }
     }
     val someoneTyping = typing[roomId].orEmpty().any { it != (app.repo.me.value?.id ?: "") }
-    LaunchedEffect(roomId, someoneTyping) { if (someoneTyping) app.sounds.play(org.hearth.ember.notify.SoundPlayer.Kind.Typing) }
+    LaunchedEffect(roomId, someoneTyping) { app.sounds.typing(someoneTyping) }
     val calls by app.repo.calls.collectAsState()
     val enterSends by app.prefs.enterSends.collectAsState()
     val e2eeStatus by app.e2ee.status.collectAsState()

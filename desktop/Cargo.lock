@@ -3064,6 +3064,7 @@ dependencies = [
  "hearth-core",
  "hound",
  "image",
+ "libloading",
  "log",
  "mime_guess",
  "mp4",

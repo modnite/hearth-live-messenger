@@ -766,9 +766,6 @@ impl App {
                 }
                 self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
-                    if typing && user_id != self.me_id() {
-                        crate::sounds::play(crate::sounds::Kind::Typing);
-                    }
                     c.typing(self, &user_id, typing);
                 }
             }

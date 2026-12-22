@@ -16,6 +16,7 @@ mod idle;
 mod mentions;
 mod notify;
 mod options;
+mod out;
 mod photo_draw;
 mod photo_edit;
 mod photo_words;
