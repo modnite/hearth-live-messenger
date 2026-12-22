@@ -1666,7 +1666,7 @@ impl Conv {
             return;
         }
         let kind = crate::media::kind(&a);
-        if !save && (kind.visual() || kind.document()) {
+        if !save && (kind.visual() || kind.document()) && !runs(&crate::media::safe_name(a.filename.as_deref().unwrap_or("file"))) {
             let item = MediaItem { attachment: a, created_at: m.created_at, message_id: m.id, user_id: m.user_id };
             crate::viewer::open(app, &self.room_id, item);
             return;
@@ -1829,6 +1829,8 @@ fn show_download(room: &str, key: &str, at: Option<f32>) {
 }
 
 pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
+    // A received program is never started from the chat: it can only be saved.
+    let save = save || runs(&crate::media::safe_name(a.filename.as_deref().unwrap_or("file")));
     let Some(s) = app.session() else { return };
     let room = room_id.to_string();
     tokio::spawn(async move {
@@ -1859,6 +1861,18 @@ pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
             crate::files::open(path);
         }
     });
+}
+
+/// File types the system would run, or that run something, when they are opened.
+pub fn runs(name: &str) -> bool {
+    const TYPES: &[&str] = &[
+        "exe", "com", "scr", "pif", "bat", "cmd", "msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "ps1", "psm1", "psc1", "vb", "vbs", "vbe", "js",
+        "jse", "ws", "wsf", "wsh", "wsc", "sct", "hta", "cpl", "msc", "lnk", "url", "website", "scf", "reg", "inf", "jar", "jnlp", "gadget", "chm", "hlp", "settingcontent-ms",
+        "search-ms", "library-ms", "iso", "img", "vhd", "vhdx", "dll", "sys", "xll", "xlam", "docm", "xlsm", "pptm", "dotm", "xltm", "potm", "ppam", "ppsm", "sldm", "one", "rdp", "py", "pyw",
+        "sh", "bash", "run", "bin", "desktop", "appimage", "deb", "rpm", "flatpakref", "flatpak", "snap", "command", "app",
+    ];
+    let name = name.to_lowercase();
+    name.rsplit_once('.').is_some_and(|(_, ext)| TYPES.contains(&ext.trim()))
 }
 
 pub fn status_word(s: Option<&str>) -> &'static str {
@@ -2080,5 +2094,18 @@ mod nudge_tests {
     #[test]
     fn a_pause_over_a_minute_starts_a_new_line() {
         assert_eq!(run(&[("B", 0), ("B", 30_000), ("B", 91_000)]), ["B sent a nudge \u{00D7}2", "B sent a nudge"]);
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn programs_are_never_opened_from_the_chat() {
+        for n in ["a.exe", "Photo.JPG.scr", "x.LNK", "a.exe. .", "C:\\x\\setup.msi", "run.sh", "game.AppImage"] {
+            assert!(super::runs(&crate::media::safe_name(n)), "{n}");
+        }
+        for n in ["a.pdf", "exe", "notes.txt", "song.mp3", "sheet.xlsx", "archive.zip"] {
+            assert!(!super::runs(&crate::media::safe_name(n)), "{n}");
+        }
     }
 }

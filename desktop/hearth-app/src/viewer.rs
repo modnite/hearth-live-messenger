@@ -493,22 +493,31 @@ fn wire(v: &Rc<Viewer>) {
     });
     on!(on_save, |v| {
         let Some((name, bytes)) = v.bytes.borrow().clone() else { return };
-        tokio::spawn(async move {
-            if let Some(f) = crate::files::save(&name, Default::default()).await {
-                if let Err(e) = std::fs::write(f, bytes) {
-                    let why = e.to_string();
-                    ui(move |app| app.alert("It could not be saved", &why));
-                }
-            }
-        });
+        save_as(name, bytes);
     });
     on!(on_open_elsewhere, |v| {
         let Some((name, bytes)) = v.bytes.borrow().clone() else { return };
+        if crate::convo::runs(&crate::media::safe_name(&name)) {
+            // a program under a picture's or document's type: it can be saved, never started
+            save_as(name, bytes);
+            return;
+        }
         let dir = hearth_core::store::data_dir().join("downloads");
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(name);
         if std::fs::write(&path, bytes).is_ok() {
             crate::files::open(path);
+        }
+    });
+}
+
+fn save_as(name: String, bytes: Vec<u8>) {
+    tokio::spawn(async move {
+        if let Some(f) = crate::files::save(&name, Default::default()).await {
+            if let Err(e) = std::fs::write(f, bytes) {
+                let why = e.to_string();
+                ui(move |app| app.alert("It could not be saved", &why));
+            }
         }
     });
 }

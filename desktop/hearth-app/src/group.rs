@@ -343,10 +343,10 @@ impl Details {
             "notify" => self.run(app, move |s, room| async move { s.api().set_room_notify_level(&room, &arg).await.map(|_| String::new()) }),
             "no-picture" => self.run(app, |s, room| async move { s.api().delete_room_avatar(&room).await.map(|_| String::new()) }),
             "picture" => self.run(app, |s, room| async move {
-                let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file().await else {
+                let ask = crate::files::Ask { kinds: ("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]), ..Default::default() };
+                let Some(path) = crate::files::pick(ask).await else {
                     return Ok(String::new());
                 };
-                let path = f.path().to_path_buf();
                 let jpeg = tokio::task::spawn_blocking(move || square_jpeg(&path)).await.ok().flatten();
                 let jpeg = jpeg.ok_or_else(|| Error::InvalidArgument("Could not read that picture.".into()))?;
                 s.api().upload_room_avatar(&room, jpeg, "group.jpg", "image/jpeg").await.map(|_| String::new())
