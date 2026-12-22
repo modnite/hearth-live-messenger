@@ -16,15 +16,16 @@ jobs:
           workspaces: desktop
       - name: Build
         working-directory: desktop
-        run: cargo build --release -p hearth-app -p hearth-launch
+        run: cargo build --release -p hearth-app -p hearth-launch -p hearth-setup --bin hearth-app --bin hearth-launch
       - name: Installer
         working-directory: desktop
         shell: pwsh
         run: |
           $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
           $env:HEARTH_LAUNCHER = "$PWD\target\release\hearth-launch.exe"
-          cargo test --release -p hearth-setup
-          cargo build --release -p hearth-setup
+          cargo build --release -p hearth-app -p hearth-launch -p hearth-setup --bin hearth-app --bin hearth-launch --bin hearth-setup
+          $check = Start-Process target\release\hearth-setup.exe -ArgumentList "--check" -Wait -PassThru
+          if ($check.ExitCode) { throw "installer check failed" }
       - name: Package
         shell: pwsh
         run: |

@@ -22,6 +22,11 @@ struct Choice {
 }
 
 fn main() -> anyhow::Result<()> {
+    // `--check`: what the build script runs on the finished installer. Unpacks in memory only, installs nothing.
+    if std::env::args().any(|a| a == "--check") {
+        let good = unpack().is_ok_and(|f| f.len() == 2 && f[1].0 == "Hearth Live Messenger.exe" && f.iter().all(|x| !x.1.is_empty()));
+        std::process::exit(if good { 0 } else { 1 });
+    }
     // the elevated copy the installer starts for the Defender exclusion: `--defender=Add|Remove "<folder>"`
     #[cfg(windows)]
     if let Some(method) = std::env::args().find_map(|a| a.strip_prefix("--defender=").map(str::to_string)) {

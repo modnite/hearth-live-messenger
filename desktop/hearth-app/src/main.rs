@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Hearth Live Messenger for Windows and Linux: native Rust, Slint UI, native calls.
-slint::include_modules!();
+use hearth_ui::*;
 
 mod app;
 mod backup;

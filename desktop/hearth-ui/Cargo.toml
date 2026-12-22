@@ -1,0 +1,12 @@
+[package]
+name = "hearth-ui"
+version = "1.0.0"  # never changes, so a new release number does not recompile the screens
+edition.workspace = true
+license.workspace = true
+description = "The Slint screens of the app (hearth-app/ui), compiled as a crate of their own: they turn into about 180,000 lines of Rust, which then only recompile when a screen changes."
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "accessibility", "system-tray", "renderer-software", "unstable-winit-030", "unstable-fontique-012"] }
+
+[build-dependencies]
+slint-build = "1.19"
