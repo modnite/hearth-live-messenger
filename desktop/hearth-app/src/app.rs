@@ -407,7 +407,11 @@ impl App {
             match r.status {
                 AutoSignInStatus::SignedIn => ui(move |app| app.signed_in(account, None)),
                 AutoSignInStatus::Skipped => ui(|app| app.main.global::<MainState>().set_signing_in(false)),
-                AutoSignInStatus::Expired => ui(|app| app.sign_in_failed("Sign in again, please.".into())),
+                AutoSignInStatus::Expired => ui(|app| {
+                    // the device is forgotten, so its password dots go too
+                    app.fill_remembered_password();
+                    app.sign_in_failed("Sign in again, please.".into())
+                }),
                 AutoSignInStatus::Failed => {
                     let msg = r.error.map(|e| friendly(&e)).unwrap_or_else(|| "The server did not answer.".into());
                     ui(move |app| app.sign_in_failed(msg))
@@ -821,7 +825,6 @@ impl App {
                 // A computer that signs in by itself does so again; if it was removed from the account, that says so.
                 let saved = self.account.borrow().as_ref().map(|a| a.settings());
                 self.sign_out();
-                self.show_main();
                 if let Some(server) = saved.filter(|s| s.sign_in_automatically && s.has_remembered_device()).and_then(|s| s.server_url) {
                     self.auto_sign_in(server);
                     return;
