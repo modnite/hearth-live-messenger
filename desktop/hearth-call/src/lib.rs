@@ -35,7 +35,7 @@ use livekit::prelude::*;
 use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
-    I420Buffer, RtcVideoSource, VideoBuffer, VideoFormatType, VideoFrame, VideoResolution, VideoRotation,
+    I420Buffer, RtcVideoSource, VideoFormatType, VideoFrame, VideoResolution, VideoRotation,
 };
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
