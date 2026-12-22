@@ -28,12 +28,14 @@ git clone -q "$REPO" /src && cd /src && git checkout -q "$REF"
 cd desktop && cargo build --release -p hearth-app
 cd /src
 V=$(grep -m1 '^version' desktop/Cargo.toml | cut -d'"' -f2)
-mkdir -p pkg AppDir/usr/bin
+mkdir -p pkg AppDir/usr/bin AppDir/usr/lib/hearth-live-messenger
 cp /target/release/hearth-app pkg/hearth-live-messenger
+cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt pkg/
 cp desktop/hearth-app/ui/icons/hearth-256.png pkg/hearth-live-messenger.png
 cp desktop/packaging/linux/hearth-live-messenger.desktop desktop/packaging/linux/PKGBUILD pkg/
 sed -i "s/^pkgver=.*/pkgver=$V/" pkg/PKGBUILD
 cp pkg/hearth-live-messenger AppDir/usr/bin/
+cp pkg/libhearthmedia.so pkg/hearthmedia-licenses.txt AppDir/usr/lib/hearth-live-messenger/
 cp pkg/hearth-live-messenger.desktop pkg/hearth-live-messenger.png AppDir/
 cp desktop/packaging/linux/AppRun AppDir/
 ln -s hearth-live-messenger.png AppDir/.DirIcon

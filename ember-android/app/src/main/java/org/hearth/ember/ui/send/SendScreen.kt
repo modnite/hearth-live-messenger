@@ -442,5 +442,5 @@ private suspend fun videoStill(context: android.content.Context, uri: Uri): andr
     runCatching {
         val r = android.media.MediaMetadataRetriever()
         try { r.setDataSource(context, uri); r.getFrameAtTime(500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) } finally { r.release() }
-    }.getOrNull()
+    }.getOrNull() ?: runCatching { org.hearth.ember.media.ChannelIo.of(context, uri)?.let { org.hearth.ember.media.softStill(it, 1080) }?.first }.getOrNull()
 }
