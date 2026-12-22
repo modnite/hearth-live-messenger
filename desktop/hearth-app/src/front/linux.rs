@@ -77,6 +77,7 @@ pub fn raise<T: ComponentHandle + 'static>(t: &T) {
         }
     }
     let _ = w.show();
+    super::redraw_after_show(w);
     w.set_minimized(false);
     let asked = Instant::now();
     let weak = t.as_weak();
