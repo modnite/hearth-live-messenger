@@ -89,8 +89,10 @@ fn main_window(contacts: bool) -> anyhow::Result<MainWindow> {
 
 fn wall(c: &ConversationWindow, mode: usize) {
     let accent = c.global::<H>().get_accent();
+    // the window has no scale of its own until it is shown
+    let scale = std::env::var("SLINT_SCALE_FACTOR").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let rgb = (accent.red(), accent.green(), accent.blue());
-    c.set_wall_doodles(Image::from_rgba8(wallpaper::render_tile(rgb, mode > 0, 1.0)));
+    c.set_wall_doodles(Image::from_rgba8(wallpaper::render_tile(rgb, mode > 0, scale)));
     c.set_wall_show_doodles(true);
     c.set_wall_accent(wallpaper::accent_wash(accent, mode as i32));
 }
@@ -111,17 +113,20 @@ fn conversation(group: bool) -> anyhow::Result<ConversationWindow> {
         let m = |n: &str, st: &str, p: &str| Member { id: n.into(), name: n.into(), status: st.into(), letter: n[..1].into(), picture: pic(p), has_picture: true, ..Default::default() };
         c.set_members(list(vec![m("Mira", "online", "mira"), m("Jonas", "online", "jonas"), m("Priya", "busy", "priya"), m("Sam", "away", "sam"), m("Lee", "offline", "lee")]));
         c.set_first_offline(4);
+        let link = LinkInfo {
+            url: "https://weather.example/lakeside".into(), ready: true, site: "weather.example".into(), title: "Lakeside this weekend".into(),
+            text: "Dry until Sunday night, 14 degrees".into(), picture: pic("lake"), has_picture: true, ..Default::default()
+        };
         let mut tent = msg(false, "Jonas says:", "I've got the big tent, fits four");
         tent.reactions = react("🏕️", 3);
         let mut stove = msg(false, "Priya says:", "I'll bring the stove");
         stove.reply = "You: Who has cooking stuff?".into();
         c.set_messages(list(vec![
             Msg { kind: "day".into(), body: "Today".into(), ..Default::default() },
-            msg(false, "Mira says:", "Forecast says dry until Sunday night"),
+            Msg { link, ..msg(false, "Mira says:", "https://weather.example/lakeside") },
             tent,
             mine("You say:", "Who has cooking stuff?", "13:55", "✓✓"),
             stove,
-            Msg { kind: "system".into(), body: "Mira sent a nudge.".into(), ..Default::default() },
             voice(false, "Sam says:", false, 0.0, "0:14"),
         ]));
         c.set_typing_line("Jonas is typing...".into());
@@ -144,6 +149,16 @@ fn conversation(group: bool) -> anyhow::Result<ConversationWindow> {
     Ok(c)
 }
 
+/// The ring window of an incoming call.
+fn ringing() -> anyhow::Result<RingWindow> {
+    let w = RingWindow::new()?;
+    w.set_heading("Mira".into());
+    w.set_line("Mira is calling".into());
+    w.set_picture(pic("mira"));
+    w.set_has_picture(true);
+    Ok(w)
+}
+
 fn call() -> anyhow::Result<CallWindow> {
     let c = CallWindow::new()?;
     c.set_call_title("Weekend plans".into());
@@ -158,6 +173,13 @@ fn call() -> anyhow::Result<CallWindow> {
     ]));
     c.set_mic_on(true);
     c.set_camera_on(true);
+    let names = |v: &[&str]| list(v.iter().map(|n| slint::SharedString::from(*n)).collect::<Vec<_>>());
+    c.set_mics(names(&["System default"]));
+    c.set_speakers(names(&["System default"]));
+    c.set_cameras(names(&["HD Webcam"]));
+    c.set_qualities(names(&["Gaming", "Everyday", "Sharp"]));
+    c.set_colours(calls::colours());
+    c.set_backdrop(1);
     Ok(c)
 }
 
@@ -198,7 +220,7 @@ async fn shoot() -> anyhow::Result<()> {
     save(&si, LIST, "signin").await?;
     let g = conversation(true)?;
     wall(&g, 0);
-    save(&g, (700.0, 700.0), "group").await?;
+    save(&g, (700.0, 800.0), "group").await?;
     let e = conversation(false)?;
     wall(&e, 0);
     let (grid, weak) = (std::cell::RefCell::new(emoji::Grid::default()), e.as_weak());
@@ -209,6 +231,10 @@ async fn shoot() -> anyhow::Result<()> {
     });
     e.set_drawer(1);
     save(&e, CHAT, "emoji").await?;
-    save(&call()?, (870.0, 640.0), "call").await?;
+    let v = call()?;
+    save(&v, (870.0, 640.0), "call").await?;
+    v.invoke_open_settings();
+    save(&v, (870.0, 640.0), "call-settings").await?;
+    save(&ringing()?, (320.0, 380.0), "ring").await?;
     Ok(())
 }
