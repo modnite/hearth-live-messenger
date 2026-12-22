@@ -83,6 +83,12 @@ impl MessageStore {
         true
     }
 
+    /// Forgets everything older than this time.
+    pub fn remove_before(&mut self, created_at: i64) {
+        self.ordered.retain(|m| m.created_at >= created_at);
+        self.reindex();
+    }
+
     pub fn remove(&mut self, message_id: &str) -> bool {
         if message_id.is_empty() {
             return false;

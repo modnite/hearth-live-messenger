@@ -27,14 +27,17 @@ pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice,
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
+use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
 use livekit::webrtc::native::yuv_helper;
+use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
-    I420Buffer, RtcVideoSource, VideoBuffer, VideoFormatType, VideoFrame, VideoResolution, VideoRotation,
+    I420Buffer, RtcVideoSource, VideoFormatType, VideoFrame, VideoResolution, VideoRotation,
 };
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
@@ -52,11 +55,61 @@ use model::user_of;
 /// The id this device's own camera picture is kept under.
 pub const LOCAL: &str = "local";
 
+/// How long one attempt to reach the call server may take.
+const CONNECT_LIMIT: Duration = Duration::from_secs(20);
+/// Nothing arriving for this long means the line is dead (the network's own check-ups come every few seconds).
+const SILENT_LIMIT: Duration = Duration::from_secs(7);
+/// A call that was lost for this long is joined again.
+const REJOIN_AFTER: Duration = Duration::from_secs(15);
+
+/// Everything that arrived over the call's connections: packets, and the answers to the network's own check-ups,
+/// which keep coming when nobody speaks. `None` when there is nothing to measure yet.
+fn received(publisher: &[RtcStats], subscriber: &[RtcStats]) -> Option<u64> {
+    let mut any = false;
+    let mut total = 0u64;
+    for s in publisher.iter().chain(subscriber) {
+        if let RtcStats::CandidatePair(p) = s {
+            any = true;
+            total += p.candidate_pair.bytes_received + p.candidate_pair.responses_received;
+        }
+    }
+    any.then_some(total)
+}
+
+/// Tells a live connection from a dead one.
+struct Line {
+    received: Option<u64>,
+    changed: Instant,
+    lost_since: Option<Instant>,
+}
+
+impl Line {
+    fn new(now: Instant) -> Line {
+        Line { received: None, changed: now, lost_since: None }
+    }
+
+    /// (lost, time to join again)
+    fn look(&mut self, received: Option<u64>, connected: bool, now: Instant) -> (bool, bool) {
+        if received.is_none() || received != self.received {
+            self.received = received;
+            self.changed = now;
+        }
+        if connected && now.duration_since(self.changed) < SILENT_LIMIT {
+            self.lost_since = None;
+            return (false, false);
+        }
+        let since = *self.lost_since.get_or_insert(now);
+        (true, now.duration_since(since) >= REJOIN_AFTER)
+    }
+}
+
 #[derive(Default)]
 struct State {
     room: Option<Arc<Room>>,
     generation: u64,
     leaving: bool,
+    /// The call was left for good; nothing may open or join any more.
+    over: bool,
     joined_once: bool,
     mic_on: bool,
     cam_on: bool,
@@ -191,10 +244,16 @@ impl CallEngine {
 
     // ------------------------------------------------------------------ join
 
-    pub async fn join(&self, url: &str, token: &str, mic: bool, cam: bool) -> Result<(), String> {
+    /// Joins the media room, or joins it again with a fresh token. `key` is the shared secret of an encrypted
+    /// chat: sound and pictures are then sealed on this device. An engine is one call: once it was left, a join
+    /// that was still on its way does nothing, so no microphone stays open behind a closed window.
+    pub async fn join(&self, url: &str, token: &str, mic: bool, cam: bool, key: Option<&str>) -> Result<(), String> {
         let generation;
         {
             let mut s = self.inner.state.lock();
+            if s.over {
+                return Ok(());
+            }
             s.generation += 1;
             generation = s.generation;
             s.leaving = false;
@@ -206,6 +265,9 @@ impl CallEngine {
         // Speakers and microphone (kept across rejoins).
         {
             let mut s = self.inner.state.lock();
+            if s.generation != generation {
+                return Ok(());
+            }
             if s.audio.is_none() {
                 let events = self.inner.events.clone();
                 let on_error: audio::ErrorSink = Arc::new(move |m: String| {
@@ -225,11 +287,23 @@ impl CallEngine {
         options.auto_subscribe = true;
         options.adaptive_stream = false;
         options.dynacast = true;
+        if let Some(key) = key {
+            // The library's default key settings are the ones every Hearth client uses.
+            let provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), key.as_bytes().to_vec());
+            options.encryption = Some(E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider: provider });
+        }
         let started = std::time::Instant::now();
-        let (room, rx) = Room::connect(url, token, options).await.map_err(|e| {
-            log::warn!("call: connect failed after {} ms: {e}", started.elapsed().as_millis());
-            format!("Could not connect the call ({e}).")
-        })?;
+        let (room, rx) = match tokio::time::timeout(CONNECT_LIMIT, Room::connect(url, token, options)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                log::warn!("call: connect failed after {} ms: {e}", started.elapsed().as_millis());
+                return Err(e.to_string());
+            }
+            Err(_) => {
+                log::warn!("call: connect timed out");
+                return Err("the call server did not answer".into());
+            }
+        };
         log::info!("call: connected to the media room in {} ms", started.elapsed().as_millis());
         let room = Arc::new(room);
         {
@@ -263,6 +337,9 @@ impl CallEngine {
 
         let (rejoined, cam_wanted) = {
             let mut s = self.inner.state.lock();
+            if s.generation != generation {
+                return Ok(());
+            }
             let r = s.joined_once;
             s.joined_once = true;
             (r, s.cam_on)
@@ -271,6 +348,10 @@ impl CallEngine {
         self.emit(CallEvent::Joined { identity, rejoined });
         self.report_participants();
         self.report_local();
+        {
+            let me = self.clone();
+            self.inner.rt.spawn(async move { me.watch_connection(room, generation).await });
+        }
 
         // The camera follows on its own; a camera that fails or hangs cannot hold up the call.
         if cam_wanted {
@@ -285,6 +366,38 @@ impl CallEngine {
             });
         }
         Ok(())
+    }
+
+    /// Watches the connection for as long as the room is up. The library notices a dead line late, and its own
+    /// repair can stall, so the call also counts as lost when nothing at all arrives any more; still lost
+    /// [`REJOIN_AFTER`] later, it asks for a new join.
+    async fn watch_connection(&self, room: Arc<Room>, generation: u64) {
+        let mut line = Line::new(Instant::now());
+        let mut lost = false;
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let received = tokio::time::timeout(Duration::from_secs(2), room.get_stats()).await.ok().and_then(|r| r.ok()).and_then(|s| received(&s.publisher_stats, &s.subscriber_stats));
+            {
+                let s = self.inner.state.lock();
+                if s.generation != generation || s.leaving {
+                    return;
+                }
+            }
+            let state = room.connection_state();
+            if state == ConnectionState::Disconnected {
+                return; // the event loop deals with it
+            }
+            let (now_lost, rejoin) = line.look(received, state == ConnectionState::Connected, Instant::now());
+            if now_lost != lost {
+                lost = now_lost;
+                log::info!("call: connection {} ({state:?})", if lost { "lost" } else { "back" });
+                self.emit(CallEvent::Connection(if lost { Connection::Reconnecting } else { Connection::Reconnected }));
+            }
+            if rejoin {
+                self.emit(CallEvent::RejoinNeeded("nothing arrived for too long".into()));
+                return;
+            }
+        }
     }
 
     async fn event_loop(&self, mut rx: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>, generation: u64) {
@@ -331,6 +444,9 @@ impl CallEngine {
                 RoomEvent::Disconnected { reason } => {
                     self.on_disconnected(reason);
                     break;
+                }
+                RoomEvent::E2eeStateChanged { participant, state } => {
+                    log::info!("call: encryption with {}: {state:?}", participant.identity());
                 }
                 RoomEvent::ParticipantConnected(_)
                 | RoomEvent::ParticipantDisconnected(_)
@@ -732,6 +848,7 @@ impl CallEngine {
         {
             let mut s = self.inner.state.lock();
             s.leaving = true;
+            s.over = true;
             s.generation += 1;
         }
         let _ = tokio::time::timeout(Duration::from_secs(2), self.drop_room()).await;
@@ -869,5 +986,55 @@ fn picture_key(identity: &str, source: TrackSource) -> String {
         format!("{SCREEN}{identity}")
     } else {
         identity.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_call_is_not_a_lost_one() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut l = Line::new(t);
+        // the network's check-ups arrive every 3 s, nobody speaks
+        for s in 1..60 {
+            assert_eq!(l.look(Some(s / 3), true, at(s)), (false, false), "second {s}");
+        }
+    }
+
+    #[test]
+    fn a_dead_line_is_noticed_and_joined_again() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut l = Line::new(t);
+        assert_eq!(l.look(Some(100), true, at(1)), (false, false));
+        assert_eq!(l.look(Some(100), true, at(7)), (false, false));
+        assert_eq!(l.look(Some(100), true, at(8)), (true, false));
+        assert_eq!(l.look(Some(100), true, at(22)), (true, false));
+        assert_eq!(l.look(Some(100), true, at(23)), (true, true));
+        // back before that: nothing to do
+        let mut l = Line::new(t);
+        l.look(Some(100), true, at(1));
+        assert!(l.look(Some(100), true, at(9)).0);
+        assert_eq!(l.look(Some(101), true, at(10)), (false, false));
+    }
+
+    #[test]
+    fn a_repair_that_never_ends_is_given_up() {
+        let t = Instant::now();
+        let mut l = Line::new(t);
+        assert_eq!(l.look(None, false, t), (true, false));
+        assert_eq!(l.look(None, false, t + Duration::from_secs(15)), (true, true));
+    }
+
+    #[tokio::test]
+    async fn a_call_that_was_left_can_not_join_any_more() {
+        let e = CallEngine::new();
+        e.leave().await;
+        // would fail to connect if it tried
+        assert_eq!(e.join("ws://127.0.0.1:9", "t", true, true, None).await, Ok(()));
+        assert!(e.inner.state.lock().audio.is_none(), "no microphone was opened");
     }
 }

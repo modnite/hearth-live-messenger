@@ -825,11 +825,27 @@ impl App {
                 s.set_sign_in_error("The server signed this computer out. Sign in again.".into());
                 self.show_main();
             }
-            Resynced(_) => {
-                for c in self.convs.borrow().values() {
-                    c.reload(self);
+            HistoryLoaded { room_id, added } => {
+                let conv = self.convs.borrow().get(&room_id).cloned();
+                if let Some(c) = conv {
+                    c.history_loaded(self, added);
                 }
+                if added > 0 {
+                    // one light for everything that was missed, not a notification for each message
+                    let me = self.me_id();
+                    let missed = self.session().map(|s| s.messages(&room_id)).unwrap_or_default();
+                    let alert = missed.iter().rev().take(added).any(|m| {
+                        let readable = self.session().and_then(|s| s.readable(&room_id, m.body.as_deref()));
+                        m.user_id.as_deref() != Some(me.as_str()) && !m.is_system_text() && self.reaches_me(&room_id, readable.as_deref())
+                    });
+                    if alert {
+                        crate::attention::message(self, &room_id);
+                    }
+                    crate::media::room_changed(self, &room_id);
+                }
+                self.schedule_rebuild();
             }
+            Resynced(n) => log::info!("caught up after a reconnect: {n} missed messages"),
             CallStateChanged(c) => self.call_state_changed(c),
             IncomingCall { room_id, from_user_id, from_name } => crate::ring::incoming(self, &room_id, &from_user_id, &from_name),
             RingStopped { room_id } => {
