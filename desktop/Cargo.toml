@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["hearth-core", "hearth-call", "hearth-app", "hearth-setup", "hearth-launch"]
+members = ["hearth-core", "hearth-call", "hearth-ui", "hearth-app", "hearth-setup", "hearth-launch"]
 
 [workspace.package]
 version = "2.2.0"
@@ -22,7 +22,9 @@ parking_lot = "0.12"
 smithay-clipboard = { path = "patches/smithay-clipboard" }
 
 [profile.release]
-lto = "fat"
+# thin, not fat: fat merges the whole app into one piece and optimises it on a single core, which took over 9 of the
+# 15 minutes of a build, every time. Thin does the same work in parallel for a slightly bigger download.
+lto = "thin"
 codegen-units = 1
 strip = true
 # size first: everything is built for size, except the code that decodes, renders or carries calls
@@ -69,8 +71,6 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.cpal]
 opt-level = 3
-[profile.release.package.openh264]
-opt-level = 3
 [profile.release.package.webrtc-sys]
 opt-level = 3
 [profile.release.package.livekit]
@@ -78,6 +78,14 @@ opt-level = 3
 [profile.release.package.libwebrtc]
 opt-level = 3
 [profile.release.package.hearth-app]
+opt-level = 3
+codegen-units = 16
+# the generated screens: a lot of code, none of it heavy, so built for size (what draws them is opt-level 3 above)
+[profile.release.package.hearth-ui]
+opt-level = "s"
+codegen-units = 16
+# packs the installer (a build-time tool; without this it runs unoptimised)
+[profile.release.package.lzma-sys]
 opt-level = 3
 
 # the launcher must start in a blink: keep it small

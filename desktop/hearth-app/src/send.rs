@@ -60,7 +60,7 @@ pub fn pasted(png: Vec<u8>) -> Pick {
 pub async fn choose(photos: bool) -> Vec<Pick> {
     let mut ask = crate::files::Ask { title: if photos { "Send photos and videos" } else { "Send a file" }, ..Default::default() };
     if photos {
-        ask.kinds = ("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v"]);
+        ask.kinds = ("Photos and videos", &["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp"]);
     }
     files(crate::files::pick_many(ask).await)
 }
@@ -215,7 +215,7 @@ pub fn open(room: &str, to: &str, picks: Vec<Pick>, hd: bool) {
         s
     });
     s.add(picks);
-    crate::front::raise(s.win.window());
+    crate::front::raise(&s.win);
     s.win.invoke_to_caption();
 }
 

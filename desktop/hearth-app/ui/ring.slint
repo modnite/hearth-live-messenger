@@ -1,0 +1,56 @@
+// Someone is calling: Android's ringing screen (CallViews.kt, IncomingCallView) as a small window that stays above
+// everything else until it is answered, declined or over.
+import { T } from "theme.slint";
+import { G, FramedTile, RoundCallButton } from "parts.slint";
+
+export component RingWindow inherits Window {
+    in property <string> heading;       // the chat: a person's name or the group's
+    in property <string> line;          // "Mira is calling", and who is already in the call
+    in property <string> letter: "?";
+    in property <color> fill: #6fa8d6;
+    in property <image> picture;
+    in property <bool> has-picture: false;
+    callback answer();
+    callback decline();
+
+    title: root.heading;
+    preferred-width: 320px;
+    preferred-height: 380px;
+    min-width: 320px;
+    max-width: 320px;
+    min-height: 380px;
+    max-height: 380px;
+    always-on-top: true;
+    background: @linear-gradient(180deg, #1f6f98 0%, #10202b 100%);
+    default-font-family: T.font;
+    default-font-size: T.body;
+    icon: @image-url("icons/hearth.png");
+
+    VerticalLayout {
+        padding: 24px;
+        padding-top: 30px;
+        padding-bottom: 26px;
+        HorizontalLayout {
+            alignment: center;
+            FramedTile {
+                size: 120px;
+                status: "online";
+                letter: root.letter;
+                fill: root.fill;
+                picture: root.picture;
+                has-picture: root.has-picture;
+            }
+        }
+        Rectangle { height: 14px; }
+        Text { text: root.heading; color: white; font-size: 24px; horizontal-alignment: center; overflow: elide; }
+        Rectangle { height: 3px; }
+        Text { text: root.line; color: #ffffffd9; font-size: 14px; horizontal-alignment: center; overflow: elide; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 62px;
+            RoundCallButton { text: "Decline"; glyph: G.hang-up; fill: #c0392b; clicked => { root.decline(); } }
+            RoundCallButton { text: "Answer"; glyph: G.phone; fill: #2e9e4f; clicked => { root.answer(); } }
+        }
+    }
+}

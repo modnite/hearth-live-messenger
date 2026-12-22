@@ -14,6 +14,8 @@ cookies.txt
 
 # Extracted proprietary Windows Live Messenger assets (read-only source, never redistributed)
 assets/
+# the website's own icon and fonts
+!site/assets/
 *.dll.resources.txt
 
 # Cached WLM content packs / analysis dumps

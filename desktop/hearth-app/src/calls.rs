@@ -89,7 +89,10 @@ impl CallCtl {
         ctl.timers.borrow_mut().extend([frames, clock]);
         *app.call.borrow_mut() = Some(ctl.clone());
         app.apply_look();
+        #[cfg(target_os = "linux")]
+        crate::front::watch(ctl.win.window());
         ctl.win.show()?;
+        crate::front::raise(&ctl.win);
         Ok(ctl)
     }
 
@@ -145,8 +148,6 @@ impl CallCtl {
             c.win.window().set_fullscreen(full);
         });
         on!(on_leave, |c, app| c.leave(&app));
-        on!(on_answer, |c, app| c.answer(&app));
-        on!(on_decline, |c, app| c.decline(&app));
         on!(on_show_large, |c, app, i| {
             let _ = &app;
             c.win.set_focus_index(i);
@@ -163,11 +164,7 @@ impl CallCtl {
         let w = w.clone();
         self.win.window().on_close_requested(move || {
             if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
-                if c.win.get_ringing_in() && !c.joined() {
-                    c.decline(&app);
-                } else {
-                    c.leave(&app);
-                }
+                c.leave(&app);
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -346,7 +343,12 @@ impl CallCtl {
                 continue;
             }
             self.serials.borrow_mut().insert(t.id.to_string(), pic.serial);
-            let buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
+            let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
+            // I see myself like in a mirror, as on Android. Only here: the others get the
+            // camera's picture as it is, so writing stays readable for them.
+            if t.is_local && !t.is_screen {
+                mirror(buf.make_mut_slice(), pic.width);
+            }
             t.video = slint::Image::from_rgba8(buf);
             t.has_video = true;
             self.tiles.set_row_data(i, t);
@@ -354,11 +356,6 @@ impl CallCtl {
     }
 
     fn tick(&self, app: &App) {
-        // the ringtone follows the window's ringing state (answered elsewhere, stopped, closed)
-        crate::sounds::ring(self.win.get_ringing_in() && !self.closed.get());
-        if self.win.get_ringing_in() {
-            return;
-        }
         let line = if self.reconnecting.get() {
             "Reconnecting".to_string()
         } else if !self.joined.get() {
@@ -482,28 +479,6 @@ impl CallCtl {
         });
     }
 
-    fn answer(self: &Rc<Self>, app: &Rc<App>) {
-        self.win.set_ringing_in(false);
-        crate::sounds::ring(false);
-        if let Some(s) = app.session() {
-            let room = self.room_id.clone();
-            tokio::spawn(async move {
-                let _ = s.call_accept(&room).await;
-            });
-        }
-        self.connect(app);
-    }
-
-    fn decline(self: &Rc<Self>, app: &Rc<App>) {
-        if let Some(s) = app.session() {
-            let room = self.room_id.clone();
-            tokio::spawn(async move {
-                let _ = s.call_decline(&room).await;
-            });
-        }
-        self.close(app);
-    }
-
     /// Leave the call. The call itself stays open for whoever is still in it.
     pub fn leave(self: &Rc<Self>, app: &Rc<App>) {
         if let Some(s) = app.session() {
@@ -544,7 +519,6 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
-        crate::sounds::ring(false);
         if self.joined.get() {
             crate::sounds::set_in_call(false);
             crate::sounds::play(crate::sounds::Kind::CallEnd);
@@ -564,23 +538,26 @@ impl CallCtl {
             c.call_changed(app);
         }
     }
-
-    pub fn server_state(self: &Rc<Self>, app: &Rc<App>, c: &hearth_core::models::CallState) {
-        if c.room_id.as_deref() != Some(self.room_id.as_str()) {
-            return;
-        }
-        // An incoming ring that nobody answered here and that has stopped on the server.
-        if self.win.get_ringing_in() && !self.joined() && !c.ringing && c.participants.as_ref().map(|p| p.is_empty()).unwrap_or(true) {
-            self.close(app);
-        }
-    }
 }
 
 /// The Call button: join the call going on in this chat, or start one.
 pub fn start(app: &Rc<App>, room_id: &str) {
-    if let Some(c) = app.call.borrow().clone() {
+    // it rings here: Call answers it
+    if crate::ring::rings(app, room_id) {
+        crate::ring::answer(app, room_id);
+        return;
+    }
+    enter(app, room_id, true);
+}
+
+/// Opens the call window and joins. `ring`: ring the others if nobody is in the call yet.
+fn enter(app: &Rc<App>, room_id: &str, ring: bool) {
+    // Not `if let ... = app.call.borrow().clone()`: that keeps the borrow for the whole block, and leaving the
+    // other call clears app.call, which then panicked and closed Hearth.
+    let current = app.call.borrow().clone();
+    if let Some(c) = current {
         if c.room_id == room_id {
-            crate::front::raise(c.win.window());
+            crate::front::raise(&c.win);
             return;
         }
         // one call at a time: leave the other one first
@@ -592,7 +569,7 @@ pub fn start(app: &Rc<App>, room_id: &str) {
         .unwrap_or(false);
     let Ok(ctl) = CallCtl::new(app, room_id) else { return };
     ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
-    if !live {
+    if ring && !live {
         if let Some(s) = app.session() {
             let room = room_id.to_string();
             tokio::spawn(async move {
@@ -608,33 +585,43 @@ pub fn join(app: &Rc<App>, room_id: &str, _answering: bool) {
     start(app, room_id);
 }
 
-pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
-    if let Some(c) = app.call.borrow().clone() {
-        if c.room_id == room_id {
-            return;
-        }
-        if c.joined() {
-            // already in another call: leave the ring on the other chat's strip
-            if let Some(conv) = app.convs.borrow().get(room_id).cloned() {
-                conv.call_changed(app);
-            }
-            return;
-        }
-    }
-    let Ok(ctl) = CallCtl::new(app, room_id) else { return };
-    ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
-    ctl.win.set_ringing_in(true);
-    ctl.win.set_ringing_line(format!("{from} is calling").into());
-    ctl.win.set_state_line("Ringing".into());
-    crate::notify::call(room_id, from);
-    crate::sounds::ring(true);
+/// Whether this computer is in (or joining) this chat's call.
+pub fn is_in(app: &App, room_id: &str) -> bool {
+    app.call.borrow().as_ref().is_some_and(|c| c.room_id == room_id)
 }
 
-pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
-    let c = app.call.borrow().clone();
-    if let Some(c) = c.filter(|c| c.room_id == room_id) {
-        if c.win.get_ringing_in() && !c.joined() {
-            c.close(app);
-        }
+/// The call notification's buttons.
+pub fn answer_ring(app: &Rc<App>, room_id: &str) {
+    crate::ring::answer(app, room_id);
+}
+
+pub fn decline_ring(app: &Rc<App>, room_id: &str) {
+    crate::ring::decline(app, room_id);
+}
+
+/// A ringing call was answered here: tell the server and go into it.
+pub fn accept(app: &Rc<App>, room_id: &str) {
+    if let Some(s) = app.session() {
+        let room = room_id.to_string();
+        tokio::spawn(async move {
+            let _ = s.call_accept(&room).await;
+        });
+    }
+    enter(app, room_id, false);
+}
+
+/// Swaps left and right, row by row.
+fn mirror<P>(pixels: &mut [P], width: u32) {
+    pixels.chunks_exact_mut((width as usize).max(1)).for_each(|row| row.reverse());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mirror_swaps_left_and_right_only() {
+        // an "L", which reads wrong when mirrored
+        let mut l = *b"#..#..##.";
+        super::mirror(&mut l, 3);
+        assert_eq!(&l, b"..#..#.##");
     }
 }

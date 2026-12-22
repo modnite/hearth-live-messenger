@@ -1,12 +1,13 @@
 // Window A: sign-in and the contact list (DesktopA board, 310 x 700).
 import { H, T } from "theme.slint";
+import { Palette } from "std-widgets.slint";
 
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, Row, SearchPill, HearthField, HearthCheck,
          SectionTitle, Card, SkyBand, PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine,
-         DialogCard, HearthSpinner, HearthProgress, HeaderTab } from "parts.slint";
+         DialogCard, HearthSpinner, HearthProgress, HeaderTab, ScaleRepaint } from "parts.slint";
 
 export struct ListRow {
-    kind: string,        // "header", "contact", "group", "request", "empty", "chat", "archived"
+    kind: string,        // "header", "contact", "group", "request", "sent", "blocked", "empty", "chat", "archived"
     id: string,
     name: string,
     message: string,     // personal message (soft, after the name)
@@ -110,8 +111,6 @@ export global MainState {
     callback quit();
     callback footer-clicked();
     callback restore-again();
-    callback accept-request(int);
-    callback ignore-request(int);
     public pure function status-label(s: string) -> string {
         s == "online" ? "Available" : s == "busy" ? "Busy" : s == "away" ? "Away" : "Appear offline"
     }
@@ -400,7 +399,7 @@ component ContactRow inherits Row {
             vertical-alignment: center;
         }
     }
-    if data.kind == "contact" || data.kind == "group" || data.kind == "request": HorizontalLayout {
+    if data.kind == "contact" || data.kind == "group" || data.kind == "request" || data.kind == "sent" || data.kind == "blocked": HorizontalLayout {
         padding-left: 12px;
         padding-right: 10px;
         spacing: 8px;
@@ -449,6 +448,18 @@ component ContactRow inherits Row {
             font-size: T.small;
             clicked => { MainState.row-menu(root.index, "ignore"); }
         }
+        if data.kind == "blocked": WordButton {
+            text: "Unblock";
+            link: true;
+            font-size: T.small;
+            clicked => { MainState.row-menu(root.index, "unblock"); }
+        }
+        if data.kind == "sent": WordButton {
+            text: "Cancel";
+            link: true;
+            font-size: T.small;
+            clicked => { MainState.row-menu(root.index, "cancel"); }
+        }
         if data.count != "" && data.kind == "group": Text {
             text: data.count;
             font-family: T.font;
@@ -483,6 +494,7 @@ component ContactRow inherits Row {
 }
 
 export component MainWindow inherits Window {
+    ScaleRepaint { }
     title: "Hearth Live Messenger";
     preferred-width: 310px;
     preferred-height: 700px;
@@ -492,6 +504,12 @@ export component MainWindow inherits Window {
     default-font-family: T.font;
     default-font-size: T.body;
     icon: @image-url("icons/hearth.png");
+
+    // The computer's light or dark, live: Windows' setting, or the desktop portal's color-scheme on Linux (Slint
+    // listens to both).
+    out property <bool> computer-dark: Palette.color-scheme == ColorScheme.dark;
+    callback computer-look-changed();
+    changed computer-dark => { root.computer-look-changed(); }
 
     property <bool> status-menu-open: false;
     property <bool> main-menu-open: false;
@@ -783,7 +801,7 @@ export component MainWindow inherits Window {
         MenuItem { text: "Send a message"; clicked => { root.row-menu-open = false; MainState.row-opened(root.menu-row); } }
         MenuItem { text: "Call"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "call"); } }
         MenuItem { text: "View profile"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "profile"); } }
-        MenuItem { text: "Rename"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "rename"); } }
+        if MainState.rows[root.menu-row].kind == "group": MenuItem { text: "Rename"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "rename"); } }
         MenuLine { }
         MenuItem {
             text: MainState.rows[root.menu-row].kind == "group" ? "Leave group" : MainState.rows[root.menu-row].blocked ? "Unblock" : "Block";

@@ -8,7 +8,8 @@ fn main() {
     // HEARTH_PAYLOAD: the app (installed as hearth-app.exe); HEARTH_LAUNCHER: the splash launcher, which is what
     // the shortcuts open (installed as "Hearth Live Messenger.exe")
     let mut data = vec![];
-    for (var, name) in [("HEARTH_PAYLOAD", "hearth-app.exe"), ("HEARTH_LAUNCHER", "Hearth Live Messenger.exe")] {
+    // HEARTH_MEDIA: the video library next to the app (desktop/media), and its licences
+    for (var, name) in [("HEARTH_PAYLOAD", "hearth-app.exe"), ("HEARTH_LAUNCHER", "Hearth Live Messenger.exe"), ("HEARTH_MEDIA", "hearthmedia.dll"), ("HEARTH_MEDIA_LICENSES", "hearthmedia-licenses.txt")] {
         println!("cargo:rerun-if-env-changed={var}");
         if let Ok(p) = std::env::var(var) {
             if p.is_empty() {
@@ -22,12 +23,16 @@ fn main() {
             data.extend_from_slice(&bytes);
         }
     }
-    // xz (LZMA2, preset 9 extreme): about a quarter smaller than deflate for the app
+    // xz (LZMA2, preset 9, plus the filter for x86 code): about a quarter smaller than deflate for the app. The filter
+    // makes it a little smaller than "9 extreme" alone, in less time.
     let packed = if data.is_empty() {
         vec![]
     } else {
         use std::io::Write;
-        let mut e = xz2::write::XzEncoder::new(vec![], 9 | 0x8000_0000);
+        use xz2::stream::{Check, Filters, LzmaOptions, Stream};
+        let mut filters = Filters::new();
+        filters.x86().lzma2(&LzmaOptions::new_preset(9).unwrap());
+        let mut e = xz2::write::XzEncoder::new_stream(vec![], Stream::new_stream_encoder(&filters, Check::Crc64).unwrap());
         e.write_all(&data).unwrap();
         e.finish().unwrap()
     };

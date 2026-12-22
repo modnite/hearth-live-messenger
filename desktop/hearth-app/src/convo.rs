@@ -10,6 +10,27 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+/// Someone's newest nudge line: when, how many it counts, and its text in `extra_lines`.
+struct NudgeLine {
+    at: i64,
+    count: u32,
+    text: String,
+}
+
+fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeLine>, from: &str, name: &str, now: i64) {
+    const MERGE_MS: i64 = 60_000;
+    let count = match nudges.get(from) {
+        Some(n) if now - n.at < MERGE_MS => {
+            lines.retain(|(at, text)| !(*at == n.at && *text == n.text));
+            n.count + 1
+        }
+        _ => 1,
+    };
+    let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
+    lines.push((now, text.clone()));
+    nudges.insert(from.to_string(), NudgeLine { at: now, count, text });
+}
+
 pub struct Conv {
     pub win: ConversationWindow,
     pub room_id: String,
@@ -20,8 +41,10 @@ pub struct Conv {
     row_ids: RefCell<Vec<Option<String>>>,
     messages: RefCell<Vec<Message>>,
     extra_lines: RefCell<Vec<(i64, String)>>,
-    /// The newest nudge line, as on Android (NudgeNotes.kt): who sent it, when, how many in a row, and its place in `extra_lines`.
-    last_nudge: RefCell<Option<(String, i64, u32, usize)>>,
+    /// Everyone's newest nudge line, as on Android (NudgeNotes.kt).
+    nudges: RefCell<HashMap<String, NudgeLine>>,
+    /// When someone was last seen typing here, for the typing sound.
+    typing_heard: Cell<Option<Instant>>,
     reply_to: RefCell<Option<String>>,
     editing: RefCell<Option<String>>,
     typing_sent: Cell<Option<Instant>>,
@@ -130,7 +153,8 @@ impl Conv {
             row_ids: RefCell::new(vec![]),
             messages: RefCell::new(vec![]),
             extra_lines: RefCell::new(vec![]),
-            last_nudge: RefCell::new(None),
+            nudges: RefCell::new(HashMap::new()),
+            typing_heard: Cell::new(None),
             reply_to: RefCell::new(None),
             editing: RefCell::new(None),
             typing_sent: Cell::new(None),
@@ -152,9 +176,9 @@ impl Conv {
         });
         c.wire(app);
         c.refresh_header(app);
+        c.show_quick_reactions(app);
         c.call_changed(app);
-        c.win.show()?;
-        crate::front::raise(c.win.window());
+        crate::front::raise(&c.win);
         c.reload(app);
         // the typing line fades by itself
         let w = Rc::downgrade(&c);
@@ -260,6 +284,10 @@ impl Conv {
             c.win.set_ask_key("pins-clear".into());
             c.win.set_ask_open(true);
         });
+        on!(on_scale_changed, |c, app| {
+            let _ = &c;
+            app.apply_wallpaper();
+        });
         on!(on_attach, |c, app| c.attach(&app, false));
         on!(on_attach_photos, |c, app| c.attach(&app, true));
         on!(on_mic_start, |c, app| c.mic_start(&app));
@@ -294,7 +322,7 @@ impl Conv {
                     let _ = s.api().nudge(&room).await;
                 });
             }
-            c.note_nudge(&app, &app.me_id());
+            // The line is added when the server sends the nudge back to us (see `nudged`), so each one is counted once.
             crate::shake::shake(&c.win);
             crate::sounds::nudge(Some(app.main.global::<MainState>().get_server().to_string()));
         });
@@ -412,6 +440,8 @@ impl Conv {
         let group = !room.is_direct();
         self.win.set_is_group(group);
         self.win.set_e2ee(room.encrypted);
+        self.win.set_notify_level(room.effective_notify_level().into());
+        self.win.set_muted(room.is_muted(chrono::Utc::now().timestamp_millis()));
         let title = room.title(&me);
         self.win.set_peer_name(title.clone().into());
         if group {
@@ -550,10 +580,17 @@ impl Conv {
     pub fn reload(self: &Rc<Self>, app: &Rc<App>) {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
+        // a chat just opened is read; one that only catches up after a lost connection may be behind other windows
+        let read = self.messages.borrow().is_empty() || crate::attention::in_front(self.win.window());
+        if !read {
+            crate::attention::unread(app, &room);
+        }
         tokio::spawn(async move {
             let r = s.open_room(&room).await;
-            let _ = s.api().mark_read(&room).await;
-            s.note_read(&room);
+            if read {
+                let _ = s.api().mark_read(&room).await;
+                s.note_read(&room);
+            }
             let all = s.messages(&room);
             let err = r.err().map(|e| friendly(&e));
             ui(move |app| {
@@ -606,15 +643,20 @@ impl Conv {
             self.update_typing_line(app);
         }
         self.rebuild(app);
-        if self.win.window().is_visible() {
-            if let Some(s) = app.session() {
-                let room = self.room_id.clone();
-                s.note_read(&room);
-                tokio::spawn(async move {
-                    let _ = s.api().mark_read(&room).await;
-                });
-            }
+        if crate::attention::in_front(self.win.window()) {
+            self.mark_read(app);
+        } else {
+            crate::attention::unread(app, &self.room_id);
         }
+    }
+
+    pub fn mark_read(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        s.note_read(&room);
+        tokio::spawn(async move {
+            let _ = s.api().mark_read(&room).await;
+        });
     }
 
     pub fn message_updated(self: &Rc<Self>, app: &Rc<App>, m: Message) {
@@ -740,7 +782,11 @@ impl Conv {
                 .filter(|_| !deleted)
                 .map(|a| {
                     let kind = kind_of(a);
-                    let pic = if matches!(kind, "image" | "gif" | "sticker") { self.attachment_picture(app, a) } else { None };
+                    let pic = match kind {
+                        "image" | "gif" | "sticker" => self.attachment_picture(app, a),
+                        "video" => self.video_picture(app, a),
+                        _ => None,
+                    };
                     let aspect = match (a.width, a.height) {
                         (Some(w), Some(h)) if w > 0 && h > 0 => w as f32 / h as f32,
                         _ => pic.as_ref().map(|p| p.1).unwrap_or(1.33),
@@ -755,9 +801,10 @@ impl Conv {
                         name: a.filename.clone().unwrap_or_else(|| "file".into()).into(),
                         detail: size_text(a.size).into(),
                         has_picture: pic.is_some(),
+                        no_picture: app.pictures.failed(&format!("att:{key}")),
                         picture: pic.map(|p| p.0).unwrap_or_default(),
                         aspect,
-                        progress: -1.0,
+                        progress: DOWNLOADS.with(|d| d.borrow().get(&key).copied().unwrap_or(-1.0)),
                         key: key.clone().into(),
                         ..Default::default()
                     };
@@ -840,6 +887,13 @@ impl Conv {
         app.pictures.get(&format!("att:{id}"), 900, move || async move { session.download_attachment(&room, &a).await.ok().flatten() })
     }
 
+    fn video_picture(&self, app: &App, a: &CoreAttachment) -> Option<(slint::Image, f32)> {
+        let id = a.id.clone()?;
+        let session = app.session()?;
+        let (room, a) = (self.room_id.clone(), a.clone());
+        app.pictures.video(&format!("att:{id}"), move || async move { crate::media::video_still(&session, &room, &a, 600).await.map(|s| s.0) })
+    }
+
     pub fn refresh_read_line(&self, app: &App) {
         // ✓/✓✓ in the bubbles say it now (Android); the separate "Seen" line is gone
         self.win.set_status_line(SharedString::new());
@@ -890,6 +944,11 @@ impl Conv {
             return;
         }
         if typing {
+            // clients repeat "typing" on every key: one sound when someone starts, and none again until 10 s without typing
+            let before = self.typing_heard.replace(Some(Instant::now()));
+            if before.map(|t| t.elapsed().as_secs() >= 10).unwrap_or(true) {
+                crate::sounds::play(crate::sounds::Kind::Typing);
+            }
             self.typers.borrow_mut().insert(user_id.to_string(), Instant::now());
         } else {
             self.typers.borrow_mut().remove(user_id);
@@ -908,32 +967,18 @@ impl Conv {
         self.win.set_typing_line(line.into());
     }
 
-    /// Adds a nudge line, Ember's rule (NudgeNotes.kt, from the web client): the same person nudging again within a minute
-    /// of their last nudge turns that line into "Name sent a nudge ×N", moved down to now, instead of adding another line.
+    /// Adds a nudge line, Ember's rule (NudgeNotes.kt): someone nudging again within a minute of their last nudge turns
+    /// their line into "Name sent a nudge ×N", moved down to now, also when others nudged in between.
     fn note_nudge(&self, app: &App, from: &str) {
-        const MERGE_MS: i64 = 60_000;
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
-        let now = chrono::Utc::now().timestamp_millis();
-        let mut lines = self.extra_lines.borrow_mut();
-        let mut last = self.last_nudge.borrow_mut();
-        let count = match last.as_ref() {
-            Some((who, at, count, i)) if who == from && now - at < MERGE_MS && *i < lines.len() => {
-                lines.remove(*i);
-                count + 1
-            }
-            _ => 1,
-        };
-        let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
-        lines.push((now, text));
-        *last = Some((from.to_string(), now, count, lines.len() - 1));
-        drop(lines);
-        drop(last);
+        add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis());
         self.rebuild(app);
     }
 
     pub fn nudged(&self, app: &App, from: &str) {
         self.note_nudge(app, from);
-        if app.prefs.borrow().shake_on_nudge {
+        // Our own nudge already shook the window when the button was pressed.
+        if from != app.me_id() && app.prefs.borrow().shake_on_nudge {
             crate::shake::shake(&self.win);
         }
     }
@@ -979,10 +1024,7 @@ impl Conv {
                 let msg = friendly(&e);
                 ui(move |app| {
                     if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                        if c.win.get_draft().is_empty() {
-                            c.win.set_draft(text.into());
-                        }
-                        c.win.set_notice(format!("Not sent: {msg}").into());
+                        c.not_sent(&text, &msg);
                     }
                 });
             } else {
@@ -993,6 +1035,14 @@ impl Conv {
                 });
             }
         });
+    }
+
+    /// An answer typed into a notification that didn't go out: here it is again, to send from the chat.
+    pub fn not_sent(&self, text: &str, why: &str) {
+        if self.win.get_draft().is_empty() {
+            self.win.set_draft(text.into());
+        }
+        self.win.set_notice(format!("Not sent: {why}").into());
     }
 
     fn attach(self: &Rc<Self>, app: &Rc<App>, photos: bool) {
@@ -1038,6 +1088,12 @@ impl Conv {
         self.messages.borrow().iter().find(|m| m.id.as_deref() == Some(id)).cloned()
     }
 
+    /// The six emoji over a message's menu.
+    fn show_quick_reactions(&self, app: &App) {
+        let six: Vec<SharedString> = app.prefs.borrow().quick_reactions().into_iter().map(Into::into).collect();
+        self.win.set_quick_reactions(ModelRc::new(VecModel::from(six)));
+    }
+
     fn message_action(self: &Rc<Self>, app: &Rc<App>, i: usize, action: &str) {
         let Some(id) = self.message_id(i) else { return };
         let Some(s) = app.session() else { return };
@@ -1045,6 +1101,14 @@ impl Conv {
         let body = s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default();
         if let Some(emoji) = action.strip_prefix("react:") {
             let emoji = emoji.to_string();
+            {
+                let mut p = app.prefs.borrow_mut();
+                p.use_emoji(&emoji);
+                p.save();
+            }
+            for c in app.convs.borrow().values() {
+                c.show_quick_reactions(app);
+            }
             tokio::spawn(async move {
                 let _ = s.api().toggle_reaction(&id, &emoji).await;
             });
@@ -1355,7 +1419,7 @@ impl Conv {
         } else if key == "clear" {
             self.messages.borrow_mut().clear();
             self.extra_lines.borrow_mut().clear();
-            *self.last_nudge.borrow_mut() = None;
+            self.nudges.borrow_mut().clear();
             s.with_store(&self.room_id, |st| st.clear());
             self.rebuild(app);
         }
@@ -1510,12 +1574,24 @@ impl Conv {
                     }
                 }
             }
-            "mute" => {
+            // a mute may have run out since the menu was last open
+            "opened" => self.refresh_header(app),
+            "mute:off" | "mute:hour" | "mute:8-hours" | "mute:week" | "mute:ever" => {
                 if let Some(s) = app.session() {
                     let room = self.room_id.clone();
-                    let muted = self.room(app).map(|r| r.is_muted(chrono::Utc::now().timestamp_millis())).unwrap_or(false);
+                    let until = mute_until(&action["mute:".len()..], chrono::Utc::now().timestamp_millis());
                     tokio::spawn(async move {
-                        let _ = s.api().set_room_muted(&room, if muted { None } else { Some(i64::MAX / 2) }).await;
+                        let r = s.api().set_room_muted(&room, until).await;
+                        room_changed(s, room, r.err()).await;
+                    });
+                }
+            }
+            "notify:all" | "notify:mentions" | "notify:none" => {
+                if let Some(s) = app.session() {
+                    let (room, level) = (self.room_id.clone(), action["notify:".len()..].to_string());
+                    tokio::spawn(async move {
+                        let r = s.api().set_room_notify_level(&room, &level).await;
+                        room_changed(s, room, r.err()).await;
                     });
                 }
             }
@@ -1665,12 +1741,80 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
     });
 }
 
+/// The end of a mute for one of the menu's choices, in the server's words (None: not muted).
+fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
+    const HOUR: i64 = 60 * 60_000;
+    match choice {
+        "hour" => Some(now_ms + HOUR),
+        "8-hours" => Some(now_ms + 8 * HOUR),
+        "week" => Some(now_ms + 7 * 24 * HOUR),
+        "ever" => Some(hearth_core::models::MUTED_FOREVER),
+        _ => None,
+    }
+}
+
+/// After changing how a chat reaches me: show the room as the server now has it, or say why it did not work.
+pub async fn room_changed(s: hearth_core::session::Session, room: String, failed: Option<hearth_core::error::Error>) {
+    let _ = s.refresh_rooms().await;
+    if let Some(e) = failed {
+        // hearth-server has no mute or notify routes so far
+        let e = if e.is_not_found() { "This server can't do that yet.".to_string() } else { friendly(&e) };
+        ui(move |app| match app.convs.borrow().get(&room) {
+            Some(c) => c.win.set_notice(e.into()),
+            None => app.alert(&e, ""),
+        });
+    }
+}
+
+thread_local! {
+    /// Files being fetched: attachment id -> how far, 0 to 1 (UI thread).
+    static DOWNLOADS: RefCell<HashMap<String, f32>> = RefCell::default();
+}
+
+fn download_fraction(done: u64, total: Option<u64>, size: i64) -> f32 {
+    match total.filter(|t| *t > 0).unwrap_or(size.max(0) as u64) {
+        0 => 0.0,
+        t => (done as f32 / t as f32).clamp(0.0, 1.0),
+    }
+}
+
+/// Moves the bar on a file's tile; None: the file is here (or failed), no bar.
+fn show_download(room: &str, key: &str, at: Option<f32>) {
+    let (room, key) = (room.to_string(), key.to_string());
+    ui(move |app| {
+        DOWNLOADS.with(|d| match at {
+            Some(f) => d.borrow_mut().insert(key.clone(), f),
+            None => d.borrow_mut().remove(&key),
+        });
+        let Some(c) = app.convs.borrow().get(&room).cloned() else { return };
+        for m in c.model.iter() {
+            for (j, mut a) in m.attachments.iter().enumerate() {
+                if a.key == key.as_str() {
+                    a.progress = at.unwrap_or(-1.0);
+                    m.attachments.set_row_data(j, a);
+                }
+            }
+        }
+    });
+}
+
 pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
     let Some(s) = app.session() else { return };
     let room = room_id.to_string();
     tokio::spawn(async move {
         let name = crate::media::safe_name(a.filename.as_deref().unwrap_or("file"));
-        let Ok(Some(bytes)) = s.download_attachment(&room, &a).await else { return };
+        let key = a.id.clone().unwrap_or_default();
+        show_download(&room, &key, Some(0.0));
+        let mut shown = Instant::now();
+        let r = s.download_attachment_with(&room, &a, |done, total| {
+            if shown.elapsed().as_millis() >= 100 {
+                shown = Instant::now();
+                show_download(&room, &key, Some(download_fraction(done, total, a.size)));
+            }
+        });
+        let r = r.await;
+        show_download(&room, &key, None);
+        let Ok(Some(bytes)) = r else { return };
         let path = if save {
             match crate::files::save(&name, Default::default()).await {
                 Some(f) => f,
@@ -1858,11 +2002,53 @@ fn rich(spans: &[hearth_core::format::Span], heading: bool, people: &[crate::men
 #[cfg(test)]
 mod link_tests {
     #[test]
+    fn a_download_shows_how_far_it_is() {
+        use super::download_fraction as f;
+        assert_eq!(f(50, Some(200), 0), 0.25);
+        assert_eq!(f(50, None, 100), 0.5); // the server did not say: the attachment's own size
+        assert_eq!(f(50, None, 0), 0.0);
+        assert_eq!(f(300, Some(200), 0), 1.0);
+    }
+
+    #[test]
+    fn a_mute_ends_when_its_choice_says() {
+        assert_eq!(super::mute_until("hour", 10), Some(3_600_010));
+        assert_eq!(super::mute_until("8-hours", 0), Some(28_800_000));
+        assert_eq!(super::mute_until("week", 0), Some(604_800_000));
+        assert_eq!(super::mute_until("ever", 10), Some(-1));
+        assert_eq!(super::mute_until("off", 10), None);
+    }
+
+    #[test]
     fn finds_links() {
         let t = "see https://example.com/a?b=1, and (www.test.org) not-a-link.com";
         let l: Vec<&str> = super::find_links(t).iter().map(|(a, b)| &t[*a..*b]).collect();
         assert_eq!(l, vec!["https://example.com/a?b=1", "www.test.org"]);
         assert_eq!(super::blocks_of(t, &[]).len(), 1);
         assert!(super::blocks_of("plain text 2*3*4\n\n- ", &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod nudge_tests {
+    use super::*;
+
+    fn run(seq: &[(&str, i64)]) -> Vec<String> {
+        let (mut lines, mut nudges) = (vec![], HashMap::new());
+        for (who, at) in seq {
+            add_nudge(&mut lines, &mut nudges, who, who, *at);
+        }
+        lines.into_iter().map(|(_, t)| t).collect()
+    }
+
+    #[test]
+    fn back_and_forth_keeps_one_line_each() {
+        assert_eq!(run(&[("B", 0), ("You", 1_000), ("B", 2_000)]), ["You sent a nudge", "B sent a nudge \u{00D7}2"]);
+        assert_eq!(run(&[("B", 0), ("You", 1_000), ("B", 2_000), ("You", 3_000)]), ["B sent a nudge \u{00D7}2", "You sent a nudge \u{00D7}2"]);
+    }
+
+    #[test]
+    fn a_pause_over_a_minute_starts_a_new_line() {
+        assert_eq!(run(&[("B", 0), ("B", 30_000), ("B", 91_000)]), ["B sent a nudge \u{00D7}2", "B sent a nudge"]);
     }
 }
