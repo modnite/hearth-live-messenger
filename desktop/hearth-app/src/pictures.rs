@@ -85,12 +85,17 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Option<Decoded> {
     if let Some((frames, frame_ms)) = animation(bytes, max_side) {
         return Some(Decoded { buffer: frames[0].clone(), frames, frame_ms });
     }
-    let img = image::load_from_memory(bytes).ok()?;
-    let img = if img.width() > max_side || img.height() > max_side {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    // how the camera was held
+    let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let img = image::DynamicImage::from_decoder(dec).ok()?;
+    let mut img = if img.width() > max_side || img.height() > max_side {
         img.thumbnail(max_side, max_side)
     } else {
         img
     };
+    img.apply_orientation(turn);
     Some(Decoded { buffer: to_buffer(&img.to_rgba8()), frames: vec![], frame_ms: 0 })
 }
 

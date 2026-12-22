@@ -496,10 +496,14 @@ impl Options {
                 }
                 let cb = self.busy_then(|_, _| {});
                 let sync = app.backup.sync();
+                let account = app.account.borrow().clone();
                 tokio::spawn(async move {
                     let r = api.change_password(&cur, &a).await;
                     let ok = r.is_ok();
                     cb(r.map(|_| "Password changed.".to_string()).map_err(|e| friendly(&e)));
+                    if let Some(account) = account.filter(|_| ok) {
+                        account.password_changed().await;
+                    }
                     // The backup opens with the account password, so it goes under the new one.
                     if let Some(sync) = sync.filter(|_| ok) {
                         if let Err(e) = sync.password_changed(&a).await {

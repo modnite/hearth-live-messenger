@@ -32,6 +32,8 @@ fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeL
 }
 
 pub struct Conv {
+    /// Run for as long as the chat is open.
+    timers: RefCell<Vec<slint::Timer>>,
     pub win: ConversationWindow,
     pub room_id: String,
     /// what the emoji/sticker/GIF drawer shows
@@ -146,6 +148,7 @@ impl Conv {
         win.set_messages(ModelRc::from(model.clone()));
         win.set_room_id(room_id.into());
         let c = Rc::new(Conv {
+            timers: Default::default(),
             win,
             room_id: room_id.to_string(),
             grid: Default::default(),
@@ -193,7 +196,7 @@ impl Conv {
                 }
             }
         });
-        std::mem::forget(t);
+        c.timers.borrow_mut().push(t);
         let w = Rc::downgrade(&c);
         let t = slint::Timer::default();
         t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
@@ -201,7 +204,7 @@ impl Conv {
                 c.voice_tick();
             }
         });
-        std::mem::forget(t);
+        c.timers.borrow_mut().push(t);
         // animated stickers and GIFs follow this clock
         let w = Rc::downgrade(&c);
         let start = std::time::Instant::now();
@@ -211,7 +214,7 @@ impl Conv {
                 c.win.global::<crate::Anim>().set_clock(start.elapsed().as_millis() as i32);
             }
         });
-        std::mem::forget(t);
+        c.timers.borrow_mut().push(t);
         Ok(c)
     }
 
@@ -1000,6 +1003,10 @@ impl Conv {
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
         add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis());
         self.rebuild(app);
+    }
+
+    pub fn stop_timers(&self) {
+        self.timers.borrow().iter().for_each(|t| t.stop());
     }
 
     pub fn nudged(&self, app: &App, from: &str) {

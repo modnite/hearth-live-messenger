@@ -730,9 +730,22 @@ impl Realtime {
                 }
                 return;
             }
-            tokio::select! {
-                _ = stop.cancelled() => return,
-                _ = tokio::time::sleep(self.inner.options.ping_interval) => {}
+            // In short steps, by the clock on the wall: a step that took far longer means the computer slept, and the server or a
+            // router has most likely dropped the connection meanwhile. Waiting for silence would take over a minute.
+            let mut left = self.inner.options.ping_interval;
+            while !left.is_zero() {
+                let step = left.min(SLEEP_CHECK);
+                let before = std::time::SystemTime::now();
+                tokio::select! {
+                    _ = stop.cancelled() => return,
+                    _ = tokio::time::sleep(step) => {}
+                }
+                if slept(before, std::time::SystemTime::now(), step) {
+                    log::info!("the computer slept: connecting again");
+                    failed.cancel();
+                    return;
+                }
+                left -= step;
             }
         }
     }
@@ -806,8 +819,24 @@ impl Realtime {
     }
 }
 
+const SLEEP_CHECK: Duration = Duration::from_secs(5);
+
+/// Whether the computer slept during a pause of `step`.
+fn slept(before: std::time::SystemTime, after: std::time::SystemTime, step: Duration) -> bool {
+    after.duration_since(before).is_ok_and(|d| d > step + Duration::from_secs(30))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_pause_means_the_computer_slept() {
+        let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let step = Duration::from_secs(5);
+        assert!(!slept(t, t + step, step) && !slept(t, t + Duration::from_secs(20), step));
+        assert!(slept(t, t + Duration::from_secs(600), step));
+        assert!(!slept(t, t - Duration::from_secs(600), step), "the clock was set back");
+    }
+
     use super::*;
     use crate::models::tests::{message_json, room_json, USER_JSON};
 

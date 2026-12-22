@@ -88,7 +88,9 @@ pub struct App {
     events_gen: Cell<u64>,
     new_group_ids: RefCell<Vec<String>>,
     /// Who is typing in each chat, for the Chats list ("typing…").
-    list_typing: RefCell<HashMap<String, HashSet<String>>>,
+    list_typing: RefCell<HashMap<String, HashMap<String, std::time::Instant>>>,
+    /// Automatic sign-ins that found no server, since the last one that did.
+    auto_tries: Cell<usize>,
     /// Automatic Away: the computer's keyboard and mouse, what the server was last told, and the timer that asks.
     idle_watch: RefCell<Option<crate::idle::IdleWatch>>,
     idle_sent: Cell<Option<bool>>,
@@ -124,6 +126,7 @@ pub fn run() -> anyhow::Result<()> {
         events_gen: Cell::new(0),
         new_group_ids: RefCell::new(vec![]),
         list_typing: RefCell::new(HashMap::new()),
+        auto_tries: Cell::new(0),
         idle_watch: RefCell::new(None),
         idle_sent: Cell::new(None),
         backup: Default::default(),
@@ -449,10 +452,55 @@ impl App {
                     app.sign_in_failed("Sign in again, please.".into())
                 }),
                 AutoSignInStatus::Failed => {
+                    use hearth_core::error::Error;
+                    let unreachable = match &r.error {
+                        Some(Error::Http(_) | Error::Timeout(_)) => true,
+                        Some(e) => e.api().is_some_and(|a| a.status >= 500),
+                        None => false,
+                    };
                     let msg = r.error.map(|e| friendly(&e)).unwrap_or_else(|| "The server did not answer.".into());
-                    ui(move |app| app.sign_in_failed(msg))
+                    ui(move |app| {
+                        app.sign_in_failed(msg);
+                        if unreachable {
+                            app.auto_sign_in_later(server);
+                        }
+                    })
                 }
             }
+        });
+    }
+
+    /// Hearth started before the network did, or the server is away: looks for it now and then and signs in once it answers,
+    /// unless the person has begun to sign in themselves.
+    fn auto_sign_in_later(self: &Rc<Self>, server: String) {
+        let n = self.auto_tries.get();
+        self.auto_tries.set(n + 1);
+        let wait = AUTO_RETRY[n.min(AUTO_RETRY.len() - 1)];
+        let weak = Rc::downgrade(self);
+        let left_alone = |app: &App| {
+            let s = app.main.global::<MainState>();
+            !s.get_signed_in() && !s.get_signing_in() && s.get_password() == REMEMBERED
+        };
+        slint::Timer::single_shot(std::time::Duration::from_secs(wait), move || {
+            let Some(app) = weak.upgrade().filter(|app| left_alone(app)) else { return };
+            drop(app);
+            tokio::spawn(async move {
+                let there = match hearth_core::api::ApiClient::new(&server) {
+                    Ok(api) => api.server_info().await.is_ok(),
+                    Err(_) => false,
+                };
+                ui(move |app| {
+                    if !left_alone(app) {
+                        return;
+                    }
+                    if there {
+                        app.main.global::<MainState>().set_sign_in_error(SharedString::new());
+                        app.auto_sign_in(server);
+                    } else {
+                        app.auto_sign_in_later(server);
+                    }
+                })
+            });
         });
     }
 
@@ -531,6 +579,7 @@ impl App {
         let s = self.main.global::<MainState>();
         let status = chosen.then(|| s.get_sign_in_as().to_string());
         *self.news.borrow_mut() = Default::default();
+        self.auto_tries.set(0);
         *self.account.borrow_mut() = Some(account.clone());
         s.set_signing_in(false);
         crate::sounds::fetch_nudge(Some(s.get_server().to_string()));
@@ -623,6 +672,7 @@ impl App {
             c.leave_now();
         }
         for (_, c) in self.convs.borrow_mut().drain() {
+            c.stop_timers();
             let _ = c.win.hide();
         }
         if let Some(o) = self.options.borrow_mut().take() {
@@ -830,7 +880,18 @@ impl App {
                 if user_id != self.me_id() {
                     let mut t = self.list_typing.borrow_mut();
                     let set = t.entry(room_id.clone()).or_default();
-                    if typing { set.insert(user_id.clone()); } else { set.remove(&user_id); }
+                    if typing {
+                        set.insert(user_id.clone(), std::time::Instant::now());
+                        // the "stopped typing" can get lost
+                        slint::Timer::single_shot(TYPING_FADES, || {
+                            ui(|app| {
+                                app.list_typing.borrow_mut().values_mut().for_each(|t| t.retain(|_, at| at.elapsed() < TYPING_FADES));
+                                app.schedule_rebuild();
+                            })
+                        });
+                    } else {
+                        set.remove(&user_id);
+                    }
                 }
                 self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
@@ -1337,7 +1398,7 @@ impl App {
         for r in matching.iter().filter(|r| r.archived == show_archived) {
             let id = r.id.clone().unwrap_or_default();
             let group = !r.is_direct();
-            let typers: Vec<String> = typing.get(&id).map(|t| t.iter().filter(|u| **u != me).cloned().collect()).unwrap_or_default();
+            let typers: Vec<String> = typing.get(&id).map(|t| t.keys().filter(|u| **u != me).cloned().collect()).unwrap_or_default();
             let live = calls.iter().any(|c| c.room_id.as_deref() == Some(id.as_str()) && c.participants.as_ref().map(|p| !p.is_empty()).unwrap_or(false));
             let (preview, kind) = self.preview_of(&session, r, &me, &typers, live);
             let (name, status, letter_of, fill, pic) = if group {
@@ -1547,6 +1608,7 @@ impl App {
             if let Some(s) = self.session() {
                 s.close_room(room_id);
             }
+            c.stop_timers();
             drop(c);
         }
     }
@@ -1972,6 +2034,11 @@ pub fn friendly(e: &hearth_core::error::Error) -> String {
 
 /// What the password box holds while a remembered password stands in for the real one: eight invisible characters,
 /// so the box shows eight dots.
+/// Someone who stops without a word is shown as typing this long.
+const TYPING_FADES: std::time::Duration = std::time::Duration::from_secs(6);
+/// Seconds between looks for the server after an automatic sign-in that did not reach it.
+const AUTO_RETRY: [u64; 5] = [3, 5, 10, 20, 30];
+
 const REMEMBERED: &str = "\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}";
 
 /// "Hearth 1.2.4 · calls, backups, two-step on", as Ember shows under the server field.
