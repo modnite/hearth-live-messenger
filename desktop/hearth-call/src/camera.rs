@@ -26,14 +26,56 @@ pub struct Camera {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Keeps Media Foundation and COM running for as long as the app does. nokhwa shuts both down
+/// when a camera closes, before it lets go of that camera, and starts them again for the next
+/// call. Holding our own reference means its shutdown never really happens.
+#[cfg(windows)]
+fn keep_media_foundation() {
+    #[link(name = "mfplat", kind = "raw-dylib")]
+    extern "system" {
+        fn MFStartup(version: u32, flags: u32) -> i32;
+    }
+    #[link(name = "ole32", kind = "raw-dylib")]
+    extern "system" {
+        fn CoIncrementMTAUsage(cookie: *mut *mut std::ffi::c_void) -> i32;
+    }
+    const MF_VERSION: u32 = 0x0002_0070;
+    const MFSTARTUP_NOSOCKET: u32 = 1;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut cookie = std::ptr::null_mut();
+        // SAFETY: plain calls with a valid out pointer; both references are kept until exit.
+        let (com, mf) = unsafe { (CoIncrementMTAUsage(&mut cookie), MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)) };
+        if com < 0 || mf < 0 {
+            log::warn!("camera: Media Foundation did not start (COM {com:#x}, MF {mf:#x})");
+        }
+    });
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn keep_media_foundation() {}
+
 impl Camera {
-    #[cfg(target_os = "linux")]
+    /// The cameras, looked up on a thread of their own. On Windows the lookup runs Media
+    /// Foundation and driver code that may handle window messages while it waits, which must
+    /// not happen on the UI thread in the middle of opening a call.
     pub fn list() -> Vec<MediaDevice> {
+        std::thread::Builder::new()
+            .name("hearth-camera-list".into())
+            .spawn(Self::list_here)
+            .ok()
+            .and_then(|t| t.join().ok())
+            .unwrap_or_default()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn list_here() -> Vec<MediaDevice> {
         crate::v4l2::list()
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn list() -> Vec<MediaDevice> {
+    fn list_here() -> Vec<MediaDevice> {
+        keep_media_foundation();
         match nokhwa::query(ApiBackend::Auto) {
             Ok(list) => list
                 .into_iter()
@@ -73,6 +115,7 @@ impl Camera {
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
+                keep_media_foundation();
                 // Open with the camera's default, then pick a smooth format ourselves: nokhwa's
                 // "Closest" needs an exact 1280x720 MJPEG mode and otherwise fell back to the
                 // highest frame rate (often 1080p MJPEG at 60 fps: far too heavy to decode and
