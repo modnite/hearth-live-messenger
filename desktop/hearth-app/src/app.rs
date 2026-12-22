@@ -853,7 +853,8 @@ impl App {
         if let Some(conv) = self.convs.borrow().get(&room).cloned() {
             conv.call_changed(self);
         }
-        if let Some(ctl) = self.call.borrow().clone() {
+        let call = self.call.borrow().clone();
+        if let Some(ctl) = call {
             ctl.server_state(self, &c);
         }
         self.schedule_rebuild();
