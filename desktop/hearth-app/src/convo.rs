@@ -580,10 +580,17 @@ impl Conv {
     pub fn reload(self: &Rc<Self>, app: &Rc<App>) {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
+        // a chat just opened is read; one that only catches up after a lost connection may be behind other windows
+        let read = self.messages.borrow().is_empty() || crate::attention::in_front(self.win.window());
+        if !read {
+            crate::attention::unread(app, &room);
+        }
         tokio::spawn(async move {
             let r = s.open_room(&room).await;
-            let _ = s.api().mark_read(&room).await;
-            s.note_read(&room);
+            if read {
+                let _ = s.api().mark_read(&room).await;
+                s.note_read(&room);
+            }
             let all = s.messages(&room);
             let err = r.err().map(|e| friendly(&e));
             ui(move |app| {
@@ -636,15 +643,20 @@ impl Conv {
             self.update_typing_line(app);
         }
         self.rebuild(app);
-        if self.win.window().is_visible() {
-            if let Some(s) = app.session() {
-                let room = self.room_id.clone();
-                s.note_read(&room);
-                tokio::spawn(async move {
-                    let _ = s.api().mark_read(&room).await;
-                });
-            }
+        if crate::attention::in_front(self.win.window()) {
+            self.mark_read(app);
+        } else {
+            crate::attention::unread(app, &self.room_id);
         }
+    }
+
+    pub fn mark_read(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        s.note_read(&room);
+        tokio::spawn(async move {
+            let _ = s.api().mark_read(&room).await;
+        });
     }
 
     pub fn message_updated(self: &Rc<Self>, app: &Rc<App>, m: Message) {

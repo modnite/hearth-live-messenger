@@ -3,6 +3,7 @@
 use hearth_ui::*;
 
 mod app;
+mod attention;
 mod backup;
 mod calls;
 mod clipboard;

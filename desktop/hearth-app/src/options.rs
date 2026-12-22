@@ -194,6 +194,7 @@ impl Options {
             "Notifications and sounds" => {
                 let mut items = vec![
                     switch("notify", "Show a notification when a message arrives", p.notify),
+                    switch("taskbar", "Light up the taskbar button when a message arrives", p.taskbar),
                     switch("chat-sounds", "Sounds in chats", p.chat_sounds),
                     switch("sounds", "Notification sound and ringtone", p.sounds),
                 ];
@@ -286,6 +287,7 @@ impl Options {
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
                 "notify-text" => p.notify_text = v,
+                "taskbar" => p.taskbar = v,
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
                 "update-notify" => p.update_notify = v,
