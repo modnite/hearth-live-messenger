@@ -59,7 +59,7 @@ pub enum Kind {
 }
 
 /// `token` lets a window come to the front on Wayland (see front.rs).
-fn act(room_id: String, click: Click, token: Option<String>) {
+pub(crate) fn act(room_id: String, click: Click, token: Option<String>) {
     crate::app::ui(move |app| {
         crate::front::give_token(token);
         match click {
@@ -118,13 +118,17 @@ pub fn update(version: &str) {
 }
 
 pub fn message(room_id: &str, who: &str, body: &str) {
+    #[cfg(windows)]
+    if crate::win_toast::message(room_id, who, &body.chars().take(160).collect::<String>()) {
+        return;
+    }
     raise_toast(Kind::Message, room_id, who, body);
 }
 
 /// Stays up, with Answer and Decline, until `call_over`.
 pub fn call(room_id: &str, who: &str) {
     #[cfg(windows)]
-    if crate::ring_toast::show(room_id, who) {
+    if crate::win_toast::show(room_id, who) {
         return;
     }
     raise_toast(Kind::Call, room_id, who, "is calling you");
@@ -143,19 +147,23 @@ fn raise_toast(kind: Kind, room_id: &str, who: &str, body: &str) {
 /// The ring is over (answered, declined, stopped): its toast goes away.
 pub fn call_over(_room_id: &str) {
     #[cfg(windows)]
-    crate::ring_toast::hide(_room_id);
+    crate::win_toast::hide(_room_id);
     #[cfg(target_os = "linux")]
     linux::send(linux::Cmd::Close { kind: Kind::Call, room: _room_id.to_string() });
 }
 
-/// The chat was opened or read: its message toast goes away. (On Windows it stays in the notification centre.)
+/// The chat was opened or read: its message toast goes away.
 pub fn clear(_room_id: &str) {
+    #[cfg(windows)]
+    crate::win_toast::clear(_room_id);
     #[cfg(target_os = "linux")]
     linux::send(linux::Cmd::Close { kind: Kind::Message, room: _room_id.to_string() });
 }
 
 /// Signed out or closing: nothing is left behind that a click could no longer answer.
 pub fn clear_all() {
+    #[cfg(windows)]
+    crate::win_toast::clear_all();
     #[cfg(target_os = "linux")]
     {
         let (tx, rx) = std::sync::mpsc::channel();

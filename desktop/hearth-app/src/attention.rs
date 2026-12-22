@@ -82,7 +82,17 @@ pub fn wants_notification(app: &App, room_id: &str) -> bool {
 
 /// I read this chat somewhere.
 pub fn read(app: &Rc<App>, room_id: &str) {
-    if LIT.with(|l| l.borrow_mut().list.remove(room_id)) {
+    let (list, chat) = LIT.with(|l| {
+        let mut l = l.borrow_mut();
+        l.unread.remove(room_id);
+        (l.list.remove(room_id), l.chats.remove(room_id))
+    });
+    if chat {
+        if let Some(c) = app.convs.borrow().get(room_id) {
+            light(c.win.window(), false);
+        }
+    }
+    if list || chat {
         check(app);
     }
 }
