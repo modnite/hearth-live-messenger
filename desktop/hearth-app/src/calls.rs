@@ -632,6 +632,26 @@ pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
     crate::sounds::ring(true);
 }
 
+/// The call ringing in this chat, still waiting for Answer or Decline.
+fn ringing(app: &Rc<App>, room_id: &str) -> Option<Rc<CallCtl>> {
+    app.call.borrow().clone().filter(|c| c.room_id == room_id && c.win.get_ringing_in() && !c.joined())
+}
+
+/// The call notification's Answer: as on the call window, which comes forward.
+pub fn answer_ring(app: &Rc<App>, room_id: &str) {
+    if let Some(c) = ringing(app, room_id) {
+        c.answer(app);
+        crate::front::raise(&c.win);
+    }
+}
+
+/// The call notification's Decline.
+pub fn decline_ring(app: &Rc<App>, room_id: &str) {
+    if let Some(c) = ringing(app, room_id) {
+        c.decline(app);
+    }
+}
+
 pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
     let c = app.call.borrow().clone();
     if let Some(c) = c.filter(|c| c.room_id == room_id) {
