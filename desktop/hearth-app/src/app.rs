@@ -1119,14 +1119,14 @@ impl App {
                 }
                 for u in d.outgoing.iter().filter(|u| matches(u.name())) {
                     rows.push(ListRow {
-                        kind: "contact".into(),
+                        kind: "sent".into(),
                         id: u.id.clone().unwrap_or_default().into(),
                         name: u.name().into(),
                         message: "Request sent".into(),
                         status: "offline".into(),
                         ..Default::default()
                     });
-                    refs.push(RowRef::Empty);
+                    refs.push(RowRef::Request(u.id.clone().unwrap_or_default()));
                 }
             }
         }
@@ -1394,7 +1394,8 @@ impl App {
                     ui(|app| app.reload_everything());
                 });
             }
-            (RowRef::Request(id), "ignore") => {
+            // taking back a request I sent is the same call as ignoring one
+            (RowRef::Request(id), "ignore" | "cancel") => {
                 tokio::spawn(async move {
                     let _ = session.api().remove_contact(&id).await;
                     ui(|app| app.reload_everything());
