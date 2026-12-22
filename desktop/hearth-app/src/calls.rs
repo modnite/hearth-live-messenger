@@ -36,6 +36,7 @@ impl CallCtl {
     }
 
     fn new(app: &Rc<App>, room_id: &str) -> anyhow::Result<Rc<CallCtl>> {
+        step("opening the call window");
         let win = CallWindow::new()?;
         let title = app
             .session()
@@ -55,6 +56,11 @@ impl CallCtl {
             win.set_qualities(ModelRc::from(Rc::new(VecModel::from(rows))));
             win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
             win.set_quality_label(q.label().into());
+            win.set_mirror_me(p.mirror_me);
+            win.set_backdrop(BACKGROUNDS.iter().position(|b| *b == p.call_background).unwrap_or(0) as i32);
+            win.set_colours(colours());
+            win.set_colour_index(p.call_colour.clamp(0, COLOURS.len() as i32 - 1));
+            engine.set_background(background(&p));
         }
         let ctl = Rc::new(CallCtl {
             win,
@@ -75,7 +81,9 @@ impl CallCtl {
         });
         ctl.wire(app);
         ctl.listen();
+        step("listing devices");
         ctl.fill_devices(app);
+        step("showing the call window");
         // pictures ~30 times a second, the clock and the 10 s state report once a second
         let w = Rc::downgrade(&ctl);
         let frames = slint::Timer::default();
@@ -97,6 +105,7 @@ impl CallCtl {
         app.apply_look();
         ctl.win.show()?;
         crate::front::raise(ctl.win.window());
+        step("call window shown");
         Ok(ctl)
     }
 
@@ -143,6 +152,19 @@ impl CallCtl {
             c.win.set_quality_label(q.label().into());
             let mut p = app.prefs.borrow_mut();
             p.share_quality = q.key().into();
+            p.save();
+        });
+        on!(on_set_mirror, |c, app, on| {
+            let _ = &c;
+            let mut p = app.prefs.borrow_mut();
+            p.mirror_me = on;
+            p.save();
+        });
+        on!(on_pick_background, |c, app, kind, colour| {
+            let mut p = app.prefs.borrow_mut();
+            p.call_background = BACKGROUNDS[(kind.max(0) as usize).min(BACKGROUNDS.len() - 1)].into();
+            p.call_colour = colour;
+            c.engine.set_background(background(&p));
             p.save();
         });
         on!(on_toggle_full, |c, app| {
@@ -304,8 +326,6 @@ impl CallCtl {
                 }
             })
             .collect();
-        // Fit / Fill shows once someone else's camera or a shared screen is on, as on Android
-        self.win.set_show_fit(parts.iter().any(|p| !p.is_local && p.has_video));
         drop(parts);
         // A screen share that just started is shown large, like on Android (a tile picked by hand
         // stays picked until then).
@@ -349,7 +369,7 @@ impl CallCtl {
             let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
             // I see myself like in a mirror, as on Android. Only here: the others get the
             // camera's picture as it is, so writing stays readable for them.
-            if t.is_local && !t.is_screen {
+            if t.is_local && !t.is_screen && self.win.get_mirror_me() {
                 mirror(buf.make_mut_slice(), pic.width);
             }
             t.video = slint::Image::from_rgba8(buf);
@@ -404,8 +424,10 @@ impl CallCtl {
     /// shown as picked is the one actually in use (a saved device that is gone falls back to
     /// the default, and the saved choice is cleared).
     fn fill_devices(&self, app: &App) {
-        let mut p = app.prefs.borrow_mut();
+        // Ask for the devices before borrowing the settings: on Windows the camera list can handle window messages
+        // while it waits, and a message that reads the settings would then panic.
         let (mics, speakers, cams) = (self.engine.microphones(), self.engine.speakers(), CallEngine::cameras());
+        let mut p = app.prefs.borrow_mut();
         let with_default = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> {
             let mut names = vec![SharedString::from("System default")];
             names.extend(v.iter().map(|d| SharedString::from(d.name.as_str())));
@@ -441,19 +463,26 @@ impl CallCtl {
     }
 
     fn pick_device(&self, app: &App, kind: &str, i: usize) {
+        // the devices first, then the settings (see fill_devices)
+        let picked = match kind {
+            "mic" if i > 0 => self.engine.microphones().get(i - 1).map(|d| d.id.clone()),
+            "speaker" if i > 0 => self.engine.speakers().get(i - 1).map(|d| d.id.clone()),
+            "mic" | "speaker" => None,
+            _ => CallEngine::cameras().get(i).map(|d| d.id.clone()),
+        };
         let mut p = app.prefs.borrow_mut();
         match kind {
             "mic" => {
-                p.mic = if i == 0 { None } else { self.engine.microphones().get(i - 1).map(|d| d.id.clone()) };
+                p.mic = picked;
                 self.win.set_mic_index(if p.mic.is_some() { i as i32 } else { 0 });
             }
             "speaker" => {
-                p.speaker = if i == 0 { None } else { self.engine.speakers().get(i - 1).map(|d| d.id.clone()) };
+                p.speaker = picked;
                 self.win.set_speaker_index(if p.speaker.is_some() { i as i32 } else { 0 });
             }
             _ => {
-                if let Some(d) = CallEngine::cameras().get(i) {
-                    p.camera = Some(d.id.clone());
+                if picked.is_some() {
+                    p.camera = picked;
                     self.win.set_camera_index(i as i32);
                 }
             }
@@ -481,10 +510,12 @@ impl CallCtl {
             let r = async {
                 // asked for each time: the chat's key may have arrived or changed since
                 let key = s.call_key(&room).map_err(|e| (e.to_string(), false))?;
+                step("asking for a call token");
                 let t = s.call_token(&room).await.map_err(|e| {
                     let refused = matches!(&e, hearth_core::error::Error::Api(a) if matches!(a.status, 403 | 404));
                     (friendly(&e), refused)
                 })?;
+                step("joining the media room");
                 engine.join(&t.url.unwrap_or_default(), &t.token.unwrap_or_default(), mic, cam, key.as_deref()).await.map_err(|e| (e, false))
             }
             .await;
@@ -587,8 +618,14 @@ impl CallCtl {
     }
 }
 
+/// Notes a step of joining a call in hearth.log (written at once), so a crash or freeze shows how far it got.
+pub fn step(what: &str) {
+    log::info!(target: "hearth_call", "step: {what}");
+}
+
 /// The Call button: join the call going on in this chat, or start one.
 pub fn start(app: &Rc<App>, room_id: &str) {
+    step("Call clicked");
     // it rings here: Call answers it
     if crate::ring::rings(app, room_id) {
         crate::ring::answer(app, room_id);
@@ -668,6 +705,23 @@ pub fn accept(app: &Rc<App>, room_id: &str) {
 /// How long to wait before trying to join again: short at first, never more than ten seconds.
 fn retry_wait(failures: u32) -> Duration {
     Duration::from_secs((1u64 << failures.min(4)).min(10))
+}
+
+/// The background choices in the call settings, in order, as they are kept in the prefs.
+const BACKGROUNDS: [&str; 3] = ["off", "blur", "remove"];
+/// What can stand behind me instead of the room.
+const COLOURS: [[u8; 3]; 6] = [[0x2f, 0x6f, 0x94], [0x3d, 0x5a, 0x4a], [0x6a, 0x4f, 0x73], [0x8a, 0x5a, 0x3c], [0x39, 0x43, 0x4d], [0xe6, 0xea, 0xed]];
+
+pub fn colours() -> ModelRc<slint::Color> {
+    ModelRc::new(VecModel::from(COLOURS.map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b)).to_vec()))
+}
+
+fn background(p: &crate::prefs::Prefs) -> hearth_call::Background {
+    match p.call_background.as_str() {
+        "blur" => hearth_call::Background::Blur,
+        "remove" => hearth_call::Background::Colour(COLOURS[(p.call_colour.max(0) as usize).min(COLOURS.len() - 1)]),
+        _ => hearth_call::Background::Off,
+    }
 }
 
 /// Swaps left and right, row by row.

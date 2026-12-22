@@ -248,9 +248,9 @@ fun HearthCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
 
 /** .sw: the Hearth switch. */
 @Composable
-fun HearthSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
+fun HearthSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, offColour: Color = H.SwitchOff) {
     Box(
-        modifier.size(38.dp, 22.dp).clip(RoundedCornerShape(11.dp)).background(if (on) H.Accent else H.SwitchOff)
+        modifier.size(38.dp, 22.dp).clip(RoundedCornerShape(11.dp)).background(if (on) H.Accent else offColour)
             .then(if (onChange != null) Modifier.clickable { onChange(!on) } else Modifier),
     ) {
         Box(Modifier.offset(x = if (on) 18.dp else 2.dp, y = 2.dp).size(18.dp).clip(RoundedCornerShape(9.dp)).background(H.Knob))

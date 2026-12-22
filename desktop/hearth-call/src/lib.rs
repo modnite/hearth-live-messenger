@@ -15,8 +15,10 @@
 //!   fresh token and joins again); the call ends only when the person leaves or it is ended.
 
 mod audio;
+mod background;
 mod camera;
 mod model;
+mod person;
 mod screen;
 
 pub use screen::ShareQuality;
@@ -44,6 +46,8 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 use audio::CallAudio;
+pub use background::Background;
+use background::BackgroundFilter;
 use camera::Camera;
 use livekit::webrtc::audio_source::RtcAudioSource;
 use model::user_of;
@@ -133,6 +137,9 @@ struct Inner {
     events: broadcast::Sender<CallEvent>,
     state: Mutex<State>,
     pictures: Mutex<HashMap<String, Picture>>,
+    /// What happens to the room behind me, and the filter doing it (kept only while it is wanted).
+    background: Mutex<Background>,
+    filter: Mutex<Option<BackgroundFilter>>,
     rt: tokio::runtime::Handle,
 }
 
@@ -151,6 +158,8 @@ impl CallEngine {
                 events,
                 state: Mutex::new(State { mic_on: true, cam_on: true, ..Default::default() }),
                 pictures: Mutex::new(HashMap::new()),
+                background: Mutex::new(Background::Off),
+                filter: Mutex::new(None),
                 rt: tokio::runtime::Handle::current(),
             }),
         }
@@ -598,7 +607,25 @@ impl CallEngine {
         }
     }
 
-    fn on_camera_picture(&self, picture: Picture) {
+    /// Blurs or removes the room behind me, for everyone in the call. At once, also mid-call.
+    pub fn set_background(&self, what: Background) {
+        *self.inner.background.lock() = what;
+    }
+
+    /// Runs on the camera's own thread, so a slow computer sends fewer pictures and nothing else waits.
+    fn change_background(&self, picture: &mut Picture) {
+        let what = *self.inner.background.lock();
+        let mut filter = self.inner.filter.lock();
+        if what == Background::Off {
+            *filter = None;
+            return;
+        }
+        let (w, h) = (picture.width as usize, picture.height as usize);
+        filter.get_or_insert_with(BackgroundFilter::new).apply(Arc::make_mut(&mut picture.rgba).as_mut_slice(), w, h, what);
+    }
+
+    fn on_camera_picture(&self, mut picture: Picture) {
+        self.change_background(&mut picture);
         let (source, publish) = {
             let mut s = self.inner.state.lock();
             if !s.cam_on {

@@ -231,9 +231,55 @@ class LensCapturer(private val context: Context, initial: Lens) : VideoCapturer 
         // top and bottom when it is turned by 90 or 270.
         val flip = lens.front && context.ember.prefs.flipFrontCamera.value
         val buffer = turnTexture(source, undo, flip, rotation % 180 != 0) ?: source.also { it.retain() }
-        val turned = VideoFrame(buffer, rotation, frame.timestampNs)
+        val turned = VideoFrame(newBackground(buffer, rotation), rotation, frame.timestampNs)
         observer?.onFrameCaptured(turned)
         turned.release()
+    }
+
+    private var filter: BackgroundFilter? = null
+    private var filterBroken = false
+    private var planes = Array(3) { ByteArray(0) }
+
+    /**
+     * The picture with the room blurred or removed, or as it is when that is off. Runs on the thread the camera hands pictures over on, which waits
+     * for it: a slow phone sends fewer pictures. Takes over [buffer].
+     */
+    private fun newBackground(buffer: VideoFrame.Buffer, rotation: Int): VideoFrame.Buffer {
+        val prefs = context.ember.prefs
+        val what = prefs.callBackground.value
+        if (what == CallBackground.Off) { filter?.close(); filter = null; return buffer }
+        if (filterBroken) return buffer
+        return runCatching {
+            val f = filter ?: BackgroundFilter(LitePersonFinder(context)).also { filter = it }
+            val from = buffer.toI420() ?: return buffer
+            val w = from.width
+            val h = from.height
+            val cw = (w + 1) / 2
+            val ch = (h + 1) / 2
+            if (planes[0].size != w * h || planes[1].size != cw * ch) planes = arrayOf(ByteArray(w * h), ByteArray(cw * ch), ByteArray(cw * ch))
+            val (y, u, v) = planes
+            try {
+                read(from.dataY, from.strideY, w, h, y); read(from.dataU, from.strideU, cw, ch, u); read(from.dataV, from.strideV, cw, ch, v)
+            } finally { from.release() }
+            f.apply(y, u, v, w, h, rotation, what, CallBackground.Colours[prefs.callColour.value])
+            val to = livekit.org.webrtc.JavaI420Buffer.allocate(w, h)
+            write(y, w, h, to.dataY, to.strideY); write(u, cw, ch, to.dataU, to.strideU); write(v, cw, ch, to.dataV, to.strideV)
+            buffer.release()
+            to
+        }.getOrElse {
+            // The call matters more than the background; what is chosen stays chosen for the next call.
+            Log.w("LensCapturer", "background failed", it)
+            filterBroken = true
+            buffer
+        }
+    }
+
+    private fun read(from: java.nio.ByteBuffer, stride: Int, w: Int, h: Int, to: ByteArray) {
+        for (row in 0 until h) { from.position(row * stride); from.get(to, row * w, w) }
+    }
+
+    private fun write(from: ByteArray, w: Int, h: Int, to: java.nio.ByteBuffer, stride: Int) {
+        for (row in 0 until h) { to.position(row * stride); to.put(from, row * w, w) }
     }
 
     private val applyTransform by lazy {
@@ -284,6 +330,8 @@ class LensCapturer(private val context: Context, initial: Lens) : VideoCapturer 
         t?.quitSafely()
         thread = null
         handler = null
+        // The helper has stopped handing over pictures, so nothing uses the filter any more.
+        filter?.close(); filter = null
         observer?.onCapturerStopped()
     }
 
