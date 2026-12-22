@@ -89,6 +89,8 @@ impl CallCtl {
         ctl.timers.borrow_mut().extend([frames, clock]);
         *app.call.borrow_mut() = Some(ctl.clone());
         app.apply_look();
+        #[cfg(target_os = "linux")]
+        crate::front::watch(ctl.win.window());
         ctl.win.show()?;
         Ok(ctl)
     }
@@ -588,7 +590,7 @@ pub fn start(app: &Rc<App>, room_id: &str) {
     let current = app.call.borrow().clone();
     if let Some(c) = current {
         if c.room_id == room_id {
-            crate::front::raise(c.win.window());
+            crate::front::raise(&c.win);
             return;
         }
         // one call at a time: leave the other one first
@@ -637,6 +639,26 @@ pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
     ctl.win.set_state_line("Ringing".into());
     crate::notify::call(room_id, from);
     crate::sounds::ring(true);
+}
+
+/// The call ringing in this chat, still waiting for Answer or Decline.
+fn ringing(app: &Rc<App>, room_id: &str) -> Option<Rc<CallCtl>> {
+    app.call.borrow().clone().filter(|c| c.room_id == room_id && c.win.get_ringing_in() && !c.joined())
+}
+
+/// The call notification's Answer: as on the call window, which comes forward.
+pub fn answer_ring(app: &Rc<App>, room_id: &str) {
+    if let Some(c) = ringing(app, room_id) {
+        c.answer(app);
+        crate::front::raise(&c.win);
+    }
+}
+
+/// The call notification's Decline.
+pub fn decline_ring(app: &Rc<App>, room_id: &str) {
+    if let Some(c) = ringing(app, room_id) {
+        c.decline(app);
+    }
 }
 
 pub fn ring_stopped(app: &Rc<App>, room_id: &str) {

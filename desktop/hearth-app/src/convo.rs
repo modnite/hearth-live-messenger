@@ -177,8 +177,7 @@ impl Conv {
         c.wire(app);
         c.refresh_header(app);
         c.call_changed(app);
-        c.win.show()?;
-        crate::front::raise(c.win.window());
+        crate::front::raise(&c.win);
         c.reload(app);
         // the typing line fades by itself
         let w = Rc::downgrade(&c);
@@ -1006,10 +1005,7 @@ impl Conv {
                 let msg = friendly(&e);
                 ui(move |app| {
                     if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                        if c.win.get_draft().is_empty() {
-                            c.win.set_draft(text.into());
-                        }
-                        c.win.set_notice(format!("Not sent: {msg}").into());
+                        c.not_sent(&text, &msg);
                     }
                 });
             } else {
@@ -1020,6 +1016,14 @@ impl Conv {
                 });
             }
         });
+    }
+
+    /// An answer typed into a notification that didn't go out: here it is again, to send from the chat.
+    pub fn not_sent(&self, text: &str, why: &str) {
+        if self.win.get_draft().is_empty() {
+            self.win.set_draft(text.into());
+        }
+        self.win.set_notice(format!("Not sent: {why}").into());
     }
 
     fn attach(self: &Rc<Self>, app: &Rc<App>, photos: bool) {

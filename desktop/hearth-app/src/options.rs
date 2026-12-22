@@ -49,7 +49,7 @@ pub fn open(app: &Rc<App>, page: &str) {
     if let Some(o) = app.options.borrow().clone() {
         o.win.set_page(idx);
         o.show_page(app);
-        crate::front::raise(o.win.window());
+        crate::front::raise(&o.win);
         return;
     }
     let Ok(win) = OptionsWindow::new() else { return };
@@ -116,7 +116,7 @@ pub fn open(app: &Rc<App>, page: &str) {
     *app.options.borrow_mut() = Some(o.clone());
     app.apply_look();
     o.show_page(app);
-    crate::front::raise(o.win.window());
+    crate::front::raise(&o.win);
 }
 
 impl Options {
