@@ -10,6 +10,7 @@ mod convo;
 mod demo;
 mod emoji;
 mod emoji_font;
+mod files;
 mod front;
 mod idle;
 mod mentions;
@@ -127,6 +128,11 @@ fn select_backend() {
         };
         a
     });
+    #[cfg(target_os = "linux")]
+    let sel = {
+        clipboard::wayland::listen_first();
+        sel.with_winit_custom_application_handler(clipboard::wayland::Watch)
+    };
     if let Err(e) = sel.select() {
         log::warn!("backend: {e}");
     }

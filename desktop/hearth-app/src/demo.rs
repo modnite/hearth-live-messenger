@@ -114,6 +114,14 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         msgs
     };
     crate::convo::wire_paste(&c, "demo");
+    let w = c.as_weak();
+    c.on_message_action(move |i, action| {
+        if let (Some(w), "copy") = (w.upgrade(), action.as_str()) {
+            use slint::Model;
+            let body = w.get_messages().row_data(i as usize).map(|m| m.body).unwrap_or_default();
+            crate::clipboard::set_text(w.window(), &body);
+        }
+    });
     c.set_pinned_text("The usual place, 7pm".into());
     let (grid, w) = (std::cell::RefCell::new(crate::emoji::Grid::default()), c.as_weak());
     c.on_grid_moved(move |width, top, height| {

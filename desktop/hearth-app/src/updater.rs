@@ -247,7 +247,7 @@ pub fn install(app: &Rc<App>) {
     let Some(r) = AVAILABLE.lock().clone() else { return };
     let s = app.main.global::<MainState>();
     if kind() == Kind::Manual || r.url.is_empty() {
-        let _ = open::that_detached(&r.page);
+        crate::files::open(&r.page);
         s.set_dialog_open(false);
         return;
     }

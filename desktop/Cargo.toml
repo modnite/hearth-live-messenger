@@ -17,6 +17,10 @@ log = "0.4"
 futures = "0.3"
 parking_lot = "0.12"
 
+# see its lib.rs: files dragged onto a chat on KDE
+[patch.crates-io]
+smithay-clipboard = { path = "patches/smithay-clipboard" }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

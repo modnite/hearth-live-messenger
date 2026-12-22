@@ -45,6 +45,11 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
+/// The person's Downloads folder, which has a name in their language on Linux.
+pub fn downloads_dir() -> Option<PathBuf> {
+    directories::UserDirs::new()?.download_dir().filter(|d| d.is_dir()).map(Path::to_path_buf)
+}
+
 /// `signin.json` in the data folder.
 pub fn sign_in_file() -> PathBuf {
     data_dir().join("signin.json")

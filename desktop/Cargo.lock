@@ -3081,6 +3081,7 @@ dependencies = [
  "skrifa 0.50.0",
  "slint",
  "slint-build",
+ "smithay-clipboard",
  "symphonia",
  "tauri-winrt-notification",
  "tiny-skia 0.11.4",
@@ -7706,9 +7707,7 @@ dependencies = [
 
 [[package]]
 name = "smithay-clipboard"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71704c03f739f7745053bde45fa203a46c58d25bc5c4efba1d9a60e9dba81226"
+version = "0.7.99"
 dependencies = [
  "libc",
  "smithay-client-toolkit 0.20.0",
