@@ -164,12 +164,19 @@ impl Options {
                 item("two-step", "two-step", "Two-step sign-in"),
                 action("sign-out", "Sign out", "Sign out", true),
             ],
-            "Privacy" => vec![
-                action("friend-code", "My friend code", "Show", false),
-                action("invite", "Invite someone", "Make an invite code", false),
-                action("blocked", "Blocked", "Show", false),
-                action("forget-device", "Forget this device", "Forget", true),
-            ],
+            "Privacy" => {
+                let mut items = vec![
+                    action("friend-code", "My friend code", "Show", false),
+                    action("invite", "Invite someone", "Make an invite code", false),
+                    action("forget-device", "Forget this device", "Forget", true),
+                ];
+                let d = app.data.borrow();
+                if !d.blocked_people.is_empty() {
+                    items.push(item("title", "", "Blocked"));
+                    items.extend(d.blocked_people.iter().map(|(id, name)| action(&format!("unblock:{id}"), name, "Unblock", false)));
+                }
+                items
+            }
             "Chats and calls" => vec![
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
@@ -498,15 +505,15 @@ impl Options {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move { cb(api.create_invite().await.map(|c| format!("Invite code: {c}")).map_err(|e| friendly(&e))) });
             }
-            "blocked" => {
-                let cb = self.busy_then(|_, _| {});
-                tokio::spawn(async move {
-                    cb(api
-                        .blocks()
-                        .await
-                        .map(|b| if b.is_empty() { "Nobody.".to_string() } else { b.iter().map(|u| u.display_name.clone().or(u.username.clone()).unwrap_or_default()).collect::<Vec<_>>().join(", ") })
-                        .map_err(|e| friendly(&e)))
+            _ if key.starts_with("unblock:") => {
+                let id = key["unblock:".len()..].to_string();
+                let gone = id.clone();
+                let cb = self.busy_then(move |app, o| {
+                    app.data.borrow_mut().blocked_people.retain(|p| p.0 != gone);
+                    app.reload_everything();
+                    o.show_page(app);
                 });
+                tokio::spawn(async move { cb(api.unblock(&id).await.map(|_| String::new()).map_err(|e| friendly(&e))) });
             }
             "forget-device" => {
                 if let Some(acc) = app.account.borrow().clone() {

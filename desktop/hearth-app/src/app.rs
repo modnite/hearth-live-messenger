@@ -34,9 +34,21 @@ enum RowRef {
     Contact(String),
     Group(String),
     Request(String),
+    Blocked(String),
     Chat(String),
     Archived,
     Empty,
+}
+
+impl ListData {
+    pub fn set_blocked(&mut self, people: Vec<hearth_core::models::UserCard>) {
+        self.blocked_people = people
+            .into_iter()
+            .filter_map(|u| Some((u.id?, u.display_name.filter(|n| !n.is_empty()).or(u.username).unwrap_or_else(|| "Someone".into()))))
+            .collect();
+        self.blocked_people.sort_by_key(|p| p.1.to_lowercase());
+        self.blocked = self.blocked_people.iter().map(|p| p.0.clone()).collect();
+    }
 }
 
 #[derive(Default)]
@@ -46,6 +58,8 @@ pub struct ListData {
     pub incoming: Vec<HearthUser>,
     pub outgoing: Vec<HearthUser>,
     pub blocked: HashSet<String>,
+    /// The same people with their names, for the lists that unblock them.
+    pub blocked_people: Vec<(String, String)>,
     selected: Option<String>,
 }
 
@@ -660,7 +674,7 @@ impl App {
                         d.outgoing = c.outgoing.unwrap_or_default();
                     }
                     if let Ok(b) = blocks {
-                        d.blocked = b.into_iter().filter_map(|u| u.id).collect();
+                        d.set_blocked(b);
                     }
                 }
                 app.update_me();
@@ -1130,6 +1144,14 @@ impl App {
                 }
             }
         }
+        // Blocked people, each with Unblock (Android's Contacts)
+        let blocked: Vec<&(String, String)> = d.blocked_people.iter().filter(|p| matches(&p.1)).collect();
+        if !blocked.is_empty() && header(&mut rows, &mut refs, "Blocked", format!("({})", blocked.len())) {
+            for (id, name) in blocked {
+                rows.push(ListRow { kind: "blocked".into(), id: id.into(), name: name.into(), status: "offline".into(), ..Default::default() });
+                refs.push(RowRef::Blocked(id.clone()));
+            }
+        }
         if rows.is_empty() && !search.is_empty() {
             rows.push(ListRow { kind: "empty".into(), name: "Nobody by that name".into(), ..Default::default() });
             refs.push(RowRef::Empty);
@@ -1398,6 +1420,12 @@ impl App {
             (RowRef::Request(id), "ignore" | "cancel") => {
                 tokio::spawn(async move {
                     let _ = session.api().remove_contact(&id).await;
+                    ui(|app| app.reload_everything());
+                });
+            }
+            (RowRef::Blocked(id), "unblock") => {
+                tokio::spawn(async move {
+                    let _ = session.api().unblock(&id).await;
                     ui(|app| app.reload_everything());
                 });
             }

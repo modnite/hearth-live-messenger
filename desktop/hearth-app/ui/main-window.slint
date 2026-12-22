@@ -6,7 +6,7 @@ import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, R
          DialogCard, HearthSpinner, HearthProgress, HeaderTab } from "parts.slint";
 
 export struct ListRow {
-    kind: string,        // "header", "contact", "group", "request", "sent", "empty", "chat", "archived"
+    kind: string,        // "header", "contact", "group", "request", "sent", "blocked", "empty", "chat", "archived"
     id: string,
     name: string,
     message: string,     // personal message (soft, after the name)
@@ -400,7 +400,7 @@ component ContactRow inherits Row {
             vertical-alignment: center;
         }
     }
-    if data.kind == "contact" || data.kind == "group" || data.kind == "request" || data.kind == "sent": HorizontalLayout {
+    if data.kind == "contact" || data.kind == "group" || data.kind == "request" || data.kind == "sent" || data.kind == "blocked": HorizontalLayout {
         padding-left: 12px;
         padding-right: 10px;
         spacing: 8px;
@@ -448,6 +448,12 @@ component ContactRow inherits Row {
             link: true;
             font-size: T.small;
             clicked => { MainState.row-menu(root.index, "ignore"); }
+        }
+        if data.kind == "blocked": WordButton {
+            text: "Unblock";
+            link: true;
+            font-size: T.small;
+            clicked => { MainState.row-menu(root.index, "unblock"); }
         }
         if data.kind == "sent": WordButton {
             text: "Cancel";
