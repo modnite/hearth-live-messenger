@@ -238,9 +238,9 @@ impl Recorder {
         Ok(Recorder { mic, data, rate: hearth_call::RATE, peak, started: Instant::now() })
     }
 
-    /// Opens the default microphone and starts recording.
+    /// Opens the microphone chosen for calls while it is plugged in, otherwise the default one, and starts recording.
     #[cfg(not(target_os = "linux"))]
-    pub fn start(_: Option<String>) -> Result<Recorder, String> {
+    pub fn start(mic: Option<String>) -> Result<Recorder, String> {
         let data = Arc::new(Mutex::new(Vec::<f32>::new()));
         let peak = Arc::new(AtomicU32::new(0));
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -251,7 +251,10 @@ impl Recorder {
             .spawn(move || {
                 let made = (|| -> Result<(cpal::Stream, u32), String> {
                     let host = cpal::default_host();
-                    let dev = host.default_input_device().ok_or("no microphone")?;
+                    let dev = mic
+                        .and_then(|id| host.input_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(id.as_str())))
+                        .or_else(|| host.default_input_device())
+                        .ok_or("no microphone")?;
                     let cfg = dev.default_input_config().map_err(|e| e.to_string())?;
                     let ch = cfg.channels() as usize;
                     let rate = cfg.sample_rate().0;

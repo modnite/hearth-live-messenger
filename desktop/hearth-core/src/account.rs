@@ -136,6 +136,33 @@ impl Account {
         })
     }
 
+    /// A token that signs this computer in without the password: its id, and the token sealed.
+    async fn mint_device(&self) -> Option<(String, String)> {
+        match self.session.remember_device(Some(&self.device_label)).await {
+            Ok(d) => match (d.id, d.token.as_deref().map(|t| self.protector.protect(t))) {
+                (Some(id), Some(Ok(p))) => Some((id, p)),
+                _ => None,
+            },
+            Err(_) => None,
+        }
+    }
+
+    /// Changing the password makes the server forget every remembered computer. This one, where it was changed, is remembered again.
+    pub async fn password_changed(&self) {
+        let was = self.settings.lock().clone();
+        if !was.remember_password || !was.has_remembered_device() {
+            return;
+        }
+        if let Some((id, protected)) = self.mint_device().await {
+            {
+                let mut s = self.settings.lock();
+                s.device_id = Some(id);
+                s.protected_token = Some(protected);
+            }
+            self.save();
+        }
+    }
+
     pub fn server_url(&self) -> &str {
         &self.server_url
     }
@@ -200,13 +227,7 @@ impl Account {
         }
 
         if remember_password && !had_device {
-            let minted = match self.session.remember_device(Some(&self.device_label)).await {
-                Ok(d) => match (d.id, d.token.as_deref().map(|t| self.protector.protect(t))) {
-                    (Some(id), Some(Ok(p))) => Some((id, p)),
-                    _ => None,
-                },
-                Err(_) => None,
-            };
+            let minted = self.mint_device().await;
             let mut s = self.settings.lock();
             match minted {
                 Some((id, protected)) => {
