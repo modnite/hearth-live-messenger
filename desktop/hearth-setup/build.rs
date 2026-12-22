@@ -23,12 +23,16 @@ fn main() {
             data.extend_from_slice(&bytes);
         }
     }
-    // xz (LZMA2, preset 9 extreme): about a quarter smaller than deflate for the app
+    // xz (LZMA2, preset 9, plus the filter for x86 code): about a quarter smaller than deflate for the app. The filter
+    // makes it a little smaller than "9 extreme" alone, in less time.
     let packed = if data.is_empty() {
         vec![]
     } else {
         use std::io::Write;
-        let mut e = xz2::write::XzEncoder::new(vec![], 9 | 0x8000_0000);
+        use xz2::stream::{Check, Filters, LzmaOptions, Stream};
+        let mut filters = Filters::new();
+        filters.x86().lzma2(&LzmaOptions::new_preset(9).unwrap());
+        let mut e = xz2::write::XzEncoder::new_stream(vec![], Stream::new_stream_encoder(&filters, Check::Crc64).unwrap());
         e.write_all(&data).unwrap();
         e.finish().unwrap()
     };

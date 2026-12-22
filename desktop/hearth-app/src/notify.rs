@@ -28,7 +28,7 @@ pub fn register() {
 
 /// The Hearth icon as a file, for the toast (written to the data folder once).
 #[cfg(windows)]
-fn icon_file() -> Option<std::path::PathBuf> {
+pub fn icon_file() -> Option<std::path::PathBuf> {
     let p = hearth_core::store::data_dir().join("hearth-icon.png");
     if std::fs::read(&p).ok().as_deref() != Some(crate::tray::ICON_256) {
         std::fs::write(&p, crate::tray::ICON_256).ok()?;
@@ -61,8 +61,21 @@ pub fn message(room_id: &str, who: &str, body: &str) {
     std::thread::spawn(move || show(room_id, who, body));
 }
 
+/// A call rings: stays up, with Answer and Decline, until call_over.
 pub fn call(room_id: &str, who: &str) {
+    #[cfg(windows)]
+    if crate::ring_toast::show(room_id, who) {
+        return;
+    }
     message(room_id, who, "is calling you");
+}
+
+/// The ring ended (answered, declined, given up): its notification goes too.
+pub fn call_over(room_id: &str) {
+    #[cfg(windows)]
+    crate::ring_toast::hide(room_id);
+    #[cfg(not(windows))]
+    let _ = room_id;
 }
 
 #[cfg(windows)]

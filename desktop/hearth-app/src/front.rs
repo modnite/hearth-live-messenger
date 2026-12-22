@@ -33,6 +33,39 @@ fn raise_shown(w: &slint::Window) {
     });
 }
 
+/// An incoming call's window: above every other window and in the middle of the screen, with its taskbar button
+/// flashing. It doesn't ask for the keyboard, so typing in another app isn't interrupted on Windows. Wayland leaves the place and the
+/// order of windows to the desktop; there the call notification is what always shows.
+pub fn call_attention<C: slint::ComponentHandle + 'static>(c: &C) {
+    if !attention(c.window()) {
+        // the window is made on the next turn of the event loop
+        let weak = c.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(50), move || {
+            if let Some(c) = weak.upgrade() {
+                attention(c.window());
+            }
+        });
+    }
+}
+
+fn attention(w: &slint::Window) -> bool {
+    use slint::winit_030::winit::{dpi::PhysicalPosition, window::{UserAttentionType, WindowLevel}};
+    #[cfg(windows)]
+    own_button(w);
+    w.with_winit_window(|ww| {
+        if let Some(m) = ww.current_monitor().or_else(|| ww.primary_monitor()) {
+            let (at, size, win) = (m.position(), m.size(), ww.outer_size());
+            ww.set_outer_position(PhysicalPosition::new(
+                at.x + (size.width as i32 - win.width as i32) / 2,
+                at.y + (size.height as i32 - win.height as i32) / 2,
+            ));
+        }
+        ww.set_window_level(WindowLevel::AlwaysOnTop);
+        ww.request_user_attention(Some(UserAttentionType::Critical));
+    })
+    .is_some()
+}
+
 /// Gives the window its own AppUserModelID, which takes it out of the contact list's taskbar group.
 #[cfg(windows)]
 fn own_button(w: &slint::Window) {
