@@ -111,8 +111,6 @@ export global MainState {
     callback quit();
     callback footer-clicked();
     callback restore-again();
-    callback accept-request(int);
-    callback ignore-request(int);
     public pure function status-label(s: string) -> string {
         s == "online" ? "Available" : s == "busy" ? "Busy" : s == "away" ? "Away" : "Appear offline"
     }
@@ -802,7 +800,7 @@ export component MainWindow inherits Window {
         MenuItem { text: "Send a message"; clicked => { root.row-menu-open = false; MainState.row-opened(root.menu-row); } }
         MenuItem { text: "Call"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "call"); } }
         MenuItem { text: "View profile"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "profile"); } }
-        MenuItem { text: "Rename"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "rename"); } }
+        if MainState.rows[root.menu-row].kind == "group": MenuItem { text: "Rename"; clicked => { root.row-menu-open = false; MainState.row-menu(root.menu-row, "rename"); } }
         MenuLine { }
         MenuItem {
             text: MainState.rows[root.menu-row].kind == "group" ? "Leave group" : MainState.rows[root.menu-row].blocked ? "Unblock" : "Block";

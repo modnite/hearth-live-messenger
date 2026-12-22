@@ -1477,7 +1477,6 @@ impl App {
                 let name = session.room(&id).map(|r| r.title(&self.me_id())).unwrap_or_default();
                 self.prompt(&format!("rename:{id}"), "Rename group", "", "Group name", &name, "Save");
             }
-            (RowRef::Contact(_), "rename") => {}
             (RowRef::Chat(id), "mute") => {
                 let room = session.room(&id).unwrap_or_default();
                 let (muted, silent) = (room.is_muted(chrono::Utc::now().timestamp_millis()), room.effective_notify_level() == "none");
