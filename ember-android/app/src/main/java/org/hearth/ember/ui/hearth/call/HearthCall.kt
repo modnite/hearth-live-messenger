@@ -57,6 +57,8 @@ import org.hearth.ember.ember
 import org.hearth.ember.ui.hearth.FramedTile
 import org.hearth.ember.ui.hearth.H
 import org.hearth.ember.ui.hearth.HearthMenu
+import org.hearth.ember.ui.CALL_ROUTE
+import org.hearth.ember.ui.LeaveWhenCallOver
 import org.hearth.ember.ui.hearth.HearthTheme
 import org.hearth.ember.ui.hearth.MenuItem
 import org.hearth.ember.ui.hearth.home.Picture
@@ -71,7 +73,7 @@ import org.hearth.ember.ui.hearth.pictureOf
 /** The same route as call/CallScreen.kt's callRoutes, drawing the Hearth call screen. */
 fun hearthCallRoutes(builder: NavGraphBuilder, nav: NavHostController) {
     builder.composable(
-        "call/{roomId}?video={video}&answer={answer}",
+        CALL_ROUTE,
         arguments = listOf(
             navArgument("roomId") { type = NavType.StringType },
             navArgument("video") { type = NavType.BoolType; defaultValue = true },
@@ -102,8 +104,8 @@ fun HearthCallScreen(nav: NavHostController, roomId: String, video: Boolean, ans
     // Permissions, one prompt at a time: the microphone first (a call needs it), then the camera only when the call wants it. The camera is
     // optional: saying no to it opens the call with the camera off. Until both prompts are answered nothing here may leave the screen.
     fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
-    var asking by rememberSaveable { mutableStateOf(false) }
-    var settled by rememberSaveable { mutableStateOf(false) }
+    var asking by rememberSaveable(roomId) { mutableStateOf(false) }
+    var settled by rememberSaveable(roomId) { mutableStateOf(false) }
     fun open(cameraOk: Boolean) {
         asking = false
         settled = true
@@ -126,19 +128,8 @@ fun HearthCallScreen(nav: NavHostController, roomId: String, video: Boolean, ans
         asking = true
         micPerm.launch(Manifest.permission.RECORD_AUDIO)
     }
-    // The call ended (hung up, dropped, declined): leave the screen, but only once this screen has seen a call begin.
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(state.phase, state.roomId) {
-        if (state.phase != Phase.Idle) started = true
-        else if (started) nav.leaveCall()
-    }
-    // A call screen that never gets a call must not sit there blank. The wait starts only once the permission prompts are answered (it used
-    // to run from the first frame, so a prompt left up for three seconds closed the screen), and never fires while a prompt is showing.
-    LaunchedEffect(settled) {
-        if (!settled) return@LaunchedEffect
-        delay(3000)
-        if (!asking && !started && controller.state.value.phase == Phase.Idle) nav.leaveCall()
-    }
+    // The call ended (hung up, dropped, declined), or this screen came back after it had: leave, never sit here empty.
+    LeaveWhenCallOver(roomId, idle = state.phase == Phase.Idle, settled = settled) { nav.leaveCall() }
     // The call screens are dark: the status and navigation bar icons go light while one shows.
     LightBarIcons()
     // Back from a call goes back to the chats with the call still running (a bar across the top returns to it).

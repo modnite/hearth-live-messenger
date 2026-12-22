@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.hearth.ember.ui.openOnTop
 
 /**
  * How much room the window has, decided the way WhatsApp and Signal decide it:
@@ -73,5 +74,5 @@ fun android.content.Context.inDesktopWindows(): Boolean {
 
 /** Open a chat: in its own window on DeX and desktop windowing, else as the next screen. */
 fun androidx.navigation.NavController.openChat(id: String) {
-    if (context.inDesktopWindows()) org.hearth.ember.ChatWindowActivity.open(context, id) else navigate("chat/$id") { launchSingleTop = true }
+    if (context.inDesktopWindows()) org.hearth.ember.ChatWindowActivity.open(context, id) else openOnTop("chat/$id")
 }
