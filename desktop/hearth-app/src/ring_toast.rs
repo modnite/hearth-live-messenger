@@ -43,7 +43,9 @@ fn try_show(room_id: &str, who: &str) -> windows::core::Result<()> {
         crate::app::ui(move |app| match what.as_str() {
             "answer" => crate::calls::answer_ring(app, &room),
             "decline" => crate::calls::decline_ring(app, &room),
-            _ => app.open_room(&room),
+            _ => {
+                app.open_room(&room);
+            }
         });
         Ok(())
     }))?;

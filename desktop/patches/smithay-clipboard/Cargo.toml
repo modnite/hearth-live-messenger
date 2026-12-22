@@ -1,0 +1,11 @@
+[package]
+name = "smithay-clipboard"
+version = "0.7.99"
+edition = "2021"
+license = "MIT"
+description = "smithay-clipboard 0.7.3 with a place for Hearth to listen first"
+
+[dependencies]
+libc = "0.2"
+sctk = { package = "smithay-client-toolkit", version = "0.20", default-features = false, features = ["calloop"] }
+wayland-backend = { version = "0.3", default-features = false, features = ["client_system", "dlopen"] }

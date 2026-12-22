@@ -46,6 +46,7 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 libloading = "0.8"
 x11rb = { version = "0.13", features = ["screensaver"] }
 wayland-client = { version = "0.31", features = ["system"] }
+smithay-clipboard = "0.7.99"  # ours, see patches/smithay-clipboard
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [target.'cfg(windows)'.build-dependencies]

@@ -42,6 +42,13 @@ thread_local! {
     static OPEN: RefCell<Option<Rc<Viewer>>> = const { RefCell::new(None) };
 }
 
+#[cfg(target_os = "linux")]
+pub fn with_window(f: &mut impl FnMut(&slint::Window)) {
+    if let Some(v) = current() {
+        f(v.win.window());
+    }
+}
+
 fn current() -> Option<Rc<Viewer>> {
     OPEN.with(|o| o.borrow().clone())
 }
@@ -487,8 +494,8 @@ fn wire(v: &Rc<Viewer>) {
     on!(on_save, |v| {
         let Some((name, bytes)) = v.bytes.borrow().clone() else { return };
         tokio::spawn(async move {
-            if let Some(f) = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
-                if let Err(e) = std::fs::write(f.path(), bytes) {
+            if let Some(f) = crate::files::save(&name, Default::default()).await {
+                if let Err(e) = std::fs::write(f, bytes) {
                     let why = e.to_string();
                     ui(move |app| app.alert("It could not be saved", &why));
                 }
@@ -501,7 +508,7 @@ fn wire(v: &Rc<Viewer>) {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(name);
         if std::fs::write(&path, bytes).is_ok() {
-            let _ = open::that_detached(path);
+            crate::files::open(path);
         }
     });
 }

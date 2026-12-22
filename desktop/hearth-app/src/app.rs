@@ -1839,7 +1839,7 @@ impl App {
             other => other,
         };
         let url = if path.starts_with("http") { path.to_string() } else { format!("{}{}", base.trim_end_matches('/'), path) };
-        let _ = open::that_detached(url);
+        crate::files::open(url);
     }
 }
 
