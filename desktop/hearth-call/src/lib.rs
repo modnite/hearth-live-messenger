@@ -26,6 +26,8 @@ pub use screen::ShareQuality;
 pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
 
 use std::collections::{HashMap, HashSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -140,6 +142,8 @@ struct Inner {
     /// What happens to the room behind me, and the filter doing it (kept only while it is wanted).
     background: Mutex<Background>,
     filter: Mutex<Option<BackgroundFilter>>,
+    /// The background could not be shown, so my camera was turned off. Turning the background off brings it back.
+    background_broke: AtomicBool,
     rt: tokio::runtime::Handle,
 }
 
@@ -160,6 +164,7 @@ impl CallEngine {
                 pictures: Mutex::new(HashMap::new()),
                 background: Mutex::new(Background::Off),
                 filter: Mutex::new(None),
+                background_broke: AtomicBool::new(false),
                 rt: tokio::runtime::Handle::current(),
             }),
         }
@@ -571,6 +576,7 @@ impl CallEngine {
     // ------------------------------------------------------------------ camera
 
     async fn start_camera(&self, generation: u64) {
+        self.inner.background_broke.store(false, Ordering::SeqCst);
         let device = self.inner.state.lock().camera_device.clone();
         let me = self.clone();
         let sink: camera::PictureSink = Arc::new(move |p: Picture| me.on_camera_picture(p));
@@ -610,22 +616,55 @@ impl CallEngine {
     /// Blurs or removes the room behind me, for everyone in the call. At once, also mid-call.
     pub fn set_background(&self, what: Background) {
         *self.inner.background.lock() = what;
+        if self.camera_comes_back(what) {
+            let me = self.clone();
+            self.inner.rt.spawn(async move { me.set_camera(true).await });
+        }
+    }
+
+    fn camera_comes_back(&self, what: Background) -> bool {
+        what == Background::Off && self.inner.background_broke.swap(false, Ordering::SeqCst)
     }
 
     /// Runs on the camera's own thread, so a slow computer sends fewer pictures and nothing else waits.
-    fn change_background(&self, picture: &mut Picture) {
+    /// False: the background is on but could not be made, so the picture still shows the room.
+    fn change_background(&self, picture: &mut Picture) -> bool {
         let what = *self.inner.background.lock();
         let mut filter = self.inner.filter.lock();
         if what == Background::Off {
             *filter = None;
-            return;
+            return true;
         }
         let (w, h) = (picture.width as usize, picture.height as usize);
-        filter.get_or_insert_with(BackgroundFilter::new).apply(Arc::make_mut(&mut picture.rgba).as_mut_slice(), w, h, what);
+        let rgba = Arc::make_mut(&mut picture.rgba).as_mut_slice();
+        let changed = catch_unwind(AssertUnwindSafe(|| filter.get_or_insert_with(BackgroundFilter::new).apply(rgba, w, h, what))).unwrap_or(false);
+        if !changed {
+            *filter = None;
+        }
+        changed
+    }
+
+    /// Someone who hides their room relies on it: rather than show it, the camera goes off and the call goes on.
+    fn background_failed(&self) {
+        if self.inner.background_broke.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        log::warn!("call: the background could not be shown, turning the camera off");
+        let me = self.clone();
+        self.inner.rt.spawn(async move {
+            if me.camera_comes_back(*me.inner.background.lock()) {
+                return; // turned off in the meantime: the pictures go out again by themselves
+            }
+            me.switch_camera(false).await;
+            me.emit(CallEvent::Failed("Your background isn't working, so your camera is off. Turn the background off to get the camera back.".into()));
+        });
     }
 
     fn on_camera_picture(&self, mut picture: Picture) {
-        self.change_background(&mut picture);
+        if !self.change_background(&mut picture) {
+            self.background_failed();
+            return;
+        }
         let (source, publish) = {
             let mut s = self.inner.state.lock();
             if !s.cam_on {
@@ -683,20 +722,23 @@ impl CallEngine {
         let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions { source: TrackSource::Camera, video_codec: VideoCodec::VP8, simulcast: true, ..Default::default() };
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
-        let mut s = self.inner.state.lock();
-        s.cam_publishing = false;
-        match result {
-            Ok(_) if s.cam_on => {
+        let kept = {
+            let mut s = self.inner.state.lock();
+            s.cam_publishing = false;
+            let kept = result.is_ok() && s.cam_on;
+            if kept {
                 s.cam_source = Some(source);
-                s.cam_track = Some(track);
-                drop(s);
-                self.report_participants();
+                s.cam_track = Some(track.clone());
             }
-            Ok(_) => {}
-            Err(e) => {
-                drop(s);
-                self.emit(CallEvent::Failed(format!("Your camera could not be sent ({e}).")));
+            kept
+        };
+        match result {
+            Ok(_) if kept => self.report_participants(),
+            Ok(_) => {
+                // Turned off while it was being published: nothing may stay behind.
+                let _ = room.local_participant().unpublish_track(&track.sid()).await;
             }
+            Err(e) => self.emit(CallEvent::Failed(format!("Your camera could not be sent ({e})."))),
         }
     }
 
@@ -720,6 +762,11 @@ impl CallEngine {
     }
 
     pub async fn set_camera(&self, on: bool) {
+        self.inner.background_broke.store(false, Ordering::SeqCst);
+        self.switch_camera(on).await;
+    }
+
+    async fn switch_camera(&self, on: bool) {
         let (room, generation) = {
             let mut s = self.inner.state.lock();
             s.cam_on = on;
@@ -992,6 +1039,45 @@ fn picture_key(identity: &str, source: TrackSource) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn striped(w: u32, h: u32) -> Picture {
+        Picture::new(w, h, (0..w * h).flat_map(|i| if i % w / 8 % 2 == 0 { [40, 40, 40, 255] } else { [220, 220, 220, 255] }).collect::<Vec<u8>>().into())
+    }
+
+    /// Already the first picture has its background.
+    #[tokio::test]
+    async fn first_picture_is_blurred() {
+        let call = CallEngine::new();
+        call.set_background(Background::Blur);
+        let plain = striped(640, 360);
+        call.on_camera_picture(plain.clone());
+        assert!(call.picture(LOCAL).expect("a picture").rgba[..] != plain.rgba[..]);
+        assert!(call.camera_on());
+    }
+
+    /// A picture whose room can't be hidden goes nowhere, the camera goes off and the person is told.
+    #[tokio::test]
+    async fn no_picture_without_its_background() {
+        let call = CallEngine::new();
+        let mut events = call.subscribe();
+        call.set_background(Background::Blur);
+        call.on_camera_picture(striped(640, 360));
+        // too small for the finder: from here on the background can't be made
+        for _ in 0..3 {
+            call.on_camera_picture(striped(8, 8));
+            assert!(call.picture(LOCAL).map_or(true, |p| p.width == 640));
+        }
+        let mut told = 0;
+        while let Ok(Ok(e)) = tokio::time::timeout(Duration::from_millis(500), events.recv()).await {
+            told += matches!(e, CallEvent::Failed(_)) as u32;
+        }
+        assert_eq!(told, 1);
+        assert!(!call.camera_on());
+        assert!(call.picture(LOCAL).is_none());
+        assert!(!call.camera_comes_back(Background::Colour([0, 0, 0])));
+        assert!(call.camera_comes_back(Background::Off));
+        assert!(!call.camera_comes_back(Background::Off));
+    }
 
     #[test]
     fn a_quiet_call_is_not_a_lost_one() {

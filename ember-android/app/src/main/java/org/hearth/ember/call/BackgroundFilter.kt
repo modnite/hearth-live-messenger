@@ -47,8 +47,10 @@ class BackgroundFilter(private val finder: PersonFinder) : AutoCloseable {
     private var averageMs = 0f
     private var skipped = false
 
-    fun apply(y: ByteArray, u: ByteArray, v: ByteArray, w: Int, h: Int, rotation: Int, what: CallBackground, colour: Int) {
-        if (what == CallBackground.Off || w < 32 || h < 32) return
+    /** False: it could not, and the picture still shows the room, so it must not go anywhere. */
+    fun apply(y: ByteArray, u: ByteArray, v: ByteArray, w: Int, h: Int, rotation: Int, what: CallBackground, colour: Int): Boolean {
+        if (what == CallBackground.Off) return true
+        if (w < 32 || h < 32) return false
         val began = System.nanoTime()
         val half = max(1, min(w, h) / 360) // the colours are at half size already
         val f = half * 2
@@ -60,7 +62,7 @@ class BackgroundFilter(private val finder: PersonFinder) : AutoCloseable {
         // On a phone that can't keep up, the person is looked for in every second picture only.
         val reuse = averageMs > SLOW_MS && !skipped && known
         skipped = reuse
-        if (!reuse) findPerson(rotation)
+        if (!reuse && !findPerson(rotation)) return false
         maskToSmall(rotation)
         if (what == CallBackground.Blur) blur() else {
             val r = colour shr 16 and 255
@@ -75,6 +77,7 @@ class BackgroundFilter(private val finder: PersonFinder) : AutoCloseable {
             val ms = (System.nanoTime() - began) / 1e6f
             averageMs = if (averageMs == 0f) ms else averageMs * 0.9f + ms * 0.1f
         }
+        return true
     }
 
     override fun close() = finder.close()
@@ -102,7 +105,7 @@ class BackgroundFilter(private val finder: PersonFinder) : AutoCloseable {
         }
     }
 
-    private fun findPerson(rotation: Int) {
+    private fun findPerson(rotation: Int): Boolean {
         // The finder looks at the whole picture, upright, pressed into a square.
         for (ty in 0 until n) for (tx in 0 until n) {
             val ux = (tx + 0.5f) / n
@@ -119,12 +122,14 @@ class BackgroundFilter(private val finder: PersonFinder) : AutoCloseable {
             rgb[o + 2] = ((l + 2.017f * u) / 255f).coerceIn(0f, 1f)
         }
         finder.find(rgb, found)
-        if (!known) { found.copyInto(mask); known = true; return }
+        if (found.any { !it.isFinite() }) { known = false; return false }
+        if (!known) { found.copyInto(mask); known = true; return true }
         for (i in mask.indices) {
             val step = found[i] - mask[i]
             // Follow real movement at once, ease the small wobble of the edge.
             mask[i] += step * (0.45f + (if (step < 0) -step else step) * 0.55f)
         }
+        return true
     }
 
     private fun maskToSmall(rotation: Int) {
