@@ -8,7 +8,8 @@ fn main() {
     // HEARTH_PAYLOAD: the app (installed as hearth-app.exe); HEARTH_LAUNCHER: the splash launcher, which is what
     // the shortcuts open (installed as "Hearth Live Messenger.exe")
     let mut data = vec![];
-    for (var, name) in [("HEARTH_PAYLOAD", "hearth-app.exe"), ("HEARTH_LAUNCHER", "Hearth Live Messenger.exe")] {
+    // HEARTH_MEDIA: the video library next to the app (desktop/media), and its licences
+    for (var, name) in [("HEARTH_PAYLOAD", "hearth-app.exe"), ("HEARTH_LAUNCHER", "Hearth Live Messenger.exe"), ("HEARTH_MEDIA", "hearthmedia.dll"), ("HEARTH_MEDIA_LICENSES", "hearthmedia-licenses.txt")] {
         println!("cargo:rerun-if-env-changed={var}");
         if let Ok(p) = std::env::var(var) {
             if p.is_empty() {

@@ -73,6 +73,8 @@ android {
             // Robolectric downloads android-all jars; use the Google mirror of Maven Central.
             // Roborazzi only writes images when a mode is set; "record" always (over)writes them.
             it.systemProperty("roborazzi.test.record", "true")
+            // SoftVideoTest: the video library built for this computer
+            System.getenv("HEARTH_MEDIA")?.let { dir -> it.systemProperty("java.library.path", dir) }
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
         }
     }

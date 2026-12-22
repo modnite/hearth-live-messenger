@@ -16,6 +16,7 @@ export struct Attachment {
     detail: string,     // size or duration
     picture: image,
     has-picture: bool,
+    no-picture: bool,   // it could not be had: no spinner
     aspect: float,      // width / height
     progress: float,    // < 0 none, 0..1 downloading
     key: string,        // attachment id
@@ -245,7 +246,7 @@ component AttachmentView inherits Rectangle {
         frame-ms: a.frame-ms;
         image-fit: a.kind == "sticker" ? contain : cover;
     }
-    if !a.has-picture && (a.kind == "image" || a.kind == "video" || a.kind == "gif"): HearthSpinner { }
+    if !a.has-picture && !a.no-picture && (a.kind == "image" || a.kind == "video" || a.kind == "gif"): HearthSpinner { }
     if a.kind == "video": Rectangle {
         width: 48px;
         height: 48px;
@@ -584,7 +585,15 @@ export component ConversationWindow inherits Window {
     public function focus-composer() { composer.focus(); }
     public function scroll-to-end() { transcript.follow = true; transcript.viewport-y = min(0, transcript.visible-height - transcript.content-height); }
 
+    // the nudge where a window can't move itself (Wayland): what is in it moves instead (shake.rs)
+    in property <length> shake-x;
+    in property <length> shake-y;
+
     VerticalLayout {
+        padding-left: root.shake-x;
+        padding-right: -root.shake-x;
+        padding-top: root.shake-y;
+        padding-bottom: -root.shake-y;
         // while messages are picked: the selection bar takes the strip's place
         if root.picked-count > 0: Strip {
             HorizontalLayout {

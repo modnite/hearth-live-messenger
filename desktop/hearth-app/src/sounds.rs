@@ -1,6 +1,6 @@
 //! Hearth's sounds, the same set and rules as Ember Android (notify/SoundPlayer.kt, Notifier.kt,
 //! HeadsetRinger.kt):
-//! - in a chat: a message arriving, one sent, someone starting to type (at most every 4 s);
+//! - in a chat: a message arriving, one sent, someone starting to type (once, not again until they paused for 10 s);
 //!   silent while you are in a call ("Sounds in chats" switch)
 //! - the nudge: the classic sound, fetched once from your own server (/assets/sounds/nudge.mp3)
 //!   and kept; a flood is one sound at a time (600 ms apart, at most 3 at once)
@@ -41,7 +41,7 @@ enum Cmd {
 static TX: OnceLock<mpsc::Sender<Cmd>> = OnceLock::new();
 static IN_CALL: AtomicBool = AtomicBool::new(false);
 static FETCHING: AtomicBool = AtomicBool::new(false);
-static TIMES: OnceLock<parking_lot::Mutex<(Option<Instant>, Option<Instant>)>> = OnceLock::new();
+static TIMES: OnceLock<parking_lot::Mutex<Option<Instant>>> = OnceLock::new();
 
 fn tx() -> &'static mpsc::Sender<Cmd> {
     TX.get_or_init(|| {
@@ -51,20 +51,16 @@ fn tx() -> &'static mpsc::Sender<Cmd> {
     })
 }
 
-fn times() -> &'static parking_lot::Mutex<(Option<Instant>, Option<Instant>)> {
-    TIMES.get_or_init(|| parking_lot::Mutex::new((None, None)))
+fn times() -> &'static parking_lot::Mutex<Option<Instant>> {
+    TIMES.get_or_init(|| parking_lot::Mutex::new(None))
 }
 
 fn player(rx: mpsc::Receiver<Cmd>) {
     use rodio::Source;
-    let Ok((_stream, handle)) = rodio::OutputStream::try_default() else {
-        log::warn!("sounds: no speakers");
-        while rx.recv().is_ok() {}
-        return;
-    };
-    let mut ring: Option<rodio::Sink> = None;
-    let mut nudges: Vec<(rodio::Sink, Instant)> = Vec::new();
-    let mut effects: Vec<rodio::Sink> = Vec::new();
+    use crate::out::Playing;
+    let mut ring: Option<Playing> = None;
+    let mut nudges: Vec<(Playing, Instant)> = Vec::new();
+    let mut effects: Vec<Playing> = Vec::new();
     while let Ok(cmd) = rx.recv() {
         effects.retain(|s| !s.empty());
         match cmd {
@@ -76,10 +72,8 @@ fn player(rx: mpsc::Receiver<Cmd>) {
                     Kind::CallEnd => CALL_END,
                     Kind::Notify => NOTIFY,
                 };
-                if let (Ok(sink), Ok(dec)) = (rodio::Sink::try_new(&handle), rodio::Decoder::new(Cursor::new(bytes))) {
-                    sink.set_volume(0.7);
-                    sink.append(dec);
-                    effects.push(sink);
+                if let Some(p) = rodio::Decoder::new(Cursor::new(bytes)).ok().and_then(|d| crate::out::play(d, 0.7, 1.0)) {
+                    effects.push(p);
                 }
             }
             Cmd::Nudge(bytes) => {
@@ -87,17 +81,13 @@ fn player(rx: mpsc::Receiver<Cmd>) {
                 if nudges.len() >= 3 {
                     continue;
                 }
-                if let (Ok(sink), Ok(dec)) = (rodio::Sink::try_new(&handle), rodio::Decoder::new(Cursor::new(bytes))) {
-                    sink.append(dec);
-                    nudges.push((sink, Instant::now()));
+                if let Some(p) = rodio::Decoder::new(Cursor::new(bytes)).ok().and_then(|d| crate::out::play(d, 1.0, 1.0)) {
+                    nudges.push((p, Instant::now()));
                 }
             }
             Cmd::Ring(on) => {
                 if on && ring.is_none() {
-                    if let (Ok(sink), Ok(dec)) = (rodio::Sink::try_new(&handle), rodio::Decoder::new(Cursor::new(RING))) {
-                        sink.append(dec.repeat_infinite());
-                        ring = Some(sink);
-                    }
+                    ring = rodio::Decoder::new(Cursor::new(RING)).ok().and_then(|d| crate::out::play(d.repeat_infinite(), 1.0, 1.0));
                 } else if !on {
                     if let Some(s) = ring.take() {
                         s.stop();
@@ -148,13 +138,6 @@ pub fn play(kind: Kind) {
             }
         }
     }
-    if kind == Kind::Typing {
-        let mut t = times().lock();
-        if t.0.map(|at| at.elapsed() < Duration::from_secs(4)).unwrap_or(false) {
-            return;
-        }
-        t.0 = Some(Instant::now());
-    }
     let _ = tx().send(Cmd::Play(kind));
 }
 
@@ -180,10 +163,10 @@ pub fn nudge(server: Option<String>) {
     };
     {
         let mut t = times().lock();
-        if t.1.map(|at| at.elapsed() < Duration::from_millis(600)).unwrap_or(false) {
+        if t.map(|at| at.elapsed() < Duration::from_millis(600)).unwrap_or(false) {
             return;
         }
-        t.1 = Some(Instant::now());
+        *t = Some(Instant::now());
     }
     let _ = tx().send(Cmd::Nudge(bytes));
 }

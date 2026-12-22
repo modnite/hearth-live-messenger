@@ -67,8 +67,6 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.cpal]
 opt-level = 3
-[profile.release.package.openh264]
-opt-level = 3
 [profile.release.package.webrtc-sys]
 opt-level = 3
 [profile.release.package.livekit]

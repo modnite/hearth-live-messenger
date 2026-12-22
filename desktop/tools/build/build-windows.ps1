@@ -17,11 +17,18 @@ try {
     $all = "-p", "hearth-app", "-p", "hearth-launch", "-p", "hearth-setup"
     cargo build --release @all --bin hearth-app --bin hearth-launch
     if ($LASTEXITCODE) { throw "app build failed" }
-    $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
-    $env:HEARTH_LAUNCHER = "$PWD\target\release\hearth-launch.exe"
+    # The installer packs copies: the next cargo command puts the originals in place again while the installer is
+    # already reading them, and Windows then refuses ("Access is denied") on a drive without hard links (exFAT).
+    $pack = Join-Path $Work "pack"
+    New-Item -ItemType Directory -Force $pack | Out-Null
+    Copy-Item target\release\hearth-app.exe, target\release\hearth-launch.exe $pack -Force
+    $env:HEARTH_PAYLOAD = Join-Path $pack "hearth-app.exe"
+    $env:HEARTH_LAUNCHER = Join-Path $pack "hearth-launch.exe"
+    $env:HEARTH_MEDIA = "$PWD\media\prebuilt\windows\hearthmedia.dll"
+    $env:HEARTH_MEDIA_LICENSES = "$PWD\media\hearthmedia-licenses.txt"
     cargo build --release @all --bin hearth-app --bin hearth-launch --bin hearth-setup
     if ($LASTEXITCODE) { throw "installer build failed" }
-    # the finished installer unpacks itself in memory and checks both programs are in it
+    # the finished installer unpacks itself in memory and checks all four files are in it
     $check = Start-Process target\release\hearth-setup.exe -ArgumentList "--check" -Wait -PassThru
     if ($check.ExitCode) { throw "installer check failed" }
     New-Item -ItemType Directory -Force $Out | Out-Null

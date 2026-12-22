@@ -271,6 +271,11 @@ pub fn thumb(app: &App, room: &str, m: &MediaItem) -> Thumb {
 }
 
 async fn video_thumb(s: &Session, room: &str, a: &hearth_core::models::Attachment) -> Option<(SharedPixelBuffer<Rgba8Pixel>, f64)> {
+    video_still(s, room, a, SIDE * 2).await.map(|(b, secs)| (square(&b), secs))
+}
+
+/// The first picture of a video in a chat, no bigger than `side`, and how long the video runs.
+pub async fn video_still(s: &Session, room: &str, a: &hearth_core::models::Attachment, side: u32) -> Option<(SharedPixelBuffer<Rgba8Pixel>, f64)> {
     let still = if a.is_encrypted() {
         if a.size > SEALED_VIDEO_MAX {
             return None;
@@ -278,16 +283,16 @@ async fn video_thumb(s: &Session, room: &str, a: &hearth_core::models::Attachmen
         let b = s.download_attachment(room, a).await.ok().flatten()?;
         tokio::task::spawn_blocking(move || {
             let len = b.len() as u64;
-            crate::video::still(std::io::Cursor::new(b), len, SIDE * 2)
+            crate::video::still(std::io::Cursor::new(b), len, side)
         })
         .await
     } else {
         let far = Far { s: s.clone(), id: a.id.clone()?, len: a.size.max(0) as u64, at: 0, parts: HashMap::new(), rt: tokio::runtime::Handle::current() };
         let len = far.len;
-        tokio::task::spawn_blocking(move || crate::video::still(std::io::BufReader::new(far), len, SIDE * 2)).await
+        tokio::task::spawn_blocking(move || crate::video::still(std::io::BufReader::new(far), len, side)).await
     };
     match still.ok()? {
-        Ok((b, secs)) => Some((square(&b), secs)),
+        Ok(got) => Some(got),
         Err(e) => {
             log::info!("no picture for a video: {e}");
             None

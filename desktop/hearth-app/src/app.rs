@@ -766,9 +766,6 @@ impl App {
                 }
                 self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
-                    if typing && user_id != self.me_id() {
-                        crate::sounds::play(crate::sounds::Kind::Typing);
-                    }
                     c.typing(self, &user_id, typing);
                 }
             }
@@ -856,7 +853,8 @@ impl App {
         if let Some(conv) = self.convs.borrow().get(&room).cloned() {
             conv.call_changed(self);
         }
-        if let Some(ctl) = self.call.borrow().clone() {
+        let call = self.call.borrow().clone();
+        if let Some(ctl) = call {
             ctl.server_state(self, &c);
         }
         self.schedule_rebuild();

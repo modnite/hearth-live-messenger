@@ -1,0 +1,101 @@
+@font-face{font-family:Selawik;src:url(assets/selawik-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Selawik;src:url(assets/selawik-600.woff2) format("woff2");font-weight:600;font-display:swap}
+
+/* The app's own colours (ember-android HearthPalette.kt). site.js turns their hue when an accent is picked. */
+:root{--text:#333;--soft:#5b6b78;--section:#355a88;--caption:#1b3c5a;--sky:#8fd0ee;--sky3:#e8f5fb;--bar1:#49a9d6;--bar2:#2f93c4;--accent:#2f93c4;--line:#cfe3ef;--chip:#dbeef7;--wall:#eaf5fb;--on:#bfe4f5;--ontext:#0a4a6b;--surface:#fff;--link:#0066cc;--button:#207ba8;--shadow:rgba(20,60,90,.28)}
+[data-theme=dark]{--text:#e4ecf2;--soft:#93a8b8;--section:#8cc6ec;--caption:#d2e6f4;--sky:#1e5677;--sky3:#15303f;--bar1:#3592c6;--bar2:#226f9e;--accent:#4aaee0;--line:#2a4354;--chip:#1e3b4e;--wall:#102029;--on:#1f4b65;--ontext:#d6eefa;--surface:#15232d;--link:#6fbaf2;--button:#226f9e;--shadow:rgba(0,0,0,.5)}
+[data-theme=black]{--text:#e4ecf2;--soft:#93a8b8;--section:#8cc6ec;--caption:#d2e6f4;--sky:#123a52;--sky3:#071722;--bar1:#3592c6;--bar2:#226f9e;--accent:#4aaee0;--line:#1e3240;--chip:#13293a;--wall:#0a1318;--on:#1f4b65;--ontext:#d6eefa;--surface:#000;--link:#6fbaf2;--button:#226f9e;--shadow:rgba(0,0,0,.7)}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--surface);color:var(--text);font:16px/1.55 Selawik,"Segoe UI",system-ui,sans-serif}
+img{max-width:100%;height:auto;display:block}
+a{color:var(--link)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
+.wrap{width:min(1120px,100% - 40px);margin-inline:auto}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;z-index:9;background:var(--surface);padding:8px 14px}
+h1,h2,h3{font-weight:600;color:var(--caption);margin:0;text-wrap:balance}
+h2{font-size:30px;line-height:1.2;margin-bottom:22px}
+h3{font-size:17px;line-height:1.35}
+p{margin:0}
+
+/* Sky band: a gradient that ends in a clean line, as the headers in the app do */
+.sky{background:linear-gradient(var(--sky),var(--sky3));border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:16px 0}
+.nav a{text-decoration:none;color:var(--caption)}
+.brand{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:600}
+nav{display:flex;align-items:center;gap:26px}
+nav a:not(.pill):hover{text-decoration:underline;text-underline-offset:4px}
+.pill{display:inline-block;border-radius:99px;font-weight:600;text-decoration:none;color:#fff!important;background:var(--button);box-shadow:0 1px 3px var(--shadow)}
+.pill:hover{filter:brightness(1.1)}
+.pill.small{padding:7px 18px}.pill.big{padding:13px 34px;font-size:18px}
+
+.hero{text-align:center;padding:52px 0 64px}
+h1{font-size:clamp(36px,6.4vw,64px);line-height:1.08;letter-spacing:-.02em}
+.intro{font-size:19px;max-width:33em;margin:16px auto 26px;color:var(--caption);text-wrap:pretty}
+.get-note{margin-top:12px;font-size:14px;color:var(--caption)}.get-note a{color:inherit}
+
+.stage{position:relative;margin:48px auto 0;width:100%;aspect-ratio:1120/690;text-align:left}
+figure{margin:0}
+.win{position:absolute;border-radius:9px;overflow:hidden;border:1px solid var(--line);background:var(--surface);box-shadow:0 18px 44px -12px var(--shadow)}
+.win figcaption{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;font-size:12.5px;color:var(--text);background:var(--surface);white-space:nowrap;overflow:hidden}
+.win figcaption img{width:16px;height:16px}
+.win figcaption i{margin-left:auto;flex:none;width:58px;height:10px;opacity:.55;background:linear-gradient(currentColor,currentColor) 0 5px/10px 1px no-repeat,linear-gradient(currentColor,currentColor) 24px 0/10px 1px no-repeat,linear-gradient(currentColor,currentColor) 24px 9px/10px 1px no-repeat,linear-gradient(currentColor,currentColor) 24px 0/1px 10px no-repeat,linear-gradient(currentColor,currentColor) 33px 0/1px 10px no-repeat,linear-gradient(45deg,transparent 46%,currentColor 46% 54%,transparent 54%) 48px 0/10px 10px no-repeat,linear-gradient(-45deg,transparent 46%,currentColor 46% 54%,transparent 54%) 48px 0/10px 10px no-repeat}
+.win>img{width:100%}
+.win.list{left:0;top:0;width:26%}
+.win.chat{left:28%;top:3%;width:45.5%}
+.phone{position:absolute;right:0;top:9%;width:24.5%;border:7px solid #14212b;border-radius:30px;overflow:hidden;background:#14212b;box-shadow:0 18px 44px -10px var(--shadow)}
+
+main>section{padding:64px 0 0}
+.downloads{border-top:1px solid var(--line)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 0;border-bottom:1px solid var(--line)}
+.row p{color:var(--soft);font-size:15px;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;margin-left:8px;padding:1px 10px;border-radius:99px;font-size:12.5px;background:var(--on);color:var(--ontext);vertical-align:2px}
+.tag[hidden]{display:none}
+.choices{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
+.choices a{display:flex;align-items:baseline;justify-content:space-between;gap:14px;min-width:200px;padding:11px 18px;border:1px solid var(--line);border-radius:12px;background:var(--wall);color:var(--caption);text-decoration:none}
+.choices a:hover{border-color:var(--accent)}
+.choices span{font-size:13.5px;color:var(--soft)}
+.row.mine .choices a:first-child{background:var(--on);border-color:var(--accent);color:var(--ontext)}
+.row.mine .choices a:first-child span{color:inherit}
+.fine{margin-top:14px;font-size:14.5px;color:var(--soft);max-width:84ch}
+
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tabs button{font:inherit;font-weight:600;padding:8px 18px;border:0;border-radius:99px;background:none;color:var(--section);cursor:pointer}
+.tabs button:hover{background:var(--chip)}
+.tabs [aria-selected=true],.tabs [aria-pressed=true]{background:var(--on);color:var(--ontext)}
+.shot{display:flex;align-items:center;justify-content:center;gap:4%;margin-top:18px;padding:36px;border:1px solid var(--line);border-radius:18px;background:var(--wall)}
+.shot[hidden]{display:none}
+.shot img{border-radius:10px;box-shadow:0 10px 30px -10px var(--shadow);width:auto;min-width:0;max-height:560px}
+.shot .desk{flex:0 1 auto}.shot .ph{border-radius:20px;max-height:520px}
+.shot.pair{gap:2.5%}
+.picker{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px}
+.swatches{display:flex;flex-wrap:wrap;gap:10px}
+.swatches button{width:30px;height:30px;padding:0;border:3px solid var(--surface);border-radius:8px;box-shadow:0 0 0 1px var(--line);cursor:pointer}
+.swatches [aria-pressed=true]{box-shadow:0 0 0 2.5px var(--text)}
+
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:30px 40px;border-top:1px solid var(--line);padding-top:28px}
+.features p{color:var(--soft);font-size:15px;margin-top:4px}
+#server p{max-width:80ch}
+pre{margin:16px 0;padding:16px 18px;border:1px solid var(--line);border-radius:12px;background:var(--wall);overflow-x:auto}
+code{font:14px/1.6 ui-monospace,"Cascadia Mono",Consolas,monospace}
+footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:14px;margin-top:72px;padding:24px 0 36px;border-top:1px solid var(--line);font-size:14.5px;color:var(--soft)}
+footer span{display:flex;align-items:center;gap:10px}footer span+span{gap:22px}footer a{color:inherit}
+
+@media (max-width:820px){
+  .features{grid-template-columns:1fr 1fr;gap:24px 28px}
+  .shot{padding:20px 16px}
+}
+@media (max-width:600px){
+  .nav .wide{display:none}nav{gap:18px}
+  .hero{padding:32px 0 40px}.intro{font-size:17px}
+  h2{font-size:25px}main>section{padding-top:48px}
+  /* on a phone the list window would be too small to read: the chat window and the phone stay */
+  .stage{aspect-ratio:350/370;margin-top:34px}
+  .win.list{display:none}.win.chat{left:0;top:0;width:82%}.phone{top:auto;bottom:0;width:40%;border-width:5px;border-radius:20px}
+  .row{flex-direction:column;align-items:stretch;gap:12px}.choices a{flex:1 1 100%}
+  .features{grid-template-columns:1fr}
+  .shot{flex-direction:column;gap:16px;padding:16px 14px}.shot.pair{gap:16px}.shot.pair [data-look=list]{display:none}
+  .shot .ph{width:64%}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

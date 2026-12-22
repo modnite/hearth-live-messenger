@@ -226,7 +226,7 @@ fun MediaPreview(uris: List<Uri>, onSend: (caption: String, quality: org.hearth.
             runCatching {
                 val r = MediaMetadataRetriever()
                 try { r.setDataSource(context, first); r.getFrameAtTime(500_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) } finally { r.release() }
-            }.getOrNull()
+            }.getOrNull() ?: runCatching { org.hearth.ember.media.ChannelIo.of(context, first)?.let { org.hearth.ember.media.softStill(it, 1080) }?.first }.getOrNull()
         }
     }
     fun megabytes(b: Long) = if (b >= 1_048_576) "%.1f MB".format(b / 1_048_576.0) else "${maxOf(1, b / 1024)} KB"

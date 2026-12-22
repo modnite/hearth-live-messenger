@@ -97,6 +97,8 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Option<Decoded> {
 /// All animations together stay under this many bytes; the oldest stop playing (their first frame stays).
 const ANIMS_MAX_BYTES: usize = 128 << 20;
 
+/// Videos looked into at once for their first picture.
+static VIDEOS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 /// Pictures decode two at a time, so a page of GIFs cannot take every core and all the memory at once.
 static DECODES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 /// Drawer pictures are fetched six at a time, first asked for first.
@@ -166,6 +168,37 @@ impl Pictures {
                     app.pictures_changed();
                 });
             }
+        });
+        None
+    }
+
+    /// The first picture of a video, which `load` finds in it.
+    pub fn video<F>(&self, key: &str, load: impl FnOnce() -> F) -> Option<(Image, f32)>
+    where
+        F: Future<Output = Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>> + Send + 'static,
+    {
+        if let Some(v) = self.map.borrow().get(key) {
+            return v.clone();
+        }
+        self.map.borrow_mut().insert(key.to_string(), None);
+        let (fut, key) = (load(), key.to_string());
+        tokio::spawn(async move {
+            let still = {
+                let _slot = VIDEOS.acquire().await.ok();
+                fut.await
+            };
+            crate::app::ui(move |app| {
+                match still {
+                    Some(b) => {
+                        let aspect = b.width() as f32 / b.height().max(1) as f32;
+                        app.pictures.map.borrow_mut().insert(key, Some((Image::from_rgba8(b), aspect)));
+                    }
+                    None => {
+                        app.pictures.failed.borrow_mut().insert(key);
+                    }
+                }
+                app.pictures_changed();
+            });
         });
         None
     }
@@ -273,10 +306,6 @@ impl Pictures {
     /// Whether the picture for `key` could not be had.
     pub fn failed(&self, key: &str) -> bool {
         self.failed.borrow().contains(key)
-    }
-
-    pub fn put(&self, key: &str, image: Image, aspect: f32) {
-        self.map.borrow_mut().insert(key.to_string(), Some((image, aspect)));
     }
 
     pub fn clear(&self) {

@@ -24,7 +24,8 @@ struct Choice {
 fn main() -> anyhow::Result<()> {
     // `--check`: what the build script runs on the finished installer. Unpacks in memory only, installs nothing.
     if std::env::args().any(|a| a == "--check") {
-        let good = unpack().is_ok_and(|f| f.len() == 2 && f[1].0 == "Hearth Live Messenger.exe" && f.iter().all(|x| !x.1.is_empty()));
+        let want = ["hearth-app.exe", "Hearth Live Messenger.exe", "hearthmedia.dll", "hearthmedia-licenses.txt"];
+        let good = unpack().is_ok_and(|f| f.iter().map(|x| x.0.as_str()).eq(want) && f.iter().all(|x| !x.1.is_empty()));
         std::process::exit(if good { 0 } else { 1 });
     }
     // the elevated copy the installer starts for the Defender exclusion: `--defender=Add|Remove "<folder>"`
@@ -652,7 +653,7 @@ mod sys {
         let desktop: String = key.get_value("DesktopLink").unwrap_or_default();
         close_running();
         if !folder.is_empty() {
-            for name in ["hearth-app.exe", EXE] {
+            for name in ["hearth-app.exe", EXE, "hearthmedia.dll", "hearthmedia-licenses.txt"] {
                 let f = Path::new(&folder).join(name);
                 if f.exists() && std::fs::remove_file(&f).is_err() {
                     anyhow::bail!("Hearth is still open. Close it and try again.");
@@ -701,8 +702,9 @@ mod tests {
             println!("{name}: {} bytes", data.len());
         }
         if !super::PAYLOAD.is_empty() {
-            assert_eq!(files.len(), 2);
+            assert_eq!(files.len(), 4);
             assert_eq!(files[1].0, "Hearth Live Messenger.exe");
+            assert_eq!(files[2].0, "hearthmedia.dll");
         }
     }
 }

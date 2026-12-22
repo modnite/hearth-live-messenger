@@ -58,7 +58,7 @@ class StickerPickerShotTest {
         )
     }
 
-    private val picture: @Composable (String?, String?, Modifier) -> Unit = { url, _, modifier ->
+    internal val picture: @Composable (String?, String?, Modifier) -> Unit = { url, _, modifier ->
         val bytes = url?.let { javaClass.getResource("/stickers/$it.png")?.readBytes() }
         if (bytes != null) Image(BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap(), null, modifier, contentScale = ContentScale.Fit)
         else Box(modifier)
@@ -89,7 +89,7 @@ class StickerPickerShotTest {
         }
     }
 
-    private fun shelves(shelf: Shelf, query: String = "") = @Composable {
+    internal fun shelves(shelf: Shelf, query: String = "") = @Composable {
         StickerShelves(
             state = state, resolve = { it }, onSend = {}, onSendOnline = {}, onSendBytes = { _, _, _ -> }, onFavourite = {},
             onSignalFavourite = { _, _, _ -> }, onKeepOnline = {}, search = { _, _ -> emptyList<OnlineItem>() },
