@@ -57,7 +57,7 @@ fn first_url(text: &str) -> Option<&str> {
 /// What a message shows for its first link. `raw` is the body as it was sent.
 pub fn of(encrypted_room: bool, raw: Option<&str>, text: &str) -> LinkInfo {
     // what was said in secret stays off the server
-    if encrypted_room || hearth_core::e2ee::SessionE2ee::is_encrypted(raw) {
+    if encrypted_room || hearth_core::session::SessionE2ee::is_encrypted(raw) {
         return LinkInfo::default();
     }
     let Some(url) = first_url(text) else { return LinkInfo::default() };

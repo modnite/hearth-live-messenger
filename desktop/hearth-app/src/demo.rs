@@ -119,8 +119,41 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     } else {
         msgs
     };
+    // --links: link cards; --sticker: a sticker with its menu open. Pictures from HEARTH_DEMO_PICTURES=DIR (cafe, trail, sticker .png)
+    let arg = |n: &str| std::env::args().any(|a| a == n);
+    let msgs = if arg("--links") || arg("--sticker") {
+        let dir = std::path::PathBuf::from(std::env::var("HEARTH_DEMO_PICTURES").unwrap_or_default());
+        let scale = c.window().scale_factor();
+        let card = |mut m: Msg, url: &str, pic: &str, site: &str, title: &str, text: &str| {
+            let some = |s: &str| Some(s.to_string());
+            let p = hearth_core::models::LinkPreview { url: some(url), title: some(title), description: some(text), site_name: some(site), image: None };
+            let picture = std::fs::read(dir.join(pic)).ok().and_then(|b| crate::link_card::fit(&b, scale)).map(slint::Image::from_rgba8);
+            m.link = crate::link_card::info(url, &p, picture);
+            let b = crate::convo::blocks_of(&m.body, &[]);
+            m.formatted = true;
+            m.blocks = ModelRc::new(VecModel::from(b));
+            m
+        };
+        if arg("--links") {
+            vec![
+                card(msg(false, "Mira says:", "Here? https://caferosa.example/menu"), "https://caferosa.example/menu", "cafe.png", "Cafe Rosa", "Menu and opening hours", "Fresh pasta, wood-fired pizza and coffee, every day until 10pm."),
+                card(mine("You say:", "This one https://trails.example/ridge-loop", "13:58", "✓✓"), "https://trails.example/ridge-loop", "trail.png", "Trails", "Ridge loop from the station", "A 9 km loop with two climbs and a picnic spot at the top."),
+            ]
+        } else {
+            let still = slint::Image::load_from_path(&dir.join("sticker.png")).unwrap_or_default();
+            let a = crate::Attachment { kind: "sticker".into(), has_picture: true, picture: still, aspect: 1.0, progress: -1.0, ..Default::default() };
+            c.set_menu_sticker("Add to favourites".into());
+            c.set_menu_index(1);
+            c.set_menu_at(slint::LogicalPosition::new(126.0, 226.0));
+            vec![mine("You say:", "Lift is sorted for Saturday", "13:52", "✓✓"), Msg { attachments: ModelRc::new(VecModel::from(vec![a])), ..msg(false, "Mira says:", "") }]
+        }
+    } else {
+        msgs
+    };
     crate::convo::wire_paste(&c, "demo");
-    c.set_pinned_text("The usual place, 7pm".into());
+    if !arg("--links") && !arg("--sticker") {
+        c.set_pinned_text("The usual place, 7pm".into());
+    }
     let (grid, w) = (std::cell::RefCell::new(crate::emoji::Grid::default()), c.as_weak());
     c.on_grid_moved(move |width, top, height| {
         if let Some(c) = w.upgrade() {
@@ -148,7 +181,9 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         c.set_members(ModelRc::new(VecModel::from(vec![m("Mira", "online"), m("Jonas", "online"), m("Priya", "busy"), m("Sam", "away"), m("Lee", "offline"), m("Ana", "offline")])));
         c.set_first_offline(4);
     }
-    c.set_typing_line("Mira is typing...".into());
+    if !arg("--links") && !arg("--sticker") {
+        c.set_typing_line("Mira is typing...".into());
+    }
     Ok(c)
 }
 
@@ -179,7 +214,26 @@ pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<Call
 pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
     let w = OptionsWindow::new()?;
     let it = |kind: &str, key: &str, label: &str| SettingItem { kind: kind.into(), key: key.into(), label: label.into(), selected: -1, progress: -1.0, ..Default::default() };
-    let items = if page == "about" {
+    let items = if page == "packs" {
+        // --demo-options=packs: the first three packs in HEARTH_DEMO_PACKS=DIR (folders with pack.json) are mine
+        w.set_page(4);
+        let mut rows = vec![];
+        let mut dirs: Vec<_> = std::fs::read_dir(std::env::var("HEARTH_DEMO_PACKS").unwrap_or_default()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for d in dirs {
+            let Some(j) = std::fs::read(d.join("pack.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
+            let text = |k: &str| j[k].as_str().map(String::from);
+            let mut files: Vec<_> = std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x != "json")).collect();
+            files.sort();
+            let p = hearth_core::stickers::StickerPack { id: text("title"), title: text("title"), author: text("author"), count: files.len() as i32, ..Default::default() };
+            let cover = files.first().and_then(|f| std::fs::read(f).ok()).and_then(|b| crate::packs::shrink(&b, 80)).map(slint::Image::from_rgba8);
+            rows.push(crate::packs::row_of(&p, cover));
+        }
+        let more = rows.split_off(rows.len().min(3));
+        w.global::<PackState>().set_mine(ModelRc::new(VecModel::from(rows)));
+        w.global::<PackState>().set_more(ModelRc::new(VecModel::from(more)));
+        vec![]
+    } else if page == "about" {
         w.set_page(crate::options::ABOUT);
         vec![
             SettingItem { value: "Hearth Live Messenger 2.1.2".into(), ..it("value", "", "Software") },
