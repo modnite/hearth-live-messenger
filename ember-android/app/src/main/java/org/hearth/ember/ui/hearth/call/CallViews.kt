@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -214,18 +215,18 @@ private fun sideInsets(): PaddingValues {
     return PaddingValues(start = start, end = end)
 }
 
-/** In-call screen: title with count and time, a dismissable notice, the tiles, the pill row and the round buttons. */
+/** In-call screen: title with count and time, a dismissable notice, the tiles and the round buttons. The rest is behind Settings ([CallSettingsCard]). */
 @Composable
 fun InCallView(
     state: InCallState,
     onBack: () -> Unit,
     onDismissNotice: () -> Unit,
-    onFit: () -> Unit,
-    onShareScreen: () -> Unit,
-    onQuality: () -> Unit,
+    /** Only asked for while sharing: starting is in the settings. */
+    onStopSharing: () -> Unit,
     onMute: () -> Unit,
     onCamera: () -> Unit,
     onAudio: () -> Unit,
+    onSettings: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     /** Draws a participant's video over the tile; leave empty for the plain tile. */
@@ -237,6 +238,7 @@ fun InCallView(
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(H.Dark)) {
         val short = maxHeight < 480.dp && maxWidth > maxHeight
+        val tight = maxHeight < 330.dp
         val header: @Composable (Modifier) -> Unit = { m ->
             Row(m, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(32.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
@@ -253,9 +255,7 @@ fun InCallView(
             }
         }
         val pills: @Composable () -> Unit = {
-            if (state.showFit) PillButton(if (state.fitVideo) "Fit" else "Fill", ButtonKind.Plain, onClick = onFit)
-            PillButton(if (state.sharingScreen) "Stop sharing" else "Share screen", if (state.sharingScreen) ButtonKind.Primary else ButtonKind.Plain, onClick = onShareScreen)
-            PillButton("Quality: ${state.qualityLabel}", ButtonKind.Plain, onClick = onQuality)
+            if (state.sharingScreen) PillButton("Stop sharing", ButtonKind.Primary, onClick = onStopSharing)
         }
         val buttons: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
             val off = Color(0xFFE8F1F7)
@@ -264,13 +264,14 @@ fun InCallView(
             if (state.cameraOn) RoundCallButton("Camera", Icons.Filled.Videocam, PanelEdge, size, onCamera)
             else RoundCallButton("Camera", Icons.Filled.VideocamOff, PanelEdge, size, onCamera)
             RoundCallButton("Audio", Icons.AutoMirrored.Filled.VolumeUp, PanelEdge, size, onAudio)
+            RoundCallButton("Settings", Icons.Filled.Tune, PanelEdge, size, onSettings)
             RoundCallButton("Leave", Icons.Filled.CallEnd, RedDecline, size, onLeave)
         }
         if (!short) Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBar).padding(sideInsets())) {
             header(Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
             if (state.notice != null) NoticeStrip(state.notice, onClose = onDismissNotice)
             Tiles(state.participants, state.featuredId, video, onTileClick, onTileLongClick, false, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) { pills() }
+            if (state.sharingScreen) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) { pills() }
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 26.dp), horizontalArrangement = Arrangement.SpaceAround) { buttons(56.dp) }
         } else Row(Modifier.fillMaxSize().padding(org.hearth.ember.ui.hearth.safeEdges()).windowInsetsPadding(BottomBar)) {
             // A phone on its side: one row across the top, the tiles under it, the round buttons standing at the right edge.
@@ -282,7 +283,7 @@ fun InCallView(
                 if (state.notice != null) NoticeStrip(state.notice, onClose = onDismissNotice)
                 Tiles(state.participants, state.featuredId, video, onTileClick, onTileLongClick, true, Modifier.weight(1f).padding(start = 8.dp, end = 4.dp, bottom = 8.dp))
             }
-            Column(Modifier.fillMaxHeight().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) { buttons(52.dp) }
+            Column(Modifier.fillMaxHeight().padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) { buttons(if (tight) 48.dp else 52.dp) }
         }
     }
 }

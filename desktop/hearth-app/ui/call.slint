@@ -1,7 +1,7 @@
 // The call window: always night sky. Tiles with video or the person's tile, a round dock:
-// camera, mic, layout, people, fullscreen, Leave.
+// camera, mic, share screen, people, settings, Leave. Everything else is in the settings.
 import { H, T } from "theme.slint";
-import { G, Glyph, FramedTile, HearthSpinner, PillButton, PillKind } from "parts.slint";
+import { G, Glyph, FramedTile, HearthSpinner, HearthSwitch } from "parts.slint";
 
 export struct CallTile {
     id: string,
@@ -89,6 +89,57 @@ component Tile inherits Rectangle {
     }
 }
 
+// The settings panel is on the call's night sky whatever the theme, so its rows carry their own colours.
+component SettingRow inherits Rectangle {
+    in property <string> text;
+    in property <string> value;       // shown with an arrow: the row opens a list
+    in property <bool> open;
+    callback clicked();
+    height: 33px;
+    border-radius: 7px;
+    background: value != "" && ta.has-hover ? #ffffff14 : transparent;
+    ta := TouchArea { enabled: root.value != ""; mouse-cursor: root.value != "" ? pointer : default; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text { text: root.text; color: T.call-text; font-size: T.body; vertical-alignment: center; horizontal-stretch: root.value != "" ? 0 : 1; }
+        if root.value != "": Text { text: root.value + (root.open ? "  \u{25B4}" : "  \u{25BE}"); color: T.call-soft; font-size: T.body; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 2px; @children } }
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 26px;
+    width: l.preferred-width + 24px;
+    border-radius: 13px;
+    background: on ? #1f4b65 : ta.has-hover ? #ffffff14 : transparent;
+    l := Text { text: root.text; font-size: T.body; font-weight: 600; color: root.on ? #d6eefa : #8cc6ec; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component ChoiceList inherits VerticalLayout {
+    in property <[string]> names;
+    in property <int> picked;
+    callback pick(int);
+    padding-left: 8px;
+    padding-bottom: 6px;
+    for d[i] in root.names: Rectangle {
+        height: 27px;
+        border-radius: 6px;
+        background: i == root.picked ? #4aa8dc40 : ta.has-hover ? #ffffff14 : transparent;
+        Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; font-size: T.body; vertical-alignment: center; height: parent.height; overflow: elide; }
+        ta := TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
+    }
+}
+
+component Split inherits Rectangle {
+    height: 11px;
+    Rectangle { x: 8px; width: parent.width - 16px; height: 1px; background: #2a4354; }
+}
+
 export component CallWindow inherits Window {
     in-out property <string> call-title;
     in-out property <string> state-line: "Connecting";   // "Calling", "2 connected · 1:23", "Reconnecting"
@@ -105,13 +156,11 @@ export component CallWindow inherits Window {
     in-out property <bool> full: false;
     // Fit: every camera picture whole (bars around it). Fill: cropped to fill its tile. Like Android.
     in-out property <bool> fit-video: true;
-    in-out property <bool> show-fit: false;
     // screen sharing, with Android's three qualities
     in-out property <bool> sharing: false;
     in-out property <[string]> qualities;
     in-out property <int> quality-index: 1;
     in-out property <string> quality-label: "Everyday";
-    property <bool> quality-open: false;
     callback toggle-screen();
     callback pick-quality(int);
     in-out property <[string]> mics;
@@ -121,7 +170,16 @@ export component CallWindow inherits Window {
     in-out property <int> speaker-index;
     in-out property <int> camera-index;
     property <bool> people-open: false;
-    property <bool> devices-open: false;
+    property <bool> settings-open: false;
+    property <string> list-open;                        // the settings row whose list is out
+    in-out property <bool> mirror-me: true;
+    in-out property <int> backdrop: 0;                  // 0 as it is, 1 blurred, 2 removed
+    in-out property <[color]> colours;
+    in-out property <int> colour-index: 0;
+    callback set-mirror(bool);
+    callback pick-background(int, int);                 // kind, colour
+    // for the demo pictures
+    public function open-settings() { root.settings-open = true; }
     property <int> person-menu: -1;
     callback toggle-mic();
     callback toggle-camera();
@@ -146,6 +204,7 @@ export component CallWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if (e.text == Key.Escape && root.settings-open) { root.settings-open = false; return accept; }
             if (e.text == Key.Escape && root.full) { root.toggle-full(); return accept; }
             if (e.text == "m" && e.modifiers.control) { root.toggle-mic(); return accept; }
             reject
@@ -185,7 +244,7 @@ export component CallWindow inherits Window {
     property <length> stage-x: 16px;
     property <length> stage-y: 76px;
     property <length> stage-w: root.width - 32px;
-    property <length> stage-h: root.height - 76px - 96px - (root.connected ? 40px : 0);
+    property <length> stage-h: root.height - 76px - 96px;
     property <int> n: root.tiles.length;
     property <int> cols: n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
     property <int> rows: ceil(n / cols);
@@ -294,17 +353,6 @@ export component CallWindow inherits Window {
         }
     }
 
-    // pills above the dock (Android's pill row)
-    if !root.ringing-in && root.connected: HorizontalLayout {
-        y: root.height - 16px - 64px - 10px - 30px;
-        height: 30px;
-        alignment: center;
-        spacing: 8px;
-        if root.show-fit: PillButton { text: root.fit-video ? "Fit" : "Fill"; clicked => { root.fit-video = !root.fit-video; } }
-        PillButton { text: root.sharing ? "Stop sharing" : "Share screen"; kind: root.sharing ? PillKind.primary : PillKind.plain; clicked => { root.toggle-screen(); } }
-        PillButton { text: "Quality: " + root.quality-label; clicked => { root.quality-open = !root.quality-open; root.people-open = false; root.devices-open = false; } }
-    }
-
     // dock
     if !root.ringing-in: Rectangle {
         y: root.height - self.height - 16px;
@@ -322,10 +370,9 @@ export component CallWindow inherits Window {
             spacing: 8px;
             DockButton { glyph: root.camera-on ? G.camera : G.camera-off; on: root.camera-on; enabled: !root.camera-busy; clicked => { root.toggle-camera(); } }
             DockButton { glyph: root.mic-on ? G.mic : G.mic-off; on: root.mic-on; clicked => { root.toggle-mic(); } }
-            DockButton { glyph: root.focus-layout ? G.grid : G.focus; clicked => { root.focus-layout = !root.focus-layout; } }
-            DockButton { glyph: G.group; on: root.people-open; clicked => { root.people-open = !root.people-open; root.devices-open = false; } }
-            DockButton { glyph: G.tune; on: root.devices-open; clicked => { root.devices-open = !root.devices-open; root.people-open = false; } }
-            DockButton { glyph: G.fullscreen; on: root.full; clicked => { root.toggle-full(); } }
+            DockButton { glyph: G.share; on: root.sharing; enabled: root.connected || root.sharing; clicked => { root.toggle-screen(); } }
+            DockButton { glyph: G.group; on: root.people-open; clicked => { root.people-open = !root.people-open; root.settings-open = false; } }
+            DockButton { glyph: G.tune; on: root.settings-open; clicked => { root.settings-open = !root.settings-open; root.list-open = ""; root.people-open = false; } }
             Rectangle { width: 1px; background: #2f4150; }
             Rectangle {
                 width: 118px;
@@ -344,36 +391,8 @@ export component CallWindow inherits Window {
     }
 
     // people panel
-    if root.people-open || root.devices-open || root.quality-open || root.person-menu >= 0: TouchArea {
-        clicked => { root.people-open = false; root.devices-open = false; root.quality-open = false; root.person-menu = -1; }
-    }
-    if root.quality-open: Rectangle {
-        x: (root.width - self.width) / 2;
-        y: root.height - self.height - 132px;
-        width: 260px;
-        height: qcol.preferred-height;
-        border-radius: 12px;
-        background: #0e1c26f2;
-        border-width: 1px;
-        border-color: #2a3a48;
-        qcol := VerticalLayout {
-            padding: 8px;
-            spacing: 2px;
-            Text { text: "Screen sharing quality"; color: T.call-text; font-size: T.body; font-weight: 700; height: 26px; vertical-alignment: center; x: 8px; }
-            for q[i] in root.qualities: Rectangle {
-                height: 34px;
-                border-radius: 8px;
-                background: qta.has-hover ? #ffffff14 : transparent;
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 8px;
-                    Text { text: i == root.quality-index ? "✓" : ""; width: 14px; color: T.call-text; vertical-alignment: center; }
-                    Text { text: q; color: T.call-text; font-size: T.body; vertical-alignment: center; }
-                }
-                qta := TouchArea { mouse-cursor: pointer; clicked => { root.pick-quality(i); root.quality-open = false; } }
-            }
-        }
+    if root.people-open || root.settings-open || root.person-menu >= 0: TouchArea {
+        clicked => { root.people-open = false; root.settings-open = false; root.person-menu = -1; }
     }
     if root.people-open: Rectangle {
         x: (root.width - self.width) / 2;
@@ -436,45 +455,62 @@ export component CallWindow inherits Window {
         }
     }
 
-    // devices panel
-    if root.devices-open: Rectangle {
+    // settings
+    if root.settings-open: Rectangle {
         x: (root.width - self.width) / 2;
         y: root.height - self.height - 92px;
-        width: 300px;
-        height: dl.preferred-height;
+        width: min(360px, root.width - 32px);
+        // a small window scrolls it
+        height: min(root.height - 104px, sl.preferred-height);
         border-radius: 12px;
-        background: #16242ff2;
+        background: #16242f;
         border-width: 1px;
         border-color: #2f4150;
+        clip: true;
         TouchArea { }
-        dl := VerticalLayout {
-            padding: 10px;
-            spacing: 2px;
-            Text { text: "Microphone"; color: T.call-soft; font-size: T.tiny; }
-            for d[i] in root.mics: Rectangle {
-                height: 26px;
-                border-radius: 6px;
-                background: i == root.mic-index ? #4aa8dc40 : m1.has-hover ? #ffffff14 : transparent;
-                Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; vertical-alignment: center; height: parent.height; overflow: elide; }
-                m1 := TouchArea { clicked => { root.pick-device("mic", i); } }
-            }
-            Rectangle { height: 6px; }
-            Text { text: "Speaker"; color: T.call-soft; font-size: T.tiny; }
-            for d[i] in root.speakers: Rectangle {
-                height: 26px;
-                border-radius: 6px;
-                background: i == root.speaker-index ? #4aa8dc40 : m2.has-hover ? #ffffff14 : transparent;
-                Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; vertical-alignment: center; height: parent.height; overflow: elide; }
-                m2 := TouchArea { clicked => { root.pick-device("speaker", i); } }
-            }
-            Rectangle { height: 6px; }
-            Text { text: "Camera"; color: T.call-soft; font-size: T.tiny; }
-            for d[i] in root.cameras: Rectangle {
-                height: 26px;
-                border-radius: 6px;
-                background: i == root.camera-index ? #4aa8dc40 : m3.has-hover ? #ffffff14 : transparent;
-                Text { x: 8px; width: parent.width - 16px; text: d; color: T.call-text; vertical-alignment: center; height: parent.height; overflow: elide; }
-                m3 := TouchArea { clicked => { root.pick-device("camera", i); } }
+        Flickable {
+            content-height: sl.preferred-height;
+            sl := VerticalLayout {
+                alignment: start;
+                padding: 8px;
+                SettingRow { text: "Microphone"; value: root.mics.length == 0 ? "None" : root.mics[root.mic-index]; open: root.list-open == "mic"; clicked => { root.list-open = root.list-open == "mic" ? "" : "mic"; } }
+                if root.list-open == "mic": ChoiceList { names: root.mics; picked: root.mic-index; pick(i) => { root.pick-device("mic", i); root.list-open = ""; } }
+                SettingRow { text: "Speaker"; value: root.speakers.length == 0 ? "None" : root.speakers[root.speaker-index]; open: root.list-open == "speaker"; clicked => { root.list-open = root.list-open == "speaker" ? "" : "speaker"; } }
+                if root.list-open == "speaker": ChoiceList { names: root.speakers; picked: root.speaker-index; pick(i) => { root.pick-device("speaker", i); root.list-open = ""; } }
+                SettingRow { text: "Camera"; value: root.cameras.length == 0 ? "None" : root.cameras[root.camera-index]; open: root.list-open == "camera"; clicked => { root.list-open = root.list-open == "camera" ? "" : "camera"; } }
+                if root.list-open == "camera": ChoiceList { names: root.cameras; picked: root.camera-index; pick(i) => { root.pick-device("camera", i); root.list-open = ""; } }
+                Split { }
+                SettingRow {
+                    text: "Background";
+                    for name[i] in ["Off", "Blur", "Remove"]: Choice { text: name; on: root.backdrop == i; clicked => { root.backdrop = i; root.pick-background(i, root.colour-index); } }
+                }
+                if root.backdrop == 2: SettingRow {
+                    text: "Colour";
+                    for c[i] in root.colours: Rectangle {
+                        width: 30px;
+                        height: 30px;
+                        border-radius: 15px;
+                        border-width: i == root.colour-index ? 2px : 0;
+                        border-color: #4aaee0;
+                        Rectangle { width: 22px; height: 22px; border-radius: 11px; background: c; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.colour-index = i; root.pick-background(2, i); } }
+                    }
+                }
+                SettingRow { text: "Mirror my picture"; HearthSwitch { off-colour: #3a4b57; checked <=> root.mirror-me; toggled(on) => { root.set-mirror(on); } } }
+                Split { }
+                SettingRow {
+                    text: "Layout";
+                    Choice { text: "Grid"; on: !root.focus-layout; clicked => { root.focus-layout = false; } }
+                    Choice { text: "Focus"; on: root.focus-layout; clicked => { root.focus-layout = true; } }
+                }
+                SettingRow {
+                    text: "Video";
+                    Choice { text: "Fit"; on: root.fit-video; clicked => { root.fit-video = true; } }
+                    Choice { text: "Fill"; on: !root.fit-video; clicked => { root.fit-video = false; } }
+                }
+                SettingRow { text: "Full screen"; HearthSwitch { off-colour: #3a4b57; checked: root.full; toggled => { root.toggle-full(); } } }
+                SettingRow { text: "Screen sharing quality"; value: root.quality-label; open: root.list-open == "quality"; clicked => { root.list-open = root.list-open == "quality" ? "" : "quality"; } }
+                if root.list-open == "quality": ChoiceList { names: root.qualities; picked: root.quality-index; pick(i) => { root.pick-quality(i); root.list-open = ""; } }
             }
         }
     }

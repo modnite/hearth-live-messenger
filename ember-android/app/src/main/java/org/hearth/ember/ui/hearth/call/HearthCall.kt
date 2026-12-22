@@ -241,7 +241,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
     val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
     val shownFit by controller.shownFit.collectAsState()
     var outputs by remember { mutableStateOf(false) }
-    var quality by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var shareQuality by remember { mutableStateOf(controller.shareQuality) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var pinned by remember { mutableStateOf<String?>(null) }
@@ -300,8 +300,6 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             cameraOn = state.camOn,
             audioRoute = state.output?.label ?: "Speaker",
             sharingScreen = state.screenOn,
-            fitVideo = shownFit,
-            qualityLabel = shareQuality.label,
             status = when {
                 state.reconnecting -> "Reconnecting\u2026"
                 state.phase == Phase.Connecting -> "Connecting\u2026"
@@ -309,7 +307,6 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
                 else -> null
             },
             featuredId = featured,
-            showFit = others.any { it.camOn } || sharers.isNotEmpty(),
         ),
         onBack = onMinimize,
         onDismissNotice = {
@@ -320,15 +317,11 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
                 else -> hiddenPeers = hiddenPeers + k
             }
         },
-        onFit = { if (group || sharers.isNotEmpty()) controller.toggleFit() else controller.setFit(!shownFit) },
-        onShareScreen = {
-            if (state.screenOn) controller.stopScreen()
-            else shareLauncher.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
-        },
-        onQuality = { quality = true },
+        onStopSharing = { controller.stopScreen() },
         onMute = { controller.toggleMic() },
         onCamera = { controller.toggleCamera() },
         onAudio = { if (state.outputs.size > 2) outputs = true else controller.toggleSpeaker() },
+        onSettings = { settings = true },
         onLeave = { controller.hangup(); onMinimize() },
         video = { tile ->
             val big = tile.id == featured
@@ -353,10 +346,33 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
     )
 
     if (outputs) OutputMenu(controller, state) { outputs = false }
-    if (quality) HearthMenu(
-        "Screen sharing quality",
-        CallController.ShareQuality.entries.map { q -> MenuItem("${q.label} \u00B7 ${q.note}", checked = shareQuality == q) { controller.shareQuality = q; shareQuality = q } },
-    ) { quality = false }
+    if (settings) {
+        val mirrorSelf by app.prefs.mirrorSelfPicture.collectAsState()
+        val background by app.prefs.callBackground.collectAsState()
+        val colour by app.prefs.callColour.collectAsState()
+        val echo by app.prefs.softwareEcho.collectAsState()
+        val qualities = CallController.ShareQuality.entries
+        CallSettings(
+            CallSettingsState(
+                sharingScreen = state.screenOn, qualities = qualities.map { "${it.label} \u00B7 ${it.note}" }, quality = shareQuality.ordinal, qualityLabel = shareQuality.label,
+                lenses = state.lenses.map { CameraLens(it.id, lensWord(it), it.front) }, lensId = state.lens?.id,
+                background = background, colour = colour, mirror = mirrorSelf, fitVideo = shownFit, extraEcho = echo,
+            ),
+            onShareScreen = {
+                settings = false
+                if (state.screenOn) controller.stopScreen()
+                else shareLauncher.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
+            },
+            onQuality = { controller.shareQuality = qualities[it]; shareQuality = qualities[it] },
+            onLens = { id -> state.lenses.firstOrNull { it.id == id }?.let(controller::selectLens) },
+            onBackground = app.prefs::setCallBackground,
+            onColour = app.prefs::setCallColour,
+            onMirror = app.prefs::setMirrorSelfPicture,
+            onFit = { controller.setFit(it) },
+            onExtraEcho = controller::setExtraEcho,
+            onDismiss = { settings = false },
+        )
+    }
     menuFor?.let { id ->
         val person = state.people.firstOrNull { it.identity == id }
         val items = buildList {
