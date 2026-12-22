@@ -2,6 +2,14 @@
 
 One entry per release. All dates are 2026.
 
+## 1.22.0 (22 Dec)
+- Call settings are behind one button on the call screen. You can blur your background or replace it with a colour.
+- Video fills the call screen by default.
+- More video formats play and have thumbnails.
+- Fixed: going back after a call could show an empty call screen.
+- Fixed: a second nudge from the same person now raises the count on their own line.
+- Fixed: the typing sound kept repeating.
+
 ## 1.21.0 (21 Dec)
 - A new nudge icon, the same on Android, Windows and Linux.
 - Photos can be edited before they go: crop, turn, flip and straighten, draw (pen, highlighter, arrow, box, circle), write words, and hide parts with pixels, blur or black. What is hidden or cropped off is not in the picture that is sent. The same on Windows and Linux.
