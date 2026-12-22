@@ -260,6 +260,10 @@ impl Conv {
             c.win.set_ask_key("pins-clear".into());
             c.win.set_ask_open(true);
         });
+        on!(on_scale_changed, |c, app| {
+            let _ = &c;
+            app.apply_wallpaper();
+        });
         on!(on_attach, |c, app| c.attach(&app, false));
         on!(on_attach_photos, |c, app| c.attach(&app, true));
         on!(on_mic_start, |c, app| c.mic_start(&app));

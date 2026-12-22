@@ -308,7 +308,8 @@ pub fn render_tile(ink: (u8, u8, u8), dark: bool, scale: f32) -> SharedPixelBuff
     buf
 }
 
-/// The finished doodle tile, kept while the ink and scale stay the same; all chat windows share it.
+/// A finished doodle tile, shared by all chat windows with the same ink and scale. A few are kept: chats on two monitors with
+/// different scales each need their own.
 #[derive(Clone, PartialEq)]
 pub struct TileKey {
     pub ink: (u8, u8, u8),
@@ -317,27 +318,32 @@ pub struct TileKey {
 }
 
 thread_local! {
-    static TILE: RefCell<Option<(TileKey, Image)>> = const { RefCell::new(None) };
-    static PENDING: RefCell<Option<TileKey>> = const { RefCell::new(None) };
+    static TILES: RefCell<Vec<(TileKey, Image)>> = const { RefCell::new(vec![]) };
+    static PENDING: RefCell<Vec<TileKey>> = const { RefCell::new(vec![]) };
     static PHOTO_IMG: RefCell<Option<(std::time::SystemTime, Image)>> = const { RefCell::new(None) };
 }
 
 /// The tile for [key] if it is ready. If not, it is drawn on another thread and [ready] runs on the UI thread once it is.
 pub fn tile(key: TileKey, ready: impl FnOnce() + Send + 'static) -> Option<Image> {
-    if let Some(img) = TILE.with(|t| t.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, i)| i.clone())) {
+    if let Some(img) = TILES.with(|t| t.borrow().iter().find(|(k, _)| *k == key).map(|(_, i)| i.clone())) {
         return Some(img);
     }
-    if PENDING.with(|p| p.borrow().as_ref() == Some(&key)) {
+    if PENDING.with(|p| p.borrow().contains(&key)) {
         return None;
     }
-    PENDING.with(|p| *p.borrow_mut() = Some(key.clone()));
+    PENDING.with(|p| p.borrow_mut().push(key.clone()));
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let buf = render_tile(key.ink, key.dark, key.scale_x100 as f32 / 100.0);
         log::info!("doodle tile drawn in {:?}", started.elapsed());
         let _ = slint::invoke_from_event_loop(move || {
-            TILE.with(|t| *t.borrow_mut() = Some((key, Image::from_rgba8(buf))));
-            PENDING.with(|p| *p.borrow_mut() = None);
+            PENDING.with(|p| p.borrow_mut().retain(|k| *k != key));
+            TILES.with(|t| {
+                let mut t = t.borrow_mut();
+                t.retain(|(k, _)| k.ink == key.ink && k.dark == key.dark);
+                t.truncate(3);
+                t.insert(0, (key, Image::from_rgba8(buf)));
+            });
             ready();
         });
     });

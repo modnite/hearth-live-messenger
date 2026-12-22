@@ -570,6 +570,10 @@ export component ConversationWindow inherits Window {
     callback pin-show(string);
     callback pin-forget(string);
     callback pins-clear();
+    // the window's scale changed: another monitor, or on Wayland the real scale arriving once the window is up
+    callback scale-changed();
+    property <length> device-px: 1phx;
+    changed device-px => { root.scale-changed(); }
 
     title: (is-group ? peer-name : peer-name) + " - Conversation";
     preferred-width: is-group ? 560px : 485px;
