@@ -76,7 +76,7 @@ async fn pick_some(ask: Ask, many: bool) -> Vec<PathBuf> {
         l.unwrap_or_default().iter().map(|f| f.path().to_path_buf()).collect()
     } else {
         let from = from.or_else(home).unwrap_or_default();
-        program(ask, from.join(""), if many { Way::Many } else { Way::One }).await
+        program(ask, from, if many { Way::Many } else { Way::One }).await
     };
     keep_folder("open", l.first());
     l
@@ -141,27 +141,26 @@ async fn portal() -> bool {
 /// Keeps the dialog above the window it was asked for in (GNOME would only say that a window is ready otherwise).
 #[cfg(target_os = "linux")]
 async fn over_window(d: rfd::AsyncFileDialog) -> rfd::AsyncFileDialog {
+    use slint::winit_030::WinitWindowAccessor;
     use slint::ComponentHandle;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let plain = d.clone();
-    ui(move |app| {
-        use slint::winit_030::WinitWindowAccessor;
-        let mut d = d;
-        let mut put = |w: &slint::Window| {
-            w.with_winit_window(|w| {
-                if w.has_focus() {
-                    d = d.clone().set_parent(w);
-                }
-            });
-        };
-        put(app.main.window());
-        app.convs.borrow().values().for_each(|c| put(c.win.window()));
-        if let Some(o) = app.options.borrow().as_ref() {
-            put(o.win.window());
+    let _ = slint::invoke_from_event_loop(move || {
+        let over = |w: &slint::Window| w.with_winit_window(|w| w.has_focus().then(|| d.clone().set_parent(w))).flatten();
+        let mut found = None;
+        let mut look = |w: &slint::Window| found = found.take().or_else(|| over(w));
+        CHATS.with_borrow(|l| l.iter().filter_map(|(w, _)| w.upgrade()).for_each(|w| look(w.window())));
+        crate::viewer::with_window(&mut look);
+        crate::send::with_windows(&mut look);
+        if let Some(d) = found {
+            let _ = tx.send(d);
+            return;
         }
-        crate::viewer::with_window(&mut put);
-        crate::send::with_windows(&mut put);
-        let _ = tx.send(d);
+        ui(move |app| {
+            let over = |w: &slint::Window| w.with_winit_window(|w| w.has_focus().then(|| d.clone().set_parent(w))).flatten();
+            let found = over(app.main.window()).or_else(|| over(app.options.borrow().as_ref()?.win.window()));
+            let _ = tx.send(found.unwrap_or(d));
+        });
     });
     rx.await.unwrap_or(plain)
 }
@@ -209,6 +208,8 @@ fn arguments(name: &str, ask: &Ask, start: &std::path::Path, way: Way) -> Vec<st
             Way::Many => a.extend(["--multiple".into(), "--separator=\n".into()]),
             Way::Save => a.extend(["--save".into(), "--confirm-overwrite".into()]),
         }
+        // it opens the folder that the file it is given would be in
+        let start = if way == Way::Save { start.into() } else { start.join(".none") };
         a.extend(["--filename".into(), start.into()]);
         if !globs.is_empty() {
             a.push(format!("--file-filter={} | {globs}", ask.kinds.0).into());
