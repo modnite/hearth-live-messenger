@@ -14,7 +14,7 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{new_window, watch};
+pub use linux::watch;
 
 /// Shows and raises a chat, call, viewer or Settings window. On Windows each of these gets a taskbar button of its
 /// own, so one click on it brings that window forward (grouped under the contact list's button, a click only

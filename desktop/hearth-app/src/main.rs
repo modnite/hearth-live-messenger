@@ -120,14 +120,12 @@ fn select_backend() {
             use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
             a.with_taskbar_icon(icon.clone())
         };
-        #[cfg(target_os = "linux")]
-        let a = {
-            use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
-            front::new_window(a.with_name(tray::APP_ID, tray::APP_ID))
-        };
         a
     });
     if let Err(e) = sel.select() {
         log::warn!("backend: {e}");
     }
+    // for every window, also when it opens again: on Wayland closing one ends it, and the hook above is not asked twice
+    #[cfg(target_os = "linux")]
+    let _ = slint::set_xdg_app_id(tray::APP_ID);
 }

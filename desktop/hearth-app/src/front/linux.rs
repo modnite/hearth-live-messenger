@@ -2,15 +2,15 @@
 //!
 //! - Wayland: that takes an activation token (xdg-activation). It comes with whatever was clicked: a toast, the app
 //!   menu entry of a second start, or one of our own windows, where we ask for one with the click's serial. winit
-//!   only uses tokens for windows it is creating, so ours go to the compositor over the same connection. Where
+//!   only uses tokens for windows it is creating, so for open ones they go to the compositor over the same connection. Where
 //!   there is no token (a tray click) or the desktop turns it down, the window is closed and opened again: a new
 //!   window does come forward, and nothing else brings back a minimized one.
 //! - X11: _NET_ACTIVE_WINDOW sent as a direct request of the person; as an ordinary request (winit's) window managers
 //!   with focus stealing prevention only flash the taskbar.
 use slint::winit_030::winit::event::WindowEvent;
-use slint::winit_030::winit::platform::startup_notify::WindowAttributesExtStartupNotify;
+use slint::winit_030::winit::platform::startup_notify::set_activation_token_env;
 use slint::winit_030::winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-use slint::winit_030::winit::window::{ActivationToken, Window, WindowAttributes, WindowId};
+use slint::winit_030::winit::window::{ActivationToken, Window, WindowId};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
@@ -32,14 +32,6 @@ pub fn give_token(token: Option<String>) {
 
 fn take_token() -> Option<String> {
     GIVEN.with(|g| g.borrow_mut().take()).filter(|(_, at)| at.elapsed() < Duration::from_secs(10)).map(|(t, _)| t)
-}
-
-/// A new window opens with the token of the click that asked for it.
-pub fn new_window(a: WindowAttributes) -> WindowAttributes {
-    match take_token() {
-        Some(t) => a.with_activation_token(ActivationToken::from_raw(t)),
-        None => a,
-    }
 }
 
 /// Keeps track of which window has the focus and of the clicks a token can be asked with.
@@ -78,9 +70,11 @@ pub fn raise<T: ComponentHandle + 'static>(t: &T) {
     let w = t.window();
     watch(w);
     let shown = w.is_visible() && w.has_winit_window();
-    // a window being created takes the token along; one that is open is brought forward below
-    if !shown && GIVEN.with(|g| g.borrow().is_none()) {
-        give_token(own_token());
+    // Slint creates windows with the token it finds in the environment (and clears it there)
+    if !w.has_winit_window() {
+        if let Some(t) = take_token().or_else(own_token) {
+            set_activation_token_env(ActivationToken::from_raw(t));
+        }
     }
     let _ = w.show();
     w.set_minimized(false);
@@ -110,16 +104,16 @@ pub fn raise<T: ComponentHandle + 'static>(t: &T) {
         Some(_) => {
             let token = take_token();
             if shown {
-                x11_front(w, token.as_deref());
-            } else {
-                // just mapped: the window manager has to have it first
-                slint::Timer::single_shot(Duration::from_millis(150), move || {
-                    let Some(t) = weak.upgrade() else { return };
-                    if t.window().is_visible() && !focused_since(t.window(), asked) {
-                        x11_front(t.window(), token.as_deref());
-                    }
-                });
+                x11_front(w, token.as_deref(), false);
             }
+            // just mapped: the window manager has to have it first. Already open: some (openbox) leave a window on
+            // another workspace alone until asked to go there.
+            slint::Timer::single_shot(Duration::from_millis(if shown { 300 } else { 150 }), move || {
+                let Some(t) = weak.upgrade() else { return };
+                if t.window().is_visible() && !focused_since(t.window(), asked) {
+                    x11_front(t.window(), token.as_deref(), shown);
+                }
+            });
         }
         // about to be created, and takes the token along
         None => {}
@@ -138,20 +132,20 @@ fn focused_since(w: &slint::Window, asked: Instant) -> bool {
     .unwrap_or(false)
 }
 
-fn x11_front(w: &slint::Window, token: Option<&str>) {
+fn x11_front(w: &slint::Window, token: Option<&str>, go_there: bool) {
     let id = w.with_winit_window(|ww| match ww.window_handle().map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Xlib(h)) => Some(h.window as u32),
         Ok(RawWindowHandle::Xcb(h)) => Some(h.window.get()),
         _ => None,
     });
     let Some(Some(id)) = id else { return };
-    if let Err(e) = x11_activate(id, token) {
+    if let Err(e) = x11_activate(id, token, go_there) {
         log::debug!("bring forward: {e}");
         w.with_winit_window(|ww| ww.focus_window());
     }
 }
 
-fn x11_activate(window: u32, token: Option<&str>) -> anyhow::Result<()> {
+fn x11_activate(window: u32, token: Option<&str>, go_there: bool) -> anyhow::Result<()> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask};
     let (conn, screen) = x11rb::connect(None)?;
@@ -160,9 +154,19 @@ fn x11_activate(window: u32, token: Option<&str>) -> anyhow::Result<()> {
     let supported = conn.intern_atom(false, b"_NET_SUPPORTED")?.reply()?.atom;
     let known = conn.get_property(false, root, supported, AtomEnum::ATOM, 0, 1024)?.reply()?;
     anyhow::ensure!(known.value32().is_some_and(|mut v| v.any(|a| a == active)), "no _NET_ACTIVE_WINDOW");
+    let to_root = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    if go_there {
+        let on = conn.intern_atom(false, b"_NET_WM_DESKTOP")?.reply()?.atom;
+        let current = conn.intern_atom(false, b"_NET_CURRENT_DESKTOP")?.reply()?.atom;
+        let on = conn.get_property(false, window, on, AtomEnum::CARDINAL, 0, 1)?.reply()?.value32().and_then(|mut v| v.next());
+        const ALL: u32 = u32::MAX;
+        if let Some(on) = on.filter(|d| *d != ALL) {
+            conn.send_event(false, root, to_root, ClientMessageEvent::new(32, root, current, [on, x11rb::CURRENT_TIME, 0, 0, 0]))?;
+        }
+    }
     // 2: the person asked, through a tray, a toast or a click in Hearth
     let e = ClientMessageEvent::new(32, window, active, [2u32, x11rb::CURRENT_TIME, 0, 0, 0]);
-    conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, e)?;
+    conn.send_event(false, root, to_root, e)?;
     if let Some(t) = token {
         // the start is over: no busy cursor until it times out
         let begin = conn.intern_atom(false, b"_NET_STARTUP_INFO_BEGIN")?.reply()?.atom;
