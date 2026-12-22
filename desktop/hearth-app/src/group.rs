@@ -66,7 +66,7 @@ pub fn close_all() {
 pub fn open(app: &Rc<App>, room: &str) {
     if let Some(d) = of(room) {
         d.fill(app);
-        crate::front::raise(d.win.window());
+        crate::front::raise(&d.win);
         return;
     }
     let Ok(win) = GroupWindow::new() else { return };
@@ -86,7 +86,7 @@ pub fn open(app: &Rc<App>, room: &str) {
     }
     OPEN.with(|o| o.borrow_mut().insert(room.to_string(), d.clone()));
     app.apply_theme();
-    crate::front::raise(d.win.window());
+    crate::front::raise(&d.win);
 }
 
 /// Something about the chats or the people changed: the open windows show it. A group I am no longer in closes its window.

@@ -111,11 +111,19 @@ impl Attachment {
         if self.is_encrypted() {
             if let Some(env) = self.envelope.as_deref().filter(|e| !e.is_empty()) {
                 if let Some(m) = crate::e2ee::mime_of(env) {
-                    return Some(m);
+                    return Some(self.by_name(m));
                 }
             }
         }
-        self.mime.clone()
+        self.mime.clone().map(|m| self.by_name(m))
+    }
+    /// Some systems don't know the type of a .mkv or .mov and send it as a plain file: then its name decides. The Android app does the same
+    /// (Models.kt).
+    fn by_name(&self, mime: String) -> String {
+        const VIDEO: [&str; 18] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv"];
+        let ext = self.filename.as_deref().and_then(|n| n.rsplit_once('.')).map(|n| n.1.to_ascii_lowercase()).unwrap_or_default();
+        let plain = mime.trim().is_empty() || mime == "application/octet-stream" || mime == "application/x-matroska";
+        if plain && VIDEO.contains(&ext.as_str()) { "video/mp4".into() } else { mime }
     }
     pub fn is_image(&self) -> bool {
         self.real_mime().map(|m| m.to_ascii_lowercase().starts_with("image/")).unwrap_or(false)

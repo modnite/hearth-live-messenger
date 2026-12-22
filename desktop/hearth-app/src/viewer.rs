@@ -56,7 +56,7 @@ pub fn open(app: &Rc<App>, room: &str, m: MediaItem) {
     let v = window();
     let list = v.media.borrow().as_ref().filter(|l| l.room == room).cloned().unwrap_or_else(|| media::of(room));
     *v.media.borrow_mut() = Some(list.clone());
-    crate::front::raise(v.win.window());
+    crate::front::raise(&v.win);
     v.show(app, m);
     list.refresh(app);
 }
@@ -66,7 +66,7 @@ pub fn open_bytes(name: String, bytes: Vec<u8>) {
     let v = window();
     let a = hearth_core::models::Attachment { filename: Some(name.clone()), mime: mime_guess::from_path(&name).first().map(|m| m.to_string()), ..Default::default() };
     let kind = media::kind(&a);
-    crate::front::raise(v.win.window());
+    crate::front::raise(&v.win);
     v.win.set_who(name.clone().into());
     let turn = v.blank(kind);
     v.show_bytes(turn, name, bytes, kind);

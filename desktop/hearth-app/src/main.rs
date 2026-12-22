@@ -1,8 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Hearth Live Messenger for Windows and Linux: native Rust, Slint UI, native calls.
-slint::include_modules!();
+use hearth_ui::*;
 
 mod app;
+mod attention;
 mod backup;
 mod calls;
 mod clipboard;
@@ -23,6 +24,9 @@ mod photo_edit;
 mod photo_words;
 mod pictures;
 mod prefs;
+mod ring;
+#[cfg(windows)]
+mod ring_toast;
 mod send;
 mod shake;
 mod sounds;
@@ -138,14 +142,12 @@ fn select_backend() {
             use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
             a.with_taskbar_icon(icon.clone())
         };
-        #[cfg(target_os = "linux")]
-        let a = {
-            use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
-            a.with_name("hearth-live-messenger", "hearth-live-messenger")
-        };
         a
     });
     if let Err(e) = sel.select() {
         log::warn!("backend: {e}");
     }
+    // for every window, also when it opens again: on Wayland closing one ends it, and the hook above is not asked twice
+    #[cfg(target_os = "linux")]
+    let _ = slint::set_xdg_app_id(tray::APP_ID);
 }
