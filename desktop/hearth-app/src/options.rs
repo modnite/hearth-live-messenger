@@ -446,13 +446,14 @@ impl Options {
                     o.show_page(app);
                 });
                 tokio::spawn(async move {
-                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file().await else {
+                    let Some(f) = crate::files::pick(crate::files::Ask { kinds: ("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]), ..Default::default() }).await else {
                         cb(Ok(String::new()));
                         return;
                     };
-                    let path = f.path().to_path_buf();
+                    let path = f;
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-                    cb(api.upload_avatar(path, &f.file_name(), &mime).await.map(|_| String::new()).map_err(|e| friendly(&e)));
+                    cb(api.upload_avatar(path, &name, &mime).await.map(|_| String::new()).map_err(|e| friendly(&e)));
                 });
             }
             "wallpaper-photo" => {
@@ -468,11 +469,11 @@ impl Options {
                     o.show_page(app);
                 });
                 tokio::spawn(async move {
-                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_file().await else {
+                    let Some(f) = crate::files::pick(crate::files::Ask { kinds: ("Pictures", &["png", "jpg", "jpeg", "webp"]), ..Default::default() }).await else {
                         cb(Ok(String::new()));
                         return;
                     };
-                    let path = f.path().to_path_buf();
+                    let path = f;
                     let r = tokio::task::spawn_blocking(move || crate::wallpaper::save_photo(&path)).await;
                     cb(match r {
                         Ok(Ok(())) => Ok(String::new()),
@@ -566,7 +567,7 @@ impl Options {
             "open-downloads" => {
                 let dir = hearth_core::store::data_dir().join("downloads");
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = open::that_detached(dir);
+                crate::files::open(dir);
             }
             "reset-look" => {
                 {
@@ -696,8 +697,8 @@ impl Options {
             "save-codes" => {
                 let text = self.two_step.borrow().1.join("\n") + "\n";
                 tokio::spawn(async move {
-                    let Some(f) = rfd::AsyncFileDialog::new().add_filter("Text", &["txt"]).set_file_name("hearth-recovery-codes.txt").save_file().await else { return };
-                    let r = tokio::fs::write(f.path(), text).await;
+                    let Some(f) = crate::files::save("hearth-recovery-codes.txt", crate::files::Ask { kinds: ("Text", &["txt"]), ..Default::default() }).await else { return };
+                    let r = tokio::fs::write(f, text).await;
                     ui(move |app| {
                         let Some(o) = app.options.borrow().clone() else { return };
                         match r {

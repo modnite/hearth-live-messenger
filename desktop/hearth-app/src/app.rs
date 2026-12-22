@@ -220,7 +220,8 @@ impl App {
         for r in self.rings.borrow().iter() {
             apply(r.win.global::<H>(), r.win.global::<T>());
         }
-        crate::shared::each_window(apply);
+        crate::shared::each_window(&apply);
+        crate::group::each_window(&apply);
     }
 
     /// Puts the chosen chat wallpaper in every open chat window. The doodle tile is drawn once (on another thread) and shared.
@@ -540,7 +541,7 @@ impl App {
         if let Some(mut keys) = session.e2ee().map(|e| e.subscribe_changed()) {
             tokio::spawn(async move {
                 while !matches!(keys.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
-                    ui(crate::media::keys_changed);
+                    ui(crate::group::keys_changed);
                 }
             });
         }
@@ -617,6 +618,7 @@ impl App {
         }
         crate::notify::clear_all();
         crate::shared::close_all();
+        crate::group::close_all();
         crate::viewer::close();
         crate::media::signed_out();
         self.events_gen.set(self.events_gen.get() + 1);
@@ -735,6 +737,7 @@ impl App {
                 for c in calls {
                     self.call_state_changed(c);
                 }
+                crate::group::connected(self);
                 // A new connection starts out "in use" on the server: tell it at once if nobody is.
                 self.idle_sent.set(None);
                 self.idle_tick();
@@ -1064,6 +1067,7 @@ impl App {
             if let Some(app) = w.upgrade() {
                 app.rebuild_pending.set(false);
                 app.rebuild_list();
+                crate::group::refresh(&app);
             }
         });
     }
@@ -1845,7 +1849,7 @@ impl App {
             other => other,
         };
         let url = if path.starts_with("http") { path.to_string() } else { format!("{}{}", base.trim_end_matches('/'), path) };
-        let _ = open::that_detached(url);
+        crate::files::open(url);
     }
 }
 

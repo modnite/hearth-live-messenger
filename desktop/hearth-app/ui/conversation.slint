@@ -1,5 +1,6 @@
 // Windows B (1:1, 485 x 560) and C (group, with members): the conversation window.
 import { H, T } from "theme.slint";
+import { EncryptionCard } from "group.slint";
 import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, NudgeGlyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
@@ -487,6 +488,9 @@ export component ConversationWindow inherits Window {
     in-out property <image> picture;
     in-out property <bool> has-picture;
     in-out property <bool> e2ee: false;
+    in property <int> gate: 0;                      // the card in place of the message box: 1 encryption not set up, 2 waiting to be let in
+    callback gate-check(bool);
+    changed gate => { if (gate > 0) { root.drawer = 0; } }
     in-out property <[Msg]> messages;
     in-out property <[Member]> members;
     in property <int> first-offline: -1;          // members are sorted: everyone online, then the offline ones from here
@@ -970,7 +974,7 @@ export component ConversationWindow inherits Window {
                 padding-left: 10px;
                 padding-right: 10px;
                 padding-top: 8px;
-                padding-bottom: 10px;
+                padding-bottom: root.gate > 0 && !root.blocked ? 3px : 10px;
                 spacing: 7px;
                 if root.reply-line != "": HorizontalLayout {
                     spacing: 7px;
@@ -979,7 +983,7 @@ export component ConversationWindow inherits Window {
                     IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.cancel-reply(); } }
                 }
                 // the @ list: the group's people that fit what was typed after @ (Ember's ComposerExtras)
-                if root.mention-options.length > 0 && !root.blocked: Rectangle {
+                if root.mention-options.length > 0 && !root.blocked && root.gate == 0: Rectangle {
                     height: min(220px, root.mention-options.length * 44px + 8px);
                     border-radius: 12px;
                     background: H.surface;
@@ -1011,6 +1015,7 @@ export component ConversationWindow inherits Window {
                         }
                     }
                 }
+                if root.gate > 0 && !root.blocked: EncryptionCard { waiting: root.gate == 2; check(create) => { root.gate-check(create); } }
                 if root.blocked: Text { text: "You blocked this contact."; color: H.text-soft; horizontal-alignment: center; }
                 Rectangle {
                     property <bool> typed: composer.text != "";
@@ -1019,8 +1024,8 @@ export component ConversationWindow inherits Window {
                     property <bool> nudge-shown: !typed && !root.recording;
                     property <bool> nudge-resting: false;
                     nudge-rest := Timer { interval: 3s; running: parent.nudge-resting; triggered => { parent.nudge-resting = false; } }
-                    visible: !root.blocked;
-                    height: root.blocked ? 0 : max(54px, min(160px, composer.preferred-height + 22px));
+                    visible: !root.blocked && root.gate == 0;
+                    height: root.blocked || root.gate > 0 ? 0 : max(54px, min(160px, composer.preferred-height + 22px));
                     border-top-left-radius: 27px;
                     border-top-right-radius: 27px;
                     border-bottom-right-radius: 27px;

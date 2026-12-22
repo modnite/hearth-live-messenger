@@ -111,7 +111,7 @@ fn day_line(ms: i64) -> String {
 }
 
 /// The fold state of the Offline heading in group member lists, kept with the contact list's folded sections.
-const GROUP_OFFLINE: &str = "group:Offline";
+pub const GROUP_OFFLINE: &str = "group:Offline";
 
 fn kind_of(a: &CoreAttachment) -> &'static str {
     let mime = a.real_mime().unwrap_or_default();
@@ -335,7 +335,7 @@ impl Conv {
                     app.show_profile(id);
                 }
             } else if u.starts_with("https://") || u.starts_with("http://") {
-                let _ = open::that_detached(u);
+                crate::files::open(u);
             }
         });
         on!(on_composer_edited, |c, app, text, caret| c.composer_edited(&app, &text, caret.max(0) as usize));
@@ -371,6 +371,7 @@ impl Conv {
             c.clear_picks()
         });
         on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
+        on!(on_gate_check, |c, app, create| crate::group::check(&app, Some(c.room_id.clone()), create));
         on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
         on!(on_offline_folded_changed, |_c, app, folded| {
             let mut p = app.prefs.borrow_mut();
@@ -445,6 +446,7 @@ impl Conv {
         let group = !room.is_direct();
         self.win.set_is_group(group);
         self.win.set_e2ee(room.encrypted);
+        self.win.set_gate(crate::group::gate(app, &room));
         self.win.set_notify_level(room.effective_notify_level().into());
         self.win.set_muted(room.is_muted(chrono::Utc::now().timestamp_millis()));
         let title = room.title(&me);
@@ -717,6 +719,8 @@ impl Conv {
             let deleted = m.deleted_at.is_some();
             let body = if deleted {
                 "This message was deleted.".to_string()
+            } else if m.locked {
+                "🔒".to_string()
             } else {
                 session.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_else(|| m.body.clone().unwrap_or_default())
             };
@@ -1633,8 +1637,7 @@ impl Conv {
                 }
             }
             "settings" => {
-                let name = self.room(app).map(|r| r.title(&app.me_id())).unwrap_or_default();
-                app.prompt(&format!("rename:{}", self.room_id), "Rename group", "", "Group name", &name, "Save");
+                crate::group::open(app, &self.room_id);
             }
             _ => {}
         }
@@ -1694,11 +1697,11 @@ impl Conv {
     }
 
     fn mic_start(&self, app: &App) {
-        let _ = app;
         if self.recorder.borrow().is_some() {
             return;
         }
-        match crate::voice::Recorder::start() {
+        let mic = app.prefs.borrow().mic.clone();
+        match crate::voice::Recorder::start(mic) {
             Ok(r) => {
                 self.rec_levels.borrow_mut().clear();
                 self.win.set_rec_levels(ModelRc::default());
@@ -1752,7 +1755,7 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
 }
 
 /// The end of a mute for one of the menu's choices, in the server's words (None: not muted).
-fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
+pub fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
     const HOUR: i64 = 60 * 60_000;
     match choice {
         "hour" => Some(now_ms + HOUR),
@@ -1763,12 +1766,15 @@ fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
     }
 }
 
+/// Why a change to a chat did not work. An older hearth-server has no routes for muting, notifying or passing a group on.
+pub fn refusal(e: &hearth_core::error::Error) -> String {
+    if e.is_not_found() { "This server can't do that yet.".to_string() } else { friendly(e) }
+}
+
 /// After changing how a chat reaches me: show the room as the server now has it, or say why it did not work.
 pub async fn room_changed(s: hearth_core::session::Session, room: String, failed: Option<hearth_core::error::Error>) {
     let _ = s.refresh_rooms().await;
-    if let Some(e) = failed {
-        // hearth-server has no mute or notify routes so far
-        let e = if e.is_not_found() { "This server can't do that yet.".to_string() } else { friendly(&e) };
+    if let Some(e) = failed.map(|e| refusal(&e)) {
         ui(move |app| match app.convs.borrow().get(&room) {
             Some(c) => c.win.set_notice(e.into()),
             None => app.alert(&e, ""),
@@ -1826,8 +1832,8 @@ pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
         show_download(&room, &key, None);
         let Ok(Some(bytes)) = r else { return };
         let path = if save {
-            match rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
-                Some(f) => f.path().to_path_buf(),
+            match crate::files::save(&name, Default::default()).await {
+                Some(f) => f,
                 None => return,
             }
         } else {
@@ -1836,7 +1842,7 @@ pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
             dir.join(&name)
         };
         if std::fs::write(&path, bytes).is_ok() && !save {
-            let _ = open::that_detached(path);
+            crate::files::open(path);
         }
     });
 }
@@ -1892,6 +1898,8 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
 /// Pasting text copied from a page or a document keeps its formatting, and a copied picture opens in the send window; false leaves the
 /// paste to the text field.
 pub fn wire_paste(win: &ConversationWindow, room: &str) {
+    #[cfg(target_os = "linux")]
+    crate::files::takes_drops(win, room);
     let (w, id) = (win.as_weak(), room.to_string());
     win.on_paste_picture(move || {
         let (Some(win), Some(p)) = (w.upgrade(), crate::clipboard::picture()) else { return false };

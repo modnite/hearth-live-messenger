@@ -12,8 +12,11 @@ mod demo;
 mod demo_site;
 mod emoji;
 mod emoji_font;
+mod files;
 mod front;
+mod group;
 mod idle;
+mod keep_awake;
 mod link_card;
 mod mentions;
 mod notify;
@@ -50,6 +53,8 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--warmup") {
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    hearth_call::prepare_session();
     startup::mark("main");
     notify::register();
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
@@ -78,7 +83,16 @@ fn main() -> anyhow::Result<()> {
         demo_site::run()?;
     } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
-        demo::demo_call(has("--demo-group-call"), people, has("--focus"))?.run()?;
+        let w = demo::demo_call(has("--demo-group-call"), people, has("--focus"))?;
+        // as in a real call: attached again and again until the window is there
+        let mut awake = keep_awake::KeepAwake::new();
+        let (t, weak) = (slint::Timer::default(), w.as_weak());
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+            if let Some(w) = weak.upgrade() {
+                awake.attach(w.window());
+            }
+        });
+        w.run()?;
     } else if let Some(path) = args.iter().find_map(|a| a.strip_prefix("--demo-viewer=")) {
         let bytes = std::fs::read(path)?;
         viewer::open_bytes(path.rsplit(['/', '\\']).next().unwrap_or("file").to_string(), bytes);
@@ -89,6 +103,10 @@ fn main() -> anyhow::Result<()> {
         slint::run_event_loop_until_quit()?;
     } else if let Some(page) = args.iter().find_map(|a| a.strip_prefix("--demo-options=")) {
         demo::demo_options(page)?.run()?;
+    } else if let Some(show) = args.iter().find_map(|a| a.strip_prefix("--demo-group-details")) {
+        group::demo(show.trim_start_matches('='))?.run()?;
+    } else if let Some(state) = args.iter().find_map(|a| a.strip_prefix("--demo-encryption=")) {
+        demo::demo_encryption(state == "waiting")?.run()?;
     } else if has("--demo-conv") || has("--demo-group") {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
@@ -141,6 +159,11 @@ fn select_backend() {
         };
         a
     });
+    #[cfg(target_os = "linux")]
+    let sel = {
+        clipboard::wayland::listen_first();
+        sel.with_winit_custom_application_handler(clipboard::wayland::Watch)
+    };
     if let Err(e) = sel.select() {
         log::warn!("backend: {e}");
     }

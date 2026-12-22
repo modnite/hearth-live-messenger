@@ -151,6 +151,14 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         msgs
     };
     crate::convo::wire_paste(&c, "demo");
+    let w = c.as_weak();
+    c.on_message_action(move |i, action| {
+        if let (Some(w), "copy") = (w.upgrade(), action.as_str()) {
+            use slint::Model;
+            let body = w.get_messages().row_data(i as usize).map(|m| m.body).unwrap_or_default();
+            crate::clipboard::set_text(w.window(), &body);
+        }
+    });
     if !arg("--links") && !arg("--sticker") {
         c.set_pinned_text("The usual place, 7pm".into());
     }
@@ -184,6 +192,17 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
     if !arg("--links") && !arg("--sticker") {
         c.set_typing_line("Mira is typing...".into());
     }
+    Ok(c)
+}
+
+/// `--demo-encryption=setup|waiting`: a chat this computer cannot read yet, with the card in place of the message box.
+pub fn demo_encryption(waiting: bool) -> anyhow::Result<ConversationWindow> {
+    let c = demo_conv(false)?;
+    c.set_e2ee(true);
+    c.set_gate(if waiting { 2 } else { 1 });
+    c.set_pinned_text("".into());
+    c.set_typing_line("".into());
+    c.set_messages(ModelRc::new(VecModel::from(if waiting { vec![msg(false, "Mira says:", "🔒"), msg(false, "", "🔒")] } else { vec![] })));
     Ok(c)
 }
 
