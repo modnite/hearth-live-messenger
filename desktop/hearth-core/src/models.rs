@@ -217,18 +217,22 @@ pub struct Room {
     pub pinned: Option<Vec<Message>>,
     /// Pins whose banner I closed (my pinned history, kept by the server so it stays closed on every device).
     pub pins_closed: Option<Vec<String>>,
-    /// Milliseconds since 1970 until which this chat is muted for the signed-in person (0 = for ever), or None.
+    /// Milliseconds since 1970 until which this chat is muted for the signed-in person ([`MUTED_FOREVER`], or 0 from older
+    /// computer clients, = for ever), or None.
     pub muted_until: Option<i64>,
     /// "all", "mentions" or "none".
     pub notify_level: Option<String>,
 }
+
+/// "Until I turn it off", as Android writes it.
+pub const MUTED_FOREVER: i64 = -1;
 
 impl Room {
     pub fn id_str(&self) -> &str {
         self.id.as_deref().unwrap_or("")
     }
     pub fn is_muted(&self, now_ms: i64) -> bool {
-        matches!(self.muted_until, Some(v) if v == 0 || v > now_ms)
+        matches!(self.muted_until, Some(v) if v == 0 || v == MUTED_FOREVER || v > now_ms)
     }
     pub fn effective_notify_level(&self) -> &str {
         match self.notify_level.as_deref() {
@@ -665,6 +669,13 @@ pub struct ServerBackupList {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_mute_lasts_until_its_time_or_for_ever() {
+        let muted = |until: Option<i64>| Room { muted_until: until, ..Default::default() }.is_muted(1_000);
+        assert!(muted(Some(MUTED_FOREVER)) && muted(Some(0)) && muted(Some(1_001)));
+        assert!(!muted(None) && !muted(Some(999)));
+    }
 
     #[test]
     fn options_answers_read_as_plain_text() {

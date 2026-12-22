@@ -28,6 +28,12 @@ pub fn raise<T: ComponentHandle + 'static>(t: &T) {
     raise_main(t);
 }
 
+/// Slint 1.19 drops a waiting repaint when `show()` is called on a window that is already up, and the window then
+/// stays as it was until it is resized. Asking again after `show()` gets it painted.
+pub fn redraw_after_show(w: &slint::Window) {
+    w.request_redraw();
+}
+
 /// The contact list: it keeps the process's own taskbar identity, so it groups with the pinned Hearth icon.
 pub fn raise_main<T: ComponentHandle + 'static>(t: &T) {
     #[cfg(target_os = "linux")]
@@ -36,6 +42,7 @@ pub fn raise_main<T: ComponentHandle + 'static>(t: &T) {
     {
         let w = t.window();
         let _ = w.show();
+        redraw_after_show(w);
         w.set_minimized(false);
         w.with_winit_window(|ww| {
             ww.set_minimized(false);

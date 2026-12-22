@@ -164,13 +164,22 @@ impl Options {
                 item("two-step", "two-step", "Two-step sign-in"),
                 action("sign-out", "Sign out", "Sign out", true),
             ],
-            "Privacy" => vec![
-                action("friend-code", "My friend code", "Show", false),
-                action("invite", "Invite someone", "Make an invite code", false),
-                action("blocked", "Blocked", "Show", false),
-                action("forget-device", "Forget this device", "Forget", true),
-            ],
+            "Privacy" => {
+                let mut items = vec![
+                    action("friend-code", "My friend code", "Show", false),
+                    action("new-friend-code", "", "New code", false),
+                    action("invite", "Invite someone", "Make an invite code", false),
+                    action("forget-device", "Forget this device", "Forget", true),
+                ];
+                let d = app.data.borrow();
+                if !d.blocked_people.is_empty() {
+                    items.push(item("title", "", "Blocked"));
+                    items.extend(d.blocked_people.iter().map(|(id, name)| action(&format!("unblock:{id}"), name, "Unblock", false)));
+                }
+                items
+            }
             "Chats and calls" => vec![
+                switch("enter-sends", "Enter sends", p.enter_sends),
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
                 switch("send-hd", "Send photos in HD", p.send_hd),
@@ -182,11 +191,17 @@ impl Options {
                     action("clear-pins", "Pinned history", "Clear", true)
                 },
             ],
-            "Notifications and sounds" => vec![
-                switch("notify", "Show a notification when a message arrives", p.notify),
-                switch("chat-sounds", "Sounds in chats", p.chat_sounds),
-                switch("sounds", "Notification sound and ringtone", p.sounds),
-            ],
+            "Notifications and sounds" => {
+                let mut items = vec![
+                    switch("notify", "Show a notification when a message arrives", p.notify),
+                    switch("chat-sounds", "Sounds in chats", p.chat_sounds),
+                    switch("sounds", "Notification sound and ringtone", p.sounds),
+                ];
+                if p.notify {
+                    items.insert(1, switch("notify-text", "Show message text", p.notify_text));
+                }
+                items
+            }
             "Files and backup" => vec![
                 value("Save downloads to", &hearth_core::store::data_dir().join("downloads").display().to_string()),
                 action("open-downloads", "", "Open folder", false),
@@ -195,7 +210,7 @@ impl Options {
                 app.backup.row(),
             ],
             "Appearance" => vec![
-                choice("theme", "Theme", &["Light", "Dark", "Black"], p.theme),
+                choice("theme", "Theme", &["Same as the computer", "Light", "Dark", "Black"], if p.theme == crate::prefs::SYSTEM_THEME { 0 } else { p.theme + 1 }),
                 SettingItem {
                     options: ModelRc::new(VecModel::from(SWATCHES.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())),
                     selected: p.accent,
@@ -266,9 +281,11 @@ impl Options {
             match key {
                 "says" => p.says = v,
                 "shake" => p.shake_on_nudge = v,
+                "enter-sends" => p.enter_sends = v,
                 "send-hd" => p.send_hd = v,
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
+                "notify-text" => p.notify_text = v,
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
                 "update-notify" => p.update_notify = v,
@@ -280,6 +297,9 @@ impl Options {
             p.save();
             crate::sounds::set_prefs(p.chat_sounds, p.sounds);
         }
+        if key == "notify" {
+            self.show_page(app); // "Show message text" comes and goes with it
+        }
         app.apply_look();
         for c in app.convs.borrow().values() {
             c.rebuild(app);
@@ -290,7 +310,7 @@ impl Options {
         {
             let mut p = app.prefs.borrow_mut();
             match key {
-                "theme" => p.theme = i,
+                "theme" => p.theme = if i == 0 { crate::prefs::SYSTEM_THEME } else { i - 1 },
                 "density" => p.compact = i == 1,
                 "accent" if i == crate::app::CUSTOM_ACCENT => {
                     drop(p);
@@ -494,19 +514,23 @@ impl Options {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move { cb(api.friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
             }
+            "new-friend-code" => {
+                let cb = self.busy_then(|_, _| {});
+                tokio::spawn(async move { cb(api.regenerate_friend_code().await.map(|c| c.readable()).map_err(|e| friendly(&e))) });
+            }
             "invite" => {
                 let cb = self.busy_then(|_, _| {});
                 tokio::spawn(async move { cb(api.create_invite().await.map(|c| format!("Invite code: {c}")).map_err(|e| friendly(&e))) });
             }
-            "blocked" => {
-                let cb = self.busy_then(|_, _| {});
-                tokio::spawn(async move {
-                    cb(api
-                        .blocks()
-                        .await
-                        .map(|b| if b.is_empty() { "Nobody.".to_string() } else { b.iter().map(|u| u.display_name.clone().or(u.username.clone()).unwrap_or_default()).collect::<Vec<_>>().join(", ") })
-                        .map_err(|e| friendly(&e)))
+            _ if key.starts_with("unblock:") => {
+                let id = key["unblock:".len()..].to_string();
+                let gone = id.clone();
+                let cb = self.busy_then(move |app, o| {
+                    app.data.borrow_mut().blocked_people.retain(|p| p.0 != gone);
+                    app.reload_everything();
+                    o.show_page(app);
                 });
+                tokio::spawn(async move { cb(api.unblock(&id).await.map(|_| String::new()).map_err(|e| friendly(&e))) });
             }
             "forget-device" => {
                 if let Some(acc) = app.account.borrow().clone() {

@@ -568,7 +568,7 @@ impl ApiClient {
         self.update_room(room_id, Some(name), None, None).await
     }
 
-    /// Mute a chat until a time (ms since 1970; 0 = for ever), or pass `None` to unmute. Kept on the server.
+    /// Mute a chat until a time (ms since 1970, or `MUTED_FOREVER`), or pass `None` to unmute. Kept on the server.
     pub async fn set_room_muted(&self, room_id: &str, until_ms: Option<i64>) -> Result<Room> {
         Self::room(self.post(&format!("api/rooms/{}/mute", escape(room_id)), &json!({ "until": until_ms })).await?)
     }
@@ -734,6 +734,20 @@ impl ApiClient {
             path.push_str("?download=1");
         }
         self.get_bytes(&path, None).await
+    }
+
+    /// The same, telling `progress` after each piece how many bytes are here and how many there will be (when known).
+    pub async fn download_attachment_with(&self, attachment_id: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>> {
+        let rb = self.request(Method::GET, &format!("api/attachments/{}", escape(attachment_id)))?;
+        let resp = self.execute(rb, UPLOAD_TIMEOUT).await?;
+        let total = resp.content_length();
+        let mut bytes = vec![];
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            bytes.extend_from_slice(&chunk?);
+            progress(bytes.len() as u64, total);
+        }
+        Ok(bytes)
     }
 
     /// Any server path's bytes, with the session. `range` is a single byte range such as `bytes=0-1023`.
