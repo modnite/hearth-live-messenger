@@ -32,6 +32,7 @@ impl CallCtl {
     }
 
     fn new(app: &Rc<App>, room_id: &str) -> anyhow::Result<Rc<CallCtl>> {
+        step("opening the call window");
         let win = CallWindow::new()?;
         let title = app
             .session()
@@ -74,7 +75,9 @@ impl CallCtl {
         });
         ctl.wire(app);
         ctl.listen();
+        step("listing devices");
         ctl.fill_devices(app);
+        step("showing the call window");
         // pictures ~30 times a second, the clock and the 10 s state report once a second
         let w = Rc::downgrade(&ctl);
         let frames = slint::Timer::default();
@@ -95,6 +98,8 @@ impl CallCtl {
         *app.call.borrow_mut() = Some(ctl.clone());
         app.apply_look();
         ctl.win.show()?;
+        crate::front::raise(ctl.win.window());
+        step("call window shown");
         Ok(ctl)
     }
 
@@ -163,8 +168,6 @@ impl CallCtl {
             c.win.window().set_fullscreen(full);
         });
         on!(on_leave, |c, app| c.leave(&app));
-        on!(on_answer, |c, app| c.answer(&app));
-        on!(on_decline, |c, app| c.decline(&app));
         on!(on_show_large, |c, app, i| {
             let _ = &app;
             c.win.set_focus_index(i);
@@ -181,11 +184,7 @@ impl CallCtl {
         let w = w.clone();
         self.win.window().on_close_requested(move || {
             if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
-                if c.win.get_ringing_in() && !c.joined() {
-                    c.decline(&app);
-                } else {
-                    c.leave(&app);
-                }
+                c.leave(&app);
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -375,11 +374,6 @@ impl CallCtl {
     }
 
     fn tick(&self, app: &App) {
-        // the ringtone follows the window's ringing state (answered elsewhere, stopped, closed)
-        crate::sounds::ring(self.win.get_ringing_in() && !self.closed.get());
-        if self.win.get_ringing_in() {
-            return;
-        }
         let line = if self.reconnecting.get() {
             "Reconnecting".to_string()
         } else if !self.joined.get() {
@@ -415,8 +409,10 @@ impl CallCtl {
     /// shown as picked is the one actually in use (a saved device that is gone falls back to
     /// the default, and the saved choice is cleared).
     fn fill_devices(&self, app: &App) {
-        let mut p = app.prefs.borrow_mut();
+        // Ask for the devices before borrowing the settings: on Windows the camera list can handle window messages
+        // while it waits, and a message that reads the settings would then panic.
         let (mics, speakers, cams) = (self.engine.microphones(), self.engine.speakers(), CallEngine::cameras());
+        let mut p = app.prefs.borrow_mut();
         let with_default = |v: &Vec<hearth_call::MediaDevice>| -> ModelRc<SharedString> {
             let mut names = vec![SharedString::from("System default")];
             names.extend(v.iter().map(|d| SharedString::from(d.name.as_str())));
@@ -452,19 +448,26 @@ impl CallCtl {
     }
 
     fn pick_device(&self, app: &App, kind: &str, i: usize) {
+        // the devices first, then the settings (see fill_devices)
+        let picked = match kind {
+            "mic" if i > 0 => self.engine.microphones().get(i - 1).map(|d| d.id.clone()),
+            "speaker" if i > 0 => self.engine.speakers().get(i - 1).map(|d| d.id.clone()),
+            "mic" | "speaker" => None,
+            _ => CallEngine::cameras().get(i).map(|d| d.id.clone()),
+        };
         let mut p = app.prefs.borrow_mut();
         match kind {
             "mic" => {
-                p.mic = if i == 0 { None } else { self.engine.microphones().get(i - 1).map(|d| d.id.clone()) };
+                p.mic = picked;
                 self.win.set_mic_index(if p.mic.is_some() { i as i32 } else { 0 });
             }
             "speaker" => {
-                p.speaker = if i == 0 { None } else { self.engine.speakers().get(i - 1).map(|d| d.id.clone()) };
+                p.speaker = picked;
                 self.win.set_speaker_index(if p.speaker.is_some() { i as i32 } else { 0 });
             }
             _ => {
-                if let Some(d) = CallEngine::cameras().get(i) {
-                    p.camera = Some(d.id.clone());
+                if picked.is_some() {
+                    p.camera = picked;
                     self.win.set_camera_index(i as i32);
                 }
             }
@@ -483,8 +486,10 @@ impl CallCtl {
         let room = self.room_id.clone();
         let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
         tokio::spawn(async move {
+            step("asking for a call token");
             let r = match s.call_token(&room).await {
                 Ok(t) => {
+                    step("joining the media room");
                     let url = t.url.unwrap_or_default();
                     let token = t.token.unwrap_or_default();
                     engine.join(&url, &token, mic, cam).await
@@ -501,28 +506,6 @@ impl CallCtl {
                 });
             }
         });
-    }
-
-    fn answer(self: &Rc<Self>, app: &Rc<App>) {
-        self.win.set_ringing_in(false);
-        crate::sounds::ring(false);
-        if let Some(s) = app.session() {
-            let room = self.room_id.clone();
-            tokio::spawn(async move {
-                let _ = s.call_accept(&room).await;
-            });
-        }
-        self.connect(app);
-    }
-
-    fn decline(self: &Rc<Self>, app: &Rc<App>) {
-        if let Some(s) = app.session() {
-            let room = self.room_id.clone();
-            tokio::spawn(async move {
-                let _ = s.call_decline(&room).await;
-            });
-        }
-        self.close(app);
     }
 
     /// Leave the call. The call itself stays open for whoever is still in it.
@@ -565,7 +548,6 @@ impl CallCtl {
             return;
         }
         self.timers.borrow_mut().clear();
-        crate::sounds::ring(false);
         if self.joined.get() {
             crate::sounds::set_in_call(false);
             crate::sounds::play(crate::sounds::Kind::CallEnd);
@@ -585,20 +567,26 @@ impl CallCtl {
             c.call_changed(app);
         }
     }
+}
 
-    pub fn server_state(self: &Rc<Self>, app: &Rc<App>, c: &hearth_core::models::CallState) {
-        if c.room_id.as_deref() != Some(self.room_id.as_str()) {
-            return;
-        }
-        // An incoming ring that nobody answered here and that has stopped on the server.
-        if self.win.get_ringing_in() && !self.joined() && !c.ringing && c.participants.as_ref().map(|p| p.is_empty()).unwrap_or(true) {
-            self.close(app);
-        }
-    }
+/// Notes a step of joining a call in hearth.log (written at once), so a crash or freeze shows how far it got.
+pub fn step(what: &str) {
+    log::info!(target: "hearth_call", "step: {what}");
 }
 
 /// The Call button: join the call going on in this chat, or start one.
 pub fn start(app: &Rc<App>, room_id: &str) {
+    step("Call clicked");
+    // it rings here: Call answers it
+    if crate::ring::rings(app, room_id) {
+        crate::ring::answer(app, room_id);
+        return;
+    }
+    enter(app, room_id, true);
+}
+
+/// Opens the call window and joins. `ring`: ring the others if nobody is in the call yet.
+fn enter(app: &Rc<App>, room_id: &str, ring: bool) {
     // Not `if let ... = app.call.borrow().clone()`: that keeps the borrow for the whole block, and leaving the
     // other call clears app.call, which then panicked and closed Hearth.
     let current = app.call.borrow().clone();
@@ -616,7 +604,7 @@ pub fn start(app: &Rc<App>, room_id: &str) {
         .unwrap_or(false);
     let Ok(ctl) = CallCtl::new(app, room_id) else { return };
     ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
-    if !live {
+    if ring && !live {
         if let Some(s) = app.session() {
             let room = room_id.to_string();
             tokio::spawn(async move {
@@ -632,36 +620,29 @@ pub fn join(app: &Rc<App>, room_id: &str, _answering: bool) {
     start(app, room_id);
 }
 
-pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
-    let current = app.call.borrow().clone();
-    if let Some(c) = current {
-        if c.room_id == room_id {
-            return;
-        }
-        if c.joined() {
-            // already in another call: leave the ring on the other chat's strip
-            if let Some(conv) = app.convs.borrow().get(room_id).cloned() {
-                conv.call_changed(app);
-            }
-            return;
-        }
-    }
-    let Ok(ctl) = CallCtl::new(app, room_id) else { return };
-    ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
-    ctl.win.set_ringing_in(true);
-    ctl.win.set_ringing_line(format!("{from} is calling").into());
-    ctl.win.set_state_line("Ringing".into());
-    crate::notify::call(room_id, from);
-    crate::sounds::ring(true);
+/// Whether this computer is in (or joining) this chat's call.
+pub fn is_in(app: &App, room_id: &str) -> bool {
+    app.call.borrow().as_ref().is_some_and(|c| c.room_id == room_id)
 }
 
-pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
-    let c = app.call.borrow().clone();
-    if let Some(c) = c.filter(|c| c.room_id == room_id) {
-        if c.win.get_ringing_in() && !c.joined() {
-            c.close(app);
-        }
+/// The call notification's buttons.
+pub fn answer_ring(app: &Rc<App>, room_id: &str) {
+    crate::ring::answer(app, room_id);
+}
+
+pub fn decline_ring(app: &Rc<App>, room_id: &str) {
+    crate::ring::decline(app, room_id);
+}
+
+/// A ringing call was answered here: tell the server and go into it.
+pub fn accept(app: &Rc<App>, room_id: &str) {
+    if let Some(s) = app.session() {
+        let room = room_id.to_string();
+        tokio::spawn(async move {
+            let _ = s.call_accept(&room).await;
+        });
     }
+    enter(app, room_id, false);
 }
 
 /// Swaps left and right, row by row.

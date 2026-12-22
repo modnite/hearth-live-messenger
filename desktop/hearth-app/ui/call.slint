@@ -144,8 +144,6 @@ export component CallWindow inherits Window {
     in-out property <string> call-title;
     in-out property <string> state-line: "Connecting";   // "Calling", "2 connected · 1:23", "Reconnecting"
     in-out property <bool> connected: false;
-    in-out property <bool> ringing-in: false;            // someone is calling me
-    in-out property <string> ringing-line;
     in-out property <[CallTile]> tiles;
     in-out property <bool> mic-on: true;
     in-out property <bool> camera-on: false;
@@ -185,8 +183,6 @@ export component CallWindow inherits Window {
     callback toggle-camera();
     callback toggle-full();
     callback leave();
-    callback answer();
-    callback decline();
     callback show-large(int);
     callback mute-for-me(int);
     callback pick-device(string, int);   // "mic" / "speaker" / "camera", index
@@ -223,7 +219,7 @@ export component CallWindow inherits Window {
             spacing: 8px;
             alignment: start;
             if root.connected: VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #3fb53f; } }
-            if !root.connected && !root.ringing-in: HearthSpinner { size: 13px; colour: T.call-soft; }
+            if !root.connected: HearthSpinner { size: 13px; colour: T.call-soft; }
             Text { text: root.state-line; color: T.call-soft; font-size: T.body; }
         }
     }
@@ -261,7 +257,7 @@ export component CallWindow inherits Window {
         property <length> tw: root.n == 1 ? min(cw, 420px) : cw;
         property <length> th: root.n == 1 ? min(ch, 300px) : min(ch, cw * 0.75);
         for t[i] in root.tiles: Tile {
-            fit: root.fit-video;
+                fit: root.fit-video;
             t: t;
             small: root.n > 4;
             // a last row that isn't full is centred
@@ -282,7 +278,7 @@ export component CallWindow inherits Window {
         height: stage-h;
         property <length> strip-w: root.n > 1 ? min(180px, self.width * 0.24) : 0;
         Tile {
-            fit: root.fit-video;
+                fit: root.fit-video;
             t: root.tiles[min(root.focus-index, root.n - 1)];
             x: 0;
             y: 0;
@@ -299,7 +295,7 @@ export component CallWindow inherits Window {
             content-height: max(self.height, (root.n - 1) * (parent.strip-w * 0.62 + root.gap));
             interactive: true;
             for t[i] in root.tiles: Tile {
-            fit: root.fit-video;
+                fit: root.fit-video;
                 visible: i != root.focus-index;
                 t: t;
                 small: true;
@@ -312,49 +308,8 @@ export component CallWindow inherits Window {
         }
     }
 
-    // ringing: Answer / Decline
-    if root.ringing-in: Rectangle {
-        background: #0b1620d9;
-        TouchArea { }
-        VerticalLayout {
-            alignment: center;
-            spacing: 18px;
-            Text { text: root.ringing-line; color: T.call-text; font-size: 18px; horizontal-alignment: center; }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 18px;
-                Rectangle {
-                    width: 150px;
-                    height: 46px;
-                    border-radius: 23px;
-                    background: ata.has-hover ? #4fc35a : #3fb53f;
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Glyph { y: 13px; data: G.phone; size: 20px; colour: white; }
-                        Text { text: "Answer"; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                    }
-                    ata := TouchArea { mouse-cursor: pointer; clicked => { root.answer(); } }
-                }
-                Rectangle {
-                    width: 150px;
-                    height: 46px;
-                    border-radius: 23px;
-                    background: dta.has-hover ? #e4564c : T.leave;
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Glyph { y: 13px; data: G.hang-up; size: 20px; colour: white; }
-                        Text { text: "Decline"; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                    }
-                    dta := TouchArea { mouse-cursor: pointer; clicked => { root.decline(); } }
-                }
-            }
-        }
-    }
-
     // dock
-    if !root.ringing-in: Rectangle {
+    Rectangle {
         y: root.height - self.height - 16px;
         x: (root.width - self.width) / 2;
         height: 64px;

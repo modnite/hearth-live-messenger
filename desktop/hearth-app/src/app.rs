@@ -55,6 +55,7 @@ pub struct App {
     pub data: RefCell<ListData>,
     pub convs: RefCell<HashMap<String, Rc<Conv>>>,
     pub call: RefCell<Option<Rc<CallCtl>>>,
+    pub rings: RefCell<Vec<Rc<crate::ring::Ring>>>,
     pub options: RefCell<Option<Rc<crate::options::Options>>>,
     pub pictures: Pictures,
     pub prefs: RefCell<Prefs>,
@@ -89,6 +90,7 @@ pub fn run() -> anyhow::Result<()> {
         data: RefCell::new(ListData::default()),
         convs: RefCell::new(HashMap::new()),
         call: RefCell::new(None),
+        rings: RefCell::new(vec![]),
         options: RefCell::new(None),
         pictures: Pictures::default(),
         prefs: RefCell::new(prefs),
@@ -190,6 +192,9 @@ impl App {
         }
         if let Some(c) = self.call.borrow().as_ref() {
             apply(c.win.global::<H>(), c.win.global::<T>());
+        }
+        for r in self.rings.borrow().iter() {
+            apply(r.win.global::<H>(), r.win.global::<T>());
         }
         crate::shared::each_window(apply);
     }
@@ -567,6 +572,7 @@ impl App {
     }
 
     fn sign_out(self: &Rc<Self>) {
+        crate::ring::stop_all(self);
         if let Some(c) = self.call.borrow_mut().take() {
             c.leave_now();
         }
@@ -712,9 +718,12 @@ impl App {
                     if !mine && !m.is_system_text() {
                         crate::sounds::play(crate::sounds::Kind::In);
                     }
+                    if !mine && !m.is_system_text() {
+                        self.message_alert(&room, &m, crate::attention::wants_notification(self, &room), false);
+                    }
                     c.message_added(self, m);
                 } else if !mine && !m.is_system_text() {
-                    self.toast_message(&room, &m);
+                    self.message_alert(&room, &m, true, true);
                 }
                 self.schedule_rebuild();
             }
@@ -789,7 +798,10 @@ impl App {
                     c.pins_changed(self, pinned);
                 }
             }
-            ReadChanged { room_id, .. } => {
+            ReadChanged { room_id, user_id, .. } => {
+                if user_id == self.me_id() {
+                    crate::attention::read(self, &room_id);
+                }
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.reads_changed(self);
                 }
@@ -819,11 +831,13 @@ impl App {
                 }
             }
             CallStateChanged(c) => self.call_state_changed(c),
-            IncomingCall { room_id, from_user_id: _, from_name } => crate::calls::incoming(self, &room_id, &from_name),
-            RingStopped { room_id } => crate::calls::ring_stopped(self, &room_id),
+            IncomingCall { room_id, from_user_id, from_name } => crate::ring::incoming(self, &room_id, &from_user_id, &from_name),
+            RingStopped { room_id } => {
+                crate::ring::stop(self, &room_id);
+            }
             CallAccepted { .. } | CallDeclined { .. } => {}
             CallEnded { room_id } => {
-                crate::calls::ring_stopped(self, &room_id);
+                crate::ring::stop(self, &room_id);
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.call_changed(self);
                 }
@@ -853,25 +867,34 @@ impl App {
         if let Some(conv) = self.convs.borrow().get(&room).cloned() {
             conv.call_changed(self);
         }
-        let call = self.call.borrow().clone();
-        if let Some(ctl) = call {
-            ctl.server_state(self, &c);
+        if c.ringing {
+            // someone else joined while it rings here
+            let ring = self.rings.borrow().iter().find(|r| r.room_id == room).cloned();
+            if let Some(r) = ring {
+                r.refresh(self);
+            }
+        } else {
+            crate::ring::stop(self, &room);
         }
         self.schedule_rebuild();
     }
 
-    fn toast_message(&self, room_id: &str, m: &hearth_core::models::Message) {
-        if !self.prefs.borrow().notify {
-            return;
-        }
+    /// A message that reaches me: the taskbar button, and with `toast` a notification (with its sound, `chime`).
+    fn message_alert(self: &Rc<Self>, room_id: &str, m: &hearth_core::models::Message, toast: bool, chime: bool) {
         let who = m.user.as_ref().map(|u| u.name().to_string()).unwrap_or_default();
         let readable = self.session().and_then(|s| s.readable(room_id, m.body.as_deref()));
         if !self.reaches_me(room_id, readable.as_deref()) {
             return;
         }
+        crate::attention::message(self, room_id);
+        if !toast || !self.prefs.borrow().notify {
+            return;
+        }
         let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
         crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
-        crate::sounds::play(crate::sounds::Kind::Notify);
+        if chime {
+            crate::sounds::play(crate::sounds::Kind::Notify);
+        }
     }
 
     /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted or set to
@@ -987,6 +1010,9 @@ impl App {
         }
         if let Some(c) = self.call.borrow().as_ref() {
             c.refresh_tiles(self);
+        }
+        for r in self.rings.borrow().iter() {
+            r.refresh(self);
         }
     }
 
