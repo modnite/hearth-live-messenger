@@ -6,7 +6,7 @@
 //!
 //! - Windows: GetLastInputInfo.
 //! - Linux on Wayland: the compositor's ext-idle-notify protocol (KDE, GNOME 47+, sway, Hyprland, …), or
-//!   GNOME's own IdleMonitor over D-Bus on older GNOME.
+//!   GNOME's own IdleMonitor over D-Bus on older GNOME, and Cinnamon's.
 //! - Linux on X11: the MIT-SCREEN-SAVER extension.
 //!
 //! Where none of these answer, Hearth never reports idle, so the person simply stays Available.
@@ -76,7 +76,8 @@ mod linux {
     enum Source {
         /// The ext-idle-notify thread writes here.
         Wayland(Arc<AtomicU8>),
-        Mutter(zbus::blocking::Connection),
+        /// GNOME's IdleMonitor, or Cinnamon's copy of it.
+        Monitor(zbus::blocking::Connection, &'static str),
         X11(x11rb::rust_connection::RustConnection, u32),
         None,
     }
@@ -88,9 +89,9 @@ mod linux {
     impl Watch {
         pub fn new() -> Self {
             let source = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                wayland::start().map(Source::Wayland).or_else(mutter).unwrap_or(Source::None)
+                wayland::start().map(Source::Wayland).or_else(monitor).unwrap_or(Source::None)
             } else {
-                x11().or_else(mutter).unwrap_or(Source::None)
+                x11().or_else(monitor).unwrap_or(Source::None)
             };
             Watch { source }
         }
@@ -102,19 +103,7 @@ mod linux {
                     ACTIVE => Some(false),
                     _ => None,
                 },
-                Source::Mutter(conn) => {
-                    let reply = conn
-                        .call_method(
-                            Some("org.gnome.Mutter.IdleMonitor"),
-                            "/org/gnome/Mutter/IdleMonitor/Core",
-                            Some("org.gnome.Mutter.IdleMonitor"),
-                            "GetIdletime",
-                            &(),
-                        )
-                        .ok()?;
-                    let ms: u64 = reply.body().deserialize().ok()?;
-                    Some(ms >= IDLE_AFTER.as_millis() as u64)
-                }
+                Source::Monitor(conn, desktop) => Some(monitor_idle_ms(conn, desktop)? >= IDLE_AFTER.as_millis() as u64),
                 Source::X11(conn, root) => {
                     use x11rb::protocol::screensaver::ConnectionExt;
                     let info = conn.screensaver_query_info(*root).ok()?.reply().ok()?;
@@ -125,18 +114,18 @@ mod linux {
         }
     }
 
-    fn mutter() -> Option<Source> {
+    fn monitor() -> Option<Source> {
         let conn = zbus::blocking::Connection::session().ok()?;
-        // Only keep it if GNOME answers.
-        conn.call_method(
-            Some("org.gnome.Mutter.IdleMonitor"),
-            "/org/gnome/Mutter/IdleMonitor/Core",
-            Some("org.gnome.Mutter.IdleMonitor"),
-            "GetIdletime",
-            &(),
-        )
-        .ok()?;
-        Some(Source::Mutter(conn))
+        // Only keep it if the desktop answers.
+        let desktop = ["gnome.Mutter", "cinnamon.Muffin"].into_iter().find(|d| monitor_idle_ms(&conn, d).is_some())?;
+        Some(Source::Monitor(conn, desktop))
+    }
+
+    fn monitor_idle_ms(conn: &zbus::blocking::Connection, desktop: &str) -> Option<u64> {
+        let name = format!("org.{desktop}.IdleMonitor");
+        let path = format!("/org/{}/IdleMonitor/Core", desktop.replace('.', "/"));
+        let reply = conn.call_method(Some(name.as_str()), path, Some(name.as_str()), "GetIdletime", &()).ok()?;
+        reply.body().deserialize().ok()
     }
 
     fn x11() -> Option<Source> {
@@ -153,7 +142,7 @@ mod linux {
         use std::sync::atomic::{AtomicU8, Ordering};
         use std::sync::Arc;
         use wayland_client::protocol::{wl_registry, wl_seat};
-        use wayland_client::{Connection, Dispatch, QueueHandle};
+        use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
         use wayland_protocols::ext::idle_notify::v1::client::{ext_idle_notification_v1, ext_idle_notifier_v1};
 
         struct State {
@@ -172,7 +161,12 @@ mod linux {
             conn.display().get_registry(&qh, ());
             queue.roundtrip(&mut state).ok()?;
             let (seat, notifier) = (state.seat.clone()?, state.notifier.clone()?);
-            notifier.get_idle_notification(IDLE_AFTER.as_millis() as u32, &seat, &qh, ());
+            // like Windows: a playing video keeps the screen on, but nobody has to be there
+            if notifier.version() >= 2 {
+                notifier.get_input_idle_notification(IDLE_AFTER.as_millis() as u32, &seat, &qh, ());
+            } else {
+                notifier.get_idle_notification(IDLE_AFTER.as_millis() as u32, &seat, &qh, ());
+            }
             queue.roundtrip(&mut state).ok()?;
             // Until the compositor says idled, the person is here.
             let _ = out.compare_exchange(UNKNOWN, ACTIVE, Ordering::Relaxed, Ordering::Relaxed);
@@ -193,7 +187,7 @@ mod linux {
                     if interface == "wl_seat" && state.seat.is_none() {
                         state.seat = Some(registry.bind(name, version.min(1), qh, ()));
                     } else if interface == "ext_idle_notifier_v1" {
-                        state.notifier = Some(registry.bind(name, 1, qh, ()));
+                        state.notifier = Some(registry.bind(name, version.min(2), qh, ()));
                     }
                 }
             }

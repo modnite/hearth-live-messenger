@@ -4,7 +4,7 @@ import { Palette } from "std-widgets.slint";
 
 import { G, Glyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, Row, SearchPill, HearthField, HearthCheck,
          SectionTitle, Card, SkyBand, PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine,
-         DialogCard, HearthSpinner, HearthProgress, HeaderTab } from "parts.slint";
+         DialogCard, HearthSpinner, HearthProgress, HeaderTab, ScaleRepaint } from "parts.slint";
 
 export struct ListRow {
     kind: string,        // "header", "contact", "group", "request", "sent", "blocked", "empty", "chat", "archived"
@@ -494,6 +494,7 @@ component ContactRow inherits Row {
 }
 
 export component MainWindow inherits Window {
+    ScaleRepaint { }
     title: "Hearth Live Messenger";
     preferred-width: 310px;
     preferred-height: 700px;

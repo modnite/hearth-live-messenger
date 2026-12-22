@@ -178,8 +178,7 @@ impl Conv {
         c.refresh_header(app);
         c.show_quick_reactions(app);
         c.call_changed(app);
-        c.win.show()?;
-        crate::front::raise(c.win.window());
+        crate::front::raise(&c.win);
         c.reload(app);
         // the typing line fades by itself
         let w = Rc::downgrade(&c);
@@ -284,6 +283,10 @@ impl Conv {
             c.win.set_ask_confirm("Clear".into());
             c.win.set_ask_key("pins-clear".into());
             c.win.set_ask_open(true);
+        });
+        on!(on_scale_changed, |c, app| {
+            let _ = &c;
+            app.apply_wallpaper();
         });
         on!(on_attach, |c, app| c.attach(&app, false));
         on!(on_attach_photos, |c, app| c.attach(&app, true));
@@ -582,10 +585,17 @@ impl Conv {
     pub fn reload(self: &Rc<Self>, app: &Rc<App>) {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
+        // a chat just opened is read; one that only catches up after a lost connection may be behind other windows
+        let read = self.messages.borrow().is_empty() || crate::attention::in_front(self.win.window());
+        if !read {
+            crate::attention::unread(app, &room);
+        }
         tokio::spawn(async move {
             let r = s.open_room(&room).await;
-            let _ = s.api().mark_read(&room).await;
-            s.note_read(&room);
+            if read {
+                let _ = s.api().mark_read(&room).await;
+                s.note_read(&room);
+            }
             let all = s.messages(&room);
             let err = r.err().map(|e| friendly(&e));
             ui(move |app| {
@@ -638,15 +648,20 @@ impl Conv {
             self.update_typing_line(app);
         }
         self.rebuild(app);
-        if self.win.window().is_visible() {
-            if let Some(s) = app.session() {
-                let room = self.room_id.clone();
-                s.note_read(&room);
-                tokio::spawn(async move {
-                    let _ = s.api().mark_read(&room).await;
-                });
-            }
+        if crate::attention::in_front(self.win.window()) {
+            self.mark_read(app);
+        } else {
+            crate::attention::unread(app, &self.room_id);
         }
+    }
+
+    pub fn mark_read(&self, app: &App) {
+        let Some(s) = app.session() else { return };
+        let room = self.room_id.clone();
+        s.note_read(&room);
+        tokio::spawn(async move {
+            let _ = s.api().mark_read(&room).await;
+        });
     }
 
     pub fn message_updated(self: &Rc<Self>, app: &Rc<App>, m: Message) {
@@ -1018,10 +1033,7 @@ impl Conv {
                 let msg = friendly(&e);
                 ui(move |app| {
                     if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                        if c.win.get_draft().is_empty() {
-                            c.win.set_draft(text.into());
-                        }
-                        c.win.set_notice(format!("Not sent: {msg}").into());
+                        c.not_sent(&text, &msg);
                     }
                 });
             } else {
@@ -1032,6 +1044,14 @@ impl Conv {
                 });
             }
         });
+    }
+
+    /// An answer typed into a notification that didn't go out: here it is again, to send from the chat.
+    pub fn not_sent(&self, text: &str, why: &str) {
+        if self.win.get_draft().is_empty() {
+            self.win.set_draft(text.into());
+        }
+        self.win.set_notice(format!("Not sent: {why}").into());
     }
 
     fn attach(self: &Rc<Self>, app: &Rc<App>, photos: bool) {

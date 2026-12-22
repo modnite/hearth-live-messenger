@@ -768,6 +768,28 @@ export component FramedTile inherits Rectangle {
     }
 }
 
+// Android's round call button: the picture with its word under it, inside the circle.
+export component RoundCallButton inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <color> fill;
+    callback clicked();
+    width: 70px;
+    height: 70px;
+    border-radius: 35px;
+    background: touch.pressed ? root.fill.darker(0.12) : touch.has-hover ? root.fill.brighter(0.12) : root.fill;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+        HorizontalLayout { alignment: center; Glyph { data: root.glyph; size: 26px; colour: white; } }
+        Text { text: root.text; color: white; font-size: 11px; horizontal-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // Thin accent ring spinner.
 export component HearthSpinner inherits Rectangle {
     in property <color> colour: H.accent;
@@ -915,6 +937,13 @@ export component HScroll inherits Rectangle {
             }
         }
     }
+}
+
+// First in every window, and never visible. When a window's scale changes (moved to a monitor with another scale, or the scale set in
+// the system settings) while its size stays the same, Slint repaints only what changed, but on Wayland the picture starts over from an
+// old, differently sized one and shows torn stripes. Tied to the scale and as large as the window, this makes it repaint everything.
+export component ScaleRepaint inherits Rectangle {
+    background: 1phx > 0px ? #00000000 : #000000;
 }
 
 // One popup look: white rounded card with section-style title, body and pill buttons right-aligned.
