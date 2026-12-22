@@ -3,7 +3,7 @@ import { H, T } from "theme.slint";
 import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, NudgeGlyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
-         PillTab, HearthChip, SectionTitle } from "parts.slint";
+         PillTab, HearthChip, SectionTitle, ScaleRepaint } from "parts.slint";
 
 export struct Reaction { emoji: string, count: int, mine: bool }
 
@@ -444,6 +444,7 @@ component PinLine inherits Row {
 }
 
 export component ConversationWindow inherits Window {
+    ScaleRepaint { }
     in-out property <string> room-id;
     // the chat wallpaper (Android's): 0 the sky wash, 1 a wash of the accent, 2 your photo; doodles over 0 and 1; dimming over all
     in property <int> wall-kind: 0;
@@ -576,6 +577,10 @@ export component ConversationWindow inherits Window {
     callback pin-show(string);
     callback pin-forget(string);
     callback pins-clear();
+    // the window's scale changed: another monitor, or on Wayland the real scale arriving once the window is up
+    callback scale-changed();
+    property <length> device-px: 1phx;
+    changed device-px => { root.scale-changed(); }
 
     title: (is-group ? peer-name : peer-name) + " - Conversation";
     preferred-width: is-group ? 560px : 485px;
@@ -764,15 +769,22 @@ export component ConversationWindow inherits Window {
                 background: root.wall-kind == 1 ? root.wall-accent : T.wall-wash;
                 horizontal-stretch: 1;
                 clip: true;
-                if root.wall-show-doodles && root.wall-kind != 2: Image {
+                // The tile is drawn at the screen's own scale, so it is laid out in screen pixels (Slint's image tiling would
+                // blow it up by the scale once more).
+                if root.wall-show-doodles && root.wall-kind != 2: Rectangle {
+                    property <length> tile-w: max(1, root.wall-doodles.width) * 1phx;
+                    property <length> tile-h: max(1, root.wall-doodles.height) * 1phx;
+                    property <int> across: max(1, ceil(self.width / self.tile-w));
                     x: 0; y: 0;
                     width: parent.width;
                     height: parent.height;
-                    source: root.wall-doodles;
-                    horizontal-tiling: repeat;
-                    vertical-tiling: repeat;
-                    horizontal-alignment: left;
-                    vertical-alignment: top;
+                    for i in self.across * max(1, ceil(self.height / self.tile-h)): Image {
+                        x: mod(i, parent.across) * parent.tile-w;
+                        y: floor(i / parent.across) * parent.tile-h;
+                        width: parent.tile-w;
+                        height: parent.tile-h;
+                        source: root.wall-doodles;
+                    }
                 }
                 if root.wall-kind == 2: Image {
                     x: 0; y: 0;

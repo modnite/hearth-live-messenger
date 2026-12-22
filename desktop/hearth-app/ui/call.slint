@@ -1,7 +1,7 @@
 // The call window: always night sky. Tiles with video or the person's tile, a round dock:
 // camera, mic, layout, people, fullscreen, Leave.
 import { H, T } from "theme.slint";
-import { G, Glyph, FramedTile, HearthSpinner, PillButton, PillKind } from "parts.slint";
+import { G, Glyph, FramedTile, HearthSpinner, PillButton, PillKind, ScaleRepaint } from "parts.slint";
 
 export struct CallTile {
     id: string,
@@ -90,6 +90,7 @@ component Tile inherits Rectangle {
 }
 
 export component CallWindow inherits Window {
+    ScaleRepaint { }
     in-out property <string> call-title;
     in-out property <string> state-line: "Connecting";   // "Calling", "2 connected · 1:23", "Reconnecting"
     in-out property <bool> connected: false;
