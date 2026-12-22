@@ -6,7 +6,7 @@
 //! key, so no app has one.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -297,6 +297,12 @@ pub struct StickerService {
     api: ApiClient,
     state: Mutex<StickerState>,
     refreshing: AtomicBool,
+    /// asked again while a refresh was on its way: one more follows it
+    refresh_again: AtomicBool,
+    /// changes shown here but not yet confirmed; until the last one is, the server's list does not replace ours
+    unsaved: AtomicUsize,
+    /// changes go to the server one at a time, in the order they were made
+    saving: tokio::sync::Mutex<()>,
     supported: AtomicBool,
     loaded: AtomicBool,
     gifs: Mutex<Option<GifStatus>>,
@@ -322,6 +328,9 @@ impl StickerService {
             api,
             state: Mutex::new(StickerState::default()),
             refreshing: AtomicBool::new(false),
+            refresh_again: AtomicBool::new(false),
+            unsaved: AtomicUsize::new(0),
+            saving: tokio::sync::Mutex::new(()),
             supported: AtomicBool::new(true),
             loaded: AtomicBool::new(false),
             gifs: Mutex::new(None),
@@ -367,6 +376,25 @@ impl StickerService {
         re.captures(file_name?).map(|c| c[1].to_string())
     }
 
+    /// A picture from another site: `https` only, without any cookie, refused past 12 MB. Not kept.
+    pub async fn web_picture(url: &str) -> Result<Vec<u8>> {
+        if !url.get(..8).is_some_and(|h| h.eq_ignore_ascii_case("https://")) {
+            return Err(Error::InvalidOperation("Not a web picture.".into()));
+        }
+        let mut resp = web_client().get(url).send().await?.error_for_status()?;
+        if resp.content_length().map(|l| l as usize > MAX_WEB_BYTES).unwrap_or(false) {
+            return Err(Error::InvalidOperation("That picture is too big.".into()));
+        }
+        let mut data = Vec::new();
+        while let Some(part) = resp.chunk().await? {
+            if data.len() + part.len() > MAX_WEB_BYTES {
+                return Err(Error::InvalidOperation("That picture is too big.".into()));
+            }
+            data.extend_from_slice(&part);
+        }
+        Ok(data)
+    }
+
     /// A picture's bytes, kept for a while (400 pictures, 48 MB). Server paths (`/api/...`) go with the account's session;
     /// `https` addresses (GIF results on other sites) go without any cookie and are refused past 12 MB.
     pub async fn picture(&self, url: &str) -> Result<Option<Arc<Vec<u8>>>> {
@@ -378,16 +406,8 @@ impl StickerService {
         }
         let data = if url.starts_with('/') {
             self.api.get_bytes(url.trim_start_matches('/'), None).await?
-        } else if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
-            let resp = web_client().get(url).send().await?.error_for_status()?;
-            if resp.content_length().map(|l| l as usize > MAX_WEB_BYTES).unwrap_or(false) {
-                return Err(Error::InvalidOperation("That picture is too big.".into()));
-            }
-            let data = resp.bytes().await?.to_vec();
-            if data.len() > MAX_WEB_BYTES {
-                return Err(Error::InvalidOperation("That picture is too big.".into()));
-            }
-            data
+        } else if url.get(..8).is_some_and(|h| h.eq_ignore_ascii_case("https://")) {
+            Self::web_picture(url).await?
         } else {
             return Ok(None);
         };
@@ -410,25 +430,47 @@ impl StickerService {
     /// Fetch the account's stickers (and, the first time, how GIF search works). Offline keeps what we had; a
     /// 404 means this server has no sticker packs.
     pub async fn refresh(&self) {
+        self.refresh_again.store(true, Ordering::SeqCst);
         if self.refreshing.swap(true, Ordering::SeqCst) {
             return;
         }
-        match self.api.my_stickers().await {
-            Ok(state) => {
-                *self.state.lock() = state;
-                self.supported.store(true, Ordering::SeqCst);
-                self.loaded.store(true, Ordering::SeqCst);
-                if self.gifs.lock().is_none() {
-                    if let Ok(g) = self.api.gif_status().await {
-                        *self.gifs.lock() = Some(g);
+        while self.refresh_again.swap(false, Ordering::SeqCst) {
+            match self.api.my_stickers().await {
+                Ok(state) => {
+                    if self.unsaved.load(Ordering::SeqCst) == 0 {
+                        *self.state.lock() = state;
+                    }
+                    self.supported.store(true, Ordering::SeqCst);
+                    self.loaded.store(true, Ordering::SeqCst);
+                    if self.gifs.lock().is_none() {
+                        if let Ok(g) = self.api.gif_status().await {
+                            *self.gifs.lock() = Some(g);
+                        }
                     }
                 }
+                Err(e) if e.api().map(|a| a.is_not_found()).unwrap_or(false) => self.supported.store(false, Ordering::SeqCst),
+                Err(_) => {}
             }
-            Err(e) if e.api().map(|a| a.is_not_found()).unwrap_or(false) => self.supported.store(false, Ordering::SeqCst),
-            Err(_) => {}
         }
         self.refreshing.store(false, Ordering::SeqCst);
         let _ = self.changed.send(());
+        if self.refresh_again.load(Ordering::SeqCst) {
+            Box::pin(self.refresh()).await;
+        }
+    }
+
+    /// Shows a change at once, sends it after the ones before it, then takes the server's word.
+    async fn change(&self, show: impl FnOnce(&mut StickerState), save: impl std::future::Future<Output = Result<RevEnvelope>>) -> Result<()> {
+        self.unsaved.fetch_add(1, Ordering::SeqCst);
+        show(&mut self.state.lock());
+        let _ = self.changed.send(());
+        let done = {
+            let _turn = self.saving.lock().await;
+            save.await
+        };
+        self.unsaved.fetch_sub(1, Ordering::SeqCst);
+        self.refresh().await;
+        done.map(|_| ())
     }
 
     /// For a `stickers.changed` frame: refetch when the server's count is ahead of ours (`None` = always).
@@ -438,27 +480,56 @@ impl StickerService {
         }
     }
 
-    pub async fn toggle_favourite(&self, sticker: &Sticker) {
+    pub async fn toggle_favourite(&self, sticker: &Sticker) -> Result<()> {
         let id = sticker.id.clone().unwrap_or_default();
         let on = !self.is_favourite(&id);
-        {
-            // Show it at once; the refresh that follows puts the server's word in.
-            let mut st = self.state.lock();
-            if on {
-                st.favourites.insert(0, sticker.clone());
-            } else {
-                st.favourites.retain(|s| s.id.as_deref() != Some(id.as_str()));
-            }
-        }
-        let _ = self.changed.send(());
-        let _ = self.api.set_sticker_favourite(&id, on).await;
-        self.refresh().await;
+        self.change(
+            |st| {
+                if on {
+                    st.favourites.insert(0, sticker.clone());
+                } else {
+                    st.favourites.retain(|s| s.id.as_deref() != Some(id.as_str()));
+                }
+            },
+            self.api.set_sticker_favourite(&id, on),
+        )
+        .await
     }
 
-    pub async fn set_installed(&self, pack_id: &str, installed: bool) -> Result<()> {
-        self.api.set_sticker_pack_installed(pack_id, installed).await?;
+    /// Keeps a picture as one of the person's own stickers, among the favourites.
+    pub async fn keep(&self, bytes: Vec<u8>, file_name: &str, mime: &str) -> Result<()> {
+        self.api.add_my_sticker(bytes, file_name, mime).await?;
         self.refresh().await;
         Ok(())
+    }
+
+    /// The server sticker a received attachment name stands for: one we know, or one made from its id.
+    pub fn sticker_for(&self, file_name: Option<&str>) -> Option<Sticker> {
+        let id = Self::sticker_id_from_file_name(file_name)?;
+        let st = self.state.lock();
+        let known = st.favourites.iter().chain(&st.recents).chain(&st.mine).chain(st.packs.iter().flat_map(|p| p.stickers.iter().flatten()));
+        let known = known.filter(|s| s.id.as_deref() == Some(id.as_str())).cloned().next();
+        Some(known.unwrap_or_else(|| Sticker {
+            url: Some(format!("/api/stickers/files/{id}")),
+            thumb: Some(format!("/api/stickers/files/{id}?size=160")),
+            id: Some(id),
+            ..Default::default()
+        }))
+    }
+
+    /// Adds a pack to mine (last), or takes it out.
+    pub async fn set_installed(&self, pack: &StickerPack, installed: bool) -> Result<()> {
+        let id = pack.id.clone().unwrap_or_default();
+        self.change(
+            |st| {
+                st.packs.retain(|p| p.id != pack.id);
+                if installed {
+                    st.packs.push(StickerPack { installed: true, ..pack.clone() });
+                }
+            },
+            self.api.set_sticker_pack_installed(&id, installed),
+        )
+        .await
     }
 
     /// Move a pack up (negative) or down (positive) in the picker.
@@ -471,9 +542,16 @@ impl StickerService {
         }
         let id = ids.remove(at);
         ids.insert(to as usize, id);
-        self.api.order_sticker_packs(&ids).await?;
-        self.refresh().await;
-        Ok(())
+        self.change(
+            |st| {
+                if let Some(at) = st.packs.iter().position(|p| p.id.as_deref() == Some(pack_id)) {
+                    let pack = st.packs.remove(at);
+                    st.packs.insert((to as usize).min(st.packs.len()), pack);
+                }
+            },
+            self.api.order_sticker_packs(&ids),
+        )
+        .await
     }
 
     /// Sends a sticker. `Ok(None)` when the server posted it; otherwise (an encrypted chat) the sticker's bytes,

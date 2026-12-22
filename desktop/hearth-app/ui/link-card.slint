@@ -1,0 +1,46 @@
+// The page card under a message's first link: picture, site, title, text (Ember's LinkCard).
+import { H, T } from "theme.slint";
+
+export struct LinkInfo {
+    url: string,         // the message's first link, while it may still get a card
+    ready: bool,         // the card is here
+    late: bool,          // it came after the message was on screen
+    site: string,
+    title: string,
+    text: string,
+    picture: image,
+    has-picture: bool,
+}
+
+export component LinkCard inherits Rectangle {
+    in property <LinkInfo> l;
+    in property <bool> own;
+    property <color> ink: own ? H.out-text : H.text;
+    height: lay.preferred-height;
+    border-radius: 10px;
+    background: H.text.with-alpha(0.06);
+    lay := VerticalLayout {
+        // its top corners are already round
+        if l.has-picture: Image { width: root.width; height: 110px; source: l.picture; image-fit: cover; }
+        VerticalLayout {
+            padding: 8px;
+            if l.site != "": Text { text: l.site; font-size: T.tiny; color: root.own ? H.out-text.with-alpha(0.8) : H.link; overflow: elide; }
+            if l.title != "": Text { text: l.title; font-weight: 600; color: root.ink; wrap: word-wrap; overflow: elide; max-height: 35px; }
+            if l.text != "": Text { text: l.text; font-size: T.small; color: root.ink.with-alpha(0.75); wrap: word-wrap; overflow: elide; max-height: 34px; }
+        }
+    }
+}
+
+// Sits in a bubble whose link has no card yet and asks for it once the message is in view, or nearly.
+export component LinkWatch inherits Rectangle {
+    in property <string> url;
+    in property <length> view-height;
+    callback asked(string);
+    property <bool> settled: false;
+    property <bool> near: self.settled && self.absolute-position.y > -root.view-height && self.absolute-position.y < 2 * root.view-height;
+    changed near => { if (self.near) { root.asked(root.url); } }
+    changed url => { if (self.near) { root.asked(root.url); } }
+    x: 0; y: 0; width: 0; height: 0;
+    // the transcript is scrolled to its end first
+    Timer { interval: 60ms; running: !root.settled; triggered => { root.settled = true; } }
+}

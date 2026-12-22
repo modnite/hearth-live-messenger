@@ -180,7 +180,7 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
     let w = OptionsWindow::new()?;
     let it = |kind: &str, key: &str, label: &str| SettingItem { kind: kind.into(), key: key.into(), label: label.into(), selected: -1, progress: -1.0, ..Default::default() };
     let items = if page == "about" {
-        w.set_page(7);
+        w.set_page(crate::options::ABOUT);
         vec![
             SettingItem { value: "Hearth Live Messenger 2.1.2".into(), ..it("value", "", "Software") },
             SettingItem { value: "https://cdsrv.example".into(), ..it("value", "", "Address") },
@@ -191,7 +191,7 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
         ]
     } else if page.starts_with("accent") {
         // --demo-options=accent (picker open) / accent-row (just the swatches)
-        w.set_page(6);
+        w.set_page(crate::options::APPEARANCE);
         let rgb = crate::app::picker_colour(20, 80);
         let code = format!("#{rgb:06X}");
         let (turn, scale) = crate::app::accent_tint(9, &code);
@@ -211,7 +211,7 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
             SettingItem { on: true, ..it("switch", "doodles", "Doodles") },
         ]
     } else {
-        w.set_page(6);
+        w.set_page(crate::options::APPEARANCE);
         vec![
             SettingItem { on: true, ..it("switch", "doodles", "Doodles") },
             SettingItem { selected: 30, progress: 70.0, ..it("slider", "wallpaper-dim", "Dimming") },

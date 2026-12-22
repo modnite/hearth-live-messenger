@@ -185,7 +185,7 @@ async fn check(asked: bool) {
 
 fn refresh_options(app: &Rc<App>) {
     if let Some(o) = app.options.borrow().clone() {
-        if o.win.get_page() == 7 {
+        if o.win.get_page() == crate::options::ABOUT {
             o.refresh(app);
         }
     }
