@@ -736,6 +736,20 @@ impl ApiClient {
         self.get_bytes(&path, None).await
     }
 
+    /// The same, telling `progress` after each piece how many bytes are here and how many there will be (when known).
+    pub async fn download_attachment_with(&self, attachment_id: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>> {
+        let rb = self.request(Method::GET, &format!("api/attachments/{}", escape(attachment_id)))?;
+        let resp = self.execute(rb, UPLOAD_TIMEOUT).await?;
+        let total = resp.content_length();
+        let mut bytes = vec![];
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            bytes.extend_from_slice(&chunk?);
+            progress(bytes.len() as u64, total);
+        }
+        Ok(bytes)
+    }
+
     /// Any server path's bytes, with the session. `range` is a single byte range such as `bytes=0-1023`.
     pub async fn get_bytes(&self, relative_path: &str, range: Option<&str>) -> Result<Vec<u8>> {
         let mut rb = self.request(Method::GET, relative_path.trim_start_matches('/'))?;
