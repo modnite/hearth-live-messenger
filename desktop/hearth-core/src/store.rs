@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -77,10 +78,49 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// What the keyring said when asked for the key.
+#[derive(Clone, Copy, PartialEq)]
+enum Ring {
+    Key([u8; 32]),
+    /// It works, and holds no key of ours.
+    Empty,
+    /// There is no keyring, or it does not work.
+    Missing,
+    /// It is locked: the person closed its password question, or did not answer it.
+    Locked,
+}
+
+/// How long the person has to answer the keyring's own password question.
+const KEYRING_WAIT: Duration = Duration::from_secs(120);
+/// An answer without a key holds this long, so one sign-in does not ask for the keyring's password several times.
+const RING_KEEPS: Duration = Duration::from_secs(20);
+
 /// Run a keyring call on its own thread: some backends block on their own async runtime, which must not happen
-/// on a tokio worker.
-fn keyring_call<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, keyring::Error> + Send + 'static) -> std::result::Result<T, String> {
-    std::thread::spawn(f).join().map_err(|_| "the keyring crashed".to_string())?.map_err(|e| e.to_string())
+/// on a tokio worker, and a question nobody answers must not hold up the caller for ever.
+fn keyring_call<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, keyring::Error> + Send + 'static) -> std::result::Result<T, Ring> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(f()));
+    match rx.recv_timeout(KEYRING_WAIT) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(ring_error(&e)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(Ring::Locked),
+        Err(_) => Err(Ring::Missing),
+    }
+}
+
+fn ring_error(e: &keyring::Error) -> Ring {
+    match e {
+        keyring::Error::NoEntry => Ring::Empty,
+        // also "no result" (a Secret Service that has no keyring yet), which no unlocking helps
+        keyring::Error::NoStorageAccess(why) if !why.to_string().contains("no result") => {
+            log::info!("the keyring is locked ({why})");
+            Ring::Locked
+        }
+        e => {
+            log::info!("no keyring ({e})");
+            Ring::Missing
+        }
+    }
 }
 
 /// Seals small secrets under the per-user key (see the module notes).
@@ -88,7 +128,7 @@ fn keyring_call<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, ke
 pub struct Protector {
     dir: PathBuf,
     use_keyring: bool,
-    key: Arc<OnceLock<[u8; 32]>>,
+    ring: Arc<Mutex<Option<(Instant, Ring)>>>,
 }
 
 impl std::fmt::Debug for Protector {
@@ -100,12 +140,12 @@ impl std::fmt::Debug for Protector {
 impl Protector {
     /// The keyring first, then a 0600 `device.key` in `dir`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Protector { dir: dir.into(), use_keyring: true, key: Arc::new(OnceLock::new()) }
+        Protector { dir: dir.into(), use_keyring: true, ring: Arc::new(Mutex::new(None)) }
     }
 
     /// Only the `device.key` file (tests, portable installs).
     pub fn file_only(dir: impl Into<PathBuf>) -> Self {
-        Protector { dir: dir.into(), use_keyring: false, key: Arc::new(OnceLock::new()) }
+        Protector { dir: dir.into(), use_keyring: false, ring: Arc::new(Mutex::new(None)) }
     }
 
     /// The protector for the default data folder (shared, so the key is looked up once).
@@ -118,42 +158,61 @@ impl Protector {
         self.dir.join("device.key")
     }
 
-    fn key(&self) -> Result<[u8; 32]> {
-        if let Some(k) = self.key.get() {
-            return Ok(*k);
-        }
-        let k = self.load_or_create_key()?;
-        Ok(*self.key.get_or_init(|| k))
+    fn file_key(&self) -> Option<[u8; 32]> {
+        <[u8; 32]>::try_from(std::fs::read(self.key_file()).ok()?.as_slice()).ok()
     }
 
-    fn load_or_create_key(&self) -> Result<[u8; 32]> {
-        if self.use_keyring {
-            let got = keyring_call(|| keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_password());
-            if let Ok(text) = &got {
-                if let Some(k) = b64_decode(text).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()) {
-                    return Ok(k);
-                }
-            }
+    /// Asks the keyring for the key (once: a key found is kept).
+    fn ring(&self) -> Ring {
+        if !self.use_keyring {
+            return Ring::Missing;
         }
-        if let Ok(existing) = std::fs::read(self.key_file()) {
-            if let Ok(k) = <[u8; 32]>::try_from(existing.as_slice()) {
-                return Ok(k);
-            }
+        let mut held = self.ring.lock();
+        match *held {
+            Some((_, k @ Ring::Key(_))) => return k,
+            Some((at, r)) if at.elapsed() < RING_KEEPS => return r,
+            _ => {}
+        }
+        let r = match keyring_call(|| keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_password()) {
+            Ok(text) => b64_decode(&text).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()).map_or(Ring::Empty, Ring::Key),
+            Err(r) => r,
+        };
+        *held = Some((Instant::now(), r));
+        r
+    }
+
+    /// The key is probably in a keyring that cannot be reached right now, so nothing sealed under it is lost.
+    pub fn waiting(&self) -> bool {
+        match self.ring() {
+            Ring::Locked => true,
+            Ring::Missing => self.use_keyring && self.file_key().is_none(),
+            _ => false,
+        }
+    }
+
+    /// The key new secrets are sealed under; made the first time.
+    fn key(&self) -> Result<[u8; 32]> {
+        let ring = self.ring();
+        if let Ring::Key(k) = ring {
+            return Ok(k);
+        }
+        if let Some(k) = self.file_key() {
+            return Ok(k);
         }
         let fresh: [u8; 32] = crate::e2ee::primitives::random_bytes(32).try_into().expect("32 bytes");
-        if self.use_keyring {
+        if ring == Ring::Empty {
             let text = b64(&fresh);
             let stored = keyring_call(move || keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.set_password(&text));
             if stored.is_ok() {
                 // Read it back: some backends accept a write they cannot keep.
                 let back = keyring_call(|| keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_password());
                 if back.ok().and_then(|t| b64_decode(&t)).as_deref() == Some(&fresh[..]) {
+                    *self.ring.lock() = Some((Instant::now(), Ring::Key(fresh)));
                     return Ok(fresh);
                 }
-            } else if let Err(e) = stored {
-                log::info!("no keyring ({e}); keeping the sign-in key in a private file");
             }
         }
+        log::info!("keeping the sign-in key in a private file");
         std::fs::create_dir_all(&self.dir)?;
         write_atomic(&self.key_file(), &fresh)?;
         Ok(fresh)
@@ -185,13 +244,22 @@ impl Protector {
         if blob.len() < 28 {
             return Err(damaged());
         }
-        let key = self.key()?;
         let mut joined = blob[28..].to_vec();
         joined.extend_from_slice(&blob[12..28]);
-        let plain = Aes256Gcm::new(&key.into())
-            .decrypt(Nonce::from_slice(&blob[..12]), Payload { msg: &joined, aad: ASSOCIATED })
-            .map_err(|_| damaged())?;
-        String::from_utf8(plain).map_err(|_| damaged())
+        let open = |key: [u8; 32]| Aes256Gcm::new(&key.into()).decrypt(Nonce::from_slice(&blob[..12]), Payload { msg: &joined, aad: ASSOCIATED }).ok();
+        // Both places can hold a key: the file's was made at a time without a keyring.
+        let ring = self.ring();
+        let plain = match ring {
+            Ring::Key(k) => open(k),
+            _ => None,
+        }
+        .or_else(|| self.file_key().and_then(open));
+        match plain {
+            Some(p) => String::from_utf8(p).map_err(|_| damaged()),
+            None if ring == Ring::Locked => Err(Error::Crypto("Your keyring is locked. Unlock it and sign in again, or type your password.".into())),
+            None if self.waiting() => Err(Error::Crypto("Your keyring is not running. Start it and sign in again, or type your password.".into())),
+            None => Err(damaged()),
+        }
     }
 }
 
@@ -293,6 +361,11 @@ impl E2eeKeyStore for FileKeyStore {
         self.protector.unprotect(&sealed).ok()
     }
 
+    fn locked(&self) -> bool {
+        let sealed = self.entry.lock().secret.clone();
+        sealed.is_some_and(|s| self.protector.unprotect(&s).is_err()) && self.protector.waiting()
+    }
+
     fn set_secret(&self, secret: Option<&str>) {
         let sealed = match secret.filter(|s| !s.is_empty()) {
             Some(s) => match self.protector.protect(s) {
@@ -333,6 +406,35 @@ mod tests {
         assert!(state.username.is_none());
         assert!(!state.has_remembered_device());
         assert!(!state.sign_in_automatically);
+    }
+
+    fn with_ring(d: &Path, r: Ring) -> Protector {
+        // an answer from the future is never asked again
+        Protector { dir: d.into(), use_keyring: true, ring: Arc::new(Mutex::new(Some((Instant::now() + Duration::from_secs(3600), r)))) }
+    }
+
+    #[test]
+    fn a_locked_keyring_loses_nothing() {
+        let d = dir();
+        let k = [7u8; 32];
+        let open = with_ring(d.path(), Ring::Key(k));
+        let token = open.protect("token").unwrap();
+        let store = FileKeyStore::open(d.path(), "https://a", open.clone()).unwrap();
+        store.set_secret(Some("c2VjcmV0"));
+        for r in [Ring::Locked, Ring::Missing] {
+            let shut = with_ring(d.path(), r);
+            assert!(shut.unprotect(&token).is_err());
+            assert!(shut.waiting());
+            assert!(!d.path().join("device.key").exists(), "reading never makes a new key");
+            let store = FileKeyStore::open(d.path(), "https://a", shut).unwrap();
+            assert!(store.secret().is_none() && store.locked());
+        }
+        // Signing in with the password while it is locked uses a key file; later both keys work.
+        let second = with_ring(d.path(), Ring::Locked).protect("second").unwrap();
+        assert_eq!(open.unprotect(&second).unwrap(), "second");
+        assert_eq!(open.unprotect(&token).unwrap(), "token");
+        assert_eq!(with_ring(d.path(), Ring::Locked).unprotect(&second).unwrap(), "second");
+        assert!(!with_ring(d.path(), Ring::Empty).waiting());
     }
 
     #[test]
