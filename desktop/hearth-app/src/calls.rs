@@ -24,6 +24,10 @@ pub struct CallCtl {
     reconnecting: Cell<bool>,
     last_report: Cell<Option<Instant>>,
     closed: Cell<bool>,
+    /// Counts the attempts to join, so an answer to an older one is ignored.
+    attempt: Cell<u32>,
+    /// Attempts that failed since the call was last connected.
+    failures: Cell<u32>,
 }
 
 impl CallCtl {
@@ -66,6 +70,8 @@ impl CallCtl {
             reconnecting: Cell::new(false),
             last_report: Cell::new(None),
             closed: Cell::new(false),
+            attempt: Cell::new(0),
+            failures: Cell::new(0),
         });
         ctl.wire(app);
         ctl.listen();
@@ -201,6 +207,8 @@ impl CallCtl {
                 self.joined.set(true);
                 crate::sounds::set_in_call(true);
                 self.joining.set(false);
+                self.reconnecting.set(false);
+                self.failures.set(0);
                 self.win.set_connected(true);
                 self.win.set_notice(SharedString::new());
                 if self.started.get().is_none() {
@@ -458,31 +466,65 @@ impl CallCtl {
         p.save();
     }
 
-    /// Fetch a token and join the media room (also used to rejoin with a fresh token).
+    /// Fetch a token and join the media room (also used to rejoin with a fresh token). Tried again until it works
+    /// or the window is closed: a call goes on for as long as anyone is in it.
     fn connect(self: &Rc<Self>, app: &App) {
+        if self.closed.get() {
+            return;
+        }
         let Some(s) = app.session() else { return };
+        let attempt = self.attempt.get() + 1;
+        self.attempt.set(attempt);
         self.joining.set(true);
         self.tick(app);
         let engine = self.engine.clone();
         let room = self.room_id.clone();
         let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
         tokio::spawn(async move {
-            let r = match s.call_token(&room).await {
-                Ok(t) => {
-                    let url = t.url.unwrap_or_default();
-                    let token = t.token.unwrap_or_default();
-                    engine.join(&url, &token, mic, cam).await
-                }
-                Err(e) => Err(friendly(&e)),
-            };
-            if let Err(msg) = r {
+            let r = async {
+                // asked for each time: the chat's key may have arrived or changed since
+                let key = s.call_key(&room).map_err(|e| (e.to_string(), false))?;
+                let t = s.call_token(&room).await.map_err(|e| {
+                    let refused = matches!(&e, hearth_core::error::Error::Api(a) if matches!(a.status, 403 | 404));
+                    (friendly(&e), refused)
+                })?;
+                engine.join(&t.url.unwrap_or_default(), &t.token.unwrap_or_default(), mic, cam, key.as_deref()).await.map_err(|e| (e, false))
+            }
+            .await;
+            if let Err((msg, refused)) = r {
                 ui(move |app| {
-                    if let Some(c) = app.call.borrow().clone().filter(|c| c.room_id == room) {
-                        c.joining.set(false);
-                        c.win.set_notice(format!("Could not connect the call: {msg}").into());
-                        c.tick(app);
+                    let ctl = app.call.borrow().clone();
+                    if let Some(c) = ctl.filter(|c| c.room_id == room && c.attempt.get() == attempt) {
+                        c.connect_failed(app, &msg, refused);
                     }
                 });
+            }
+        });
+    }
+
+    fn connect_failed(self: &Rc<Self>, app: &Rc<App>, msg: &str, refused: bool) {
+        log::warn!("call: could not join (try {}): {msg}", self.failures.get() + 1);
+        if refused {
+            // no longer in this chat, or the chat is gone
+            self.win.set_notice(msg.into());
+            self.close_after(app, 3);
+            return;
+        }
+        // While a dropped call is being repaired the window already says "Reconnecting".
+        if !self.joined.get() {
+            self.win.set_notice(format!("Could not connect the call: {msg}").into());
+        }
+        let wait = retry_wait(self.failures.get());
+        self.failures.set(self.failures.get() + 1);
+        self.tick(app);
+        let attempt = self.attempt.get();
+        let w = Rc::downgrade(self);
+        let a = Rc::downgrade(app);
+        slint::Timer::single_shot(wait, move || {
+            if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                if c.attempt.get() == attempt {
+                    c.connect(&app);
+                }
             }
         });
     }
@@ -646,6 +688,11 @@ pub fn ring_stopped(app: &Rc<App>, room_id: &str) {
             c.close(app);
         }
     }
+}
+
+/// How long to wait before trying to join again: short at first, never more than ten seconds.
+fn retry_wait(failures: u32) -> Duration {
+    Duration::from_secs((1u64 << failures.min(4)).min(10))
 }
 
 /// Swaps left and right, row by row.

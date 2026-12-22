@@ -120,7 +120,7 @@ async fn main() {
         }
     });
     let t0 = std::time::Instant::now();
-    engine.join(&url, &tb, true, false).await.expect("B joins");
+    engine.join(&url, &tb, true, false, None).await.expect("B joins");
     println!("B join() returned after {} ms", t0.elapsed().as_millis());
     {
         let e = engine.clone();
@@ -163,7 +163,7 @@ async fn main() {
         println!("B leaves and joins again");
         engine.leave().await;
         let tb2 = args.get(5).cloned().expect("second token for B");
-        engine.join(&url, &tb2, true, false).await.expect("B rejoins");
+        engine.join(&url, &tb2, true, false, None).await.expect("B rejoins");
     }
     tokio::time::sleep(Duration::from_secs(secs)).await;
     let all = heard.lock().clone();

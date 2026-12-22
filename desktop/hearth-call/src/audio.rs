@@ -14,14 +14,16 @@
 //!   WebRTC's audio processing (echo cancelling against what the speakers just played, noise
 //!   suppression, automatic gain, high-pass) and pushed into the published track in 10 ms frames.
 //! - Picking another microphone or speaker reopens only that device, at once, also mid-call.
+//! - A device that is unplugged mid-call is replaced by the system's default, and used again once it is back.
 //!
 //! The streams live on one thread of their own ("call-audio"), because cpal streams must stay
 //! on the thread that made them on some platforms.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use futures::StreamExt;
@@ -88,32 +90,6 @@ pub fn microphones() -> Vec<MediaDevice> {
 
 pub fn speakers() -> Vec<MediaDevice> {
     list(host().output_devices())
-}
-
-fn find_input(id: Option<&str>) -> Option<cpal::Device> {
-    let h = host();
-    if let Some(id) = id {
-        if let Ok(mut devs) = h.input_devices() {
-            if let Some(d) = devs.find(|d| d.name().ok().as_deref() == Some(id)) {
-                return Some(d);
-            }
-        }
-        log::warn!("microphone {id:?} is gone, using the default one");
-    }
-    h.default_input_device()
-}
-
-fn find_output(id: Option<&str>) -> Option<cpal::Device> {
-    let h = host();
-    if let Some(id) = id {
-        if let Ok(mut devs) = h.output_devices() {
-            if let Some(d) = devs.find(|d| d.name().ok().as_deref() == Some(id)) {
-                return Some(d);
-            }
-        }
-        log::warn!("speaker {id:?} is gone, using the default one");
-    }
-    h.default_output_device()
 }
 
 // ---------------------------------------------------------------------------- resampling
@@ -361,89 +337,284 @@ impl Drop for CallAudio {
     }
 }
 
+/// How often the open devices are looked at.
+const CHECK: Duration = Duration::from_secs(1);
+/// A device that plays or records asks for sound many times a second. This long without any means it is gone.
+const PATIENCE: Duration = Duration::from_secs(5);
+const MAX_PATIENCE: Duration = Duration::from_secs(60);
+
+/// What an open stream tells the device thread: that it is still running, or that its device went away.
+#[derive(Clone, Default)]
+struct Beat {
+    count: Arc<AtomicU64>,
+    lost: Arc<AtomicBool>,
+}
+
+impl Beat {
+    fn tick(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn failed(&self, what: &str, e: &cpal::StreamError) {
+        // ALSA reports every small hiccup here as well; those streams keep running, and one that does not
+        // stops ticking, so only a device that is truly gone counts at once.
+        let gone = matches!(e, cpal::StreamError::DeviceNotAvailable) || cfg!(not(target_os = "linux"));
+        if gone && !self.lost.swap(true, Ordering::Relaxed) {
+            log::warn!("{what} stream stopped: {e}");
+        }
+    }
+}
+
+/// Decides when a stream has stopped by itself. A device that never made a sound is given longer each time, so
+/// one that just stays quiet is not opened again and again.
+struct Watch {
+    patience: Duration,
+    count: u64,
+    since: Instant,
+}
+
+impl Watch {
+    fn new(now: Instant) -> Watch {
+        Watch { patience: PATIENCE, count: 0, since: now }
+    }
+
+    /// A stream was just opened: its count starts at nothing again.
+    fn opened(&mut self, now: Instant) {
+        self.count = 0;
+        self.since = now;
+    }
+
+    fn stopped(&mut self, count: u64, now: Instant) -> bool {
+        if count != self.count {
+            self.count = count;
+            self.since = now;
+            self.patience = PATIENCE;
+            return false;
+        }
+        if now.duration_since(self.since) < self.patience {
+            return false;
+        }
+        if count == 0 {
+            self.patience = (self.patience * 2).min(MAX_PATIENCE);
+        }
+        true
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Speaker,
+    Mic,
+}
+
+impl Side {
+    fn name(self) -> &'static str {
+        if self == Side::Speaker { "speakers" } else { "microphone" }
+    }
+
+    fn default_device(self) -> Option<cpal::Device> {
+        if self == Side::Speaker { host().default_output_device() } else { host().default_input_device() }
+    }
+
+    fn find(self, id: &str) -> Option<cpal::Device> {
+        let named = |d: &cpal::Device| d.name().ok().as_deref() == Some(id);
+        if self == Side::Speaker {
+            host().output_devices().ok()?.find(named)
+        } else {
+            host().input_devices().ok()?.find(named)
+        }
+    }
+
+    /// The device that should be in use now: the picked one while it is plugged in, otherwise the system's default.
+    fn target(self, wanted: Option<&str>) -> Option<cpal::Device> {
+        wanted.and_then(|id| self.find(id)).or_else(|| self.default_device())
+    }
+}
+
+/// The speakers or the microphone of a call: keeps one of them open for as long as it is wanted. A device that is
+/// unplugged is replaced by the system's default, and used again once it is back.
+struct Line {
+    side: Side,
+    wanted: Option<String>,
+    on: bool,
+    stream: Option<cpal::Stream>,
+    /// The device `target` named when the stream was opened.
+    target: Option<String>,
+    beat: Beat,
+    watch: Watch,
+    checks: u32,
+    /// The person was told that nothing could be opened; said once, not on every try.
+    told: bool,
+    open: Box<dyn Fn(&cpal::Device, Beat) -> Result<cpal::Stream, String>>,
+    on_error: ErrorSink,
+}
+
+impl Line {
+    fn pick(&mut self, id: Option<String>) {
+        if id != self.wanted || self.stream.is_none() {
+            self.wanted = id;
+            self.told = false;
+            self.reopen();
+        }
+    }
+
+    fn set_on(&mut self, on: bool) {
+        self.on = on;
+        self.told = false;
+        if !on {
+            self.stream = None;
+        } else if self.stream.is_none() {
+            self.reopen();
+        }
+    }
+
+    fn reopen(&mut self) {
+        self.stream = None;
+        if !self.on {
+            return;
+        }
+        let first = self.side.target(self.wanted.as_deref());
+        self.target = first.as_ref().and_then(|d| d.name().ok());
+        if self.wanted.is_some() && self.target != self.wanted {
+            log::warn!("{}: {:?} is gone, using the default", self.side.name(), self.wanted);
+        }
+        let mut result = match &first {
+            Some(d) => self.try_open(d),
+            None if self.side == Side::Speaker => Err("No speakers were found.".into()),
+            None => Err("No microphone was found.".into()),
+        };
+        if let (Err(e), true) = (&result, self.wanted.is_some()) {
+            // the picked device is there but will not open: better the default one than nothing
+            log::warn!("{e}");
+            if let Some(d) = self.side.default_device().filter(|d| d.name().ok() != self.target) {
+                result = self.try_open(&d);
+            }
+        }
+        match result {
+            Ok(s) => {
+                self.stream = Some(s);
+                self.told = false;
+                self.watch.opened(Instant::now());
+            }
+            Err(e) => {
+                if !self.told {
+                    self.told = true;
+                    log::warn!("{e}");
+                    (self.on_error)(e);
+                }
+            }
+        }
+    }
+
+    fn try_open(&mut self, d: &cpal::Device) -> Result<cpal::Stream, String> {
+        self.beat = Beat::default();
+        (self.open)(d, self.beat.clone())
+    }
+
+    /// Once a second: opens the device again when it stopped, and moves to another when that is the one to use now.
+    fn check(&mut self) {
+        if !self.on {
+            return;
+        }
+        self.checks = self.checks.wrapping_add(1);
+        if self.stream.is_none() {
+            if self.checks % 2 == 0 {
+                self.reopen();
+            }
+            return;
+        }
+        if self.beat.lost.load(Ordering::Relaxed) || self.watch.stopped(self.beat.count.load(Ordering::Relaxed), Instant::now()) {
+            log::warn!("call {}: stopped, opening again", self.side.name());
+            self.reopen();
+            return;
+        }
+        // The system's default may have changed, or the picked device may be back. On Linux the sound server moves
+        // the default itself, and listing the devices is slow, so only a picked device that is missing is looked for.
+        let due = if cfg!(target_os = "linux") {
+            self.wanted.is_some() && self.target != self.wanted && self.checks % 10 == 0
+        } else {
+            self.checks % 2 == 0
+        };
+        if due {
+            let now = self.side.target(self.wanted.as_deref()).and_then(|d| d.name().ok());
+            if now.is_some() && now != self.target {
+                log::info!("call {}: moving to {now:?}", self.side.name());
+                self.reopen();
+            }
+        }
+    }
+}
+
 fn device_thread(
     rx: mpsc::Receiver<Cmd>,
-    mut mic: Option<String>,
-    mut speaker: Option<String>,
-    mut mic_on: bool,
+    mic: Option<String>,
+    speaker: Option<String>,
+    mic_on: bool,
     mixer: Arc<Mutex<Mixer>>,
     cap_tx: mpsc::SyncSender<Vec<f32>>,
     on_error: ErrorSink,
 ) {
-    let mut out = open_output(speaker.as_deref(), &mixer, &on_error);
-    let mut input = if mic_on { open_input(mic.as_deref(), &cap_tx, &on_error) } else { None };
-    while let Ok(cmd) = rx.recv() {
-        match cmd {
-            Cmd::Speaker(id) => {
-                if id != speaker || out.is_none() {
-                    speaker = id;
-                    drop(out.take());
-                    out = open_output(speaker.as_deref(), &mixer, &on_error);
-                }
+    let line = |side, wanted, on, open| Line {
+        side,
+        wanted,
+        on,
+        stream: None,
+        target: None,
+        beat: Beat::default(),
+        watch: Watch::new(Instant::now()),
+        checks: 0,
+        told: false,
+        open,
+        on_error: on_error.clone(),
+    };
+    let mut out = line(Side::Speaker, speaker, true, Box::new(move |d: &cpal::Device, b| open_output(d, &mixer, b)));
+    let mut input = line(Side::Mic, mic, mic_on, Box::new(move |d: &cpal::Device, b| open_input(d, &cap_tx, b)));
+    out.reopen();
+    input.reopen();
+    loop {
+        match rx.recv_timeout(CHECK) {
+            Ok(Cmd::Speaker(id)) => out.pick(id),
+            Ok(Cmd::Mic(id)) => input.pick(id),
+            Ok(Cmd::MicOn(on)) => input.set_on(on),
+            Ok(Cmd::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                out.check();
+                input.check();
             }
-            Cmd::Mic(id) => {
-                if id != mic || (mic_on && input.is_none()) {
-                    mic = id;
-                    drop(input.take());
-                    if mic_on {
-                        input = open_input(mic.as_deref(), &cap_tx, &on_error);
-                    }
-                }
-            }
-            Cmd::MicOn(on) => {
-                mic_on = on;
-                if on && input.is_none() {
-                    input = open_input(mic.as_deref(), &cap_tx, &on_error);
-                } else if !on {
-                    drop(input.take());
-                }
-            }
-            Cmd::Stop => break,
-        }
-    }
-    drop(input);
-    drop(out);
-}
-
-fn open_output(id: Option<&str>, mixer: &Arc<Mutex<Mixer>>, on_error: &ErrorSink) -> Option<cpal::Stream> {
-    let result = (|| -> Result<cpal::Stream, String> {
-        let dev = find_output(id).ok_or("No speakers were found.")?;
-        let cfg = dev.default_output_config().map_err(|e| format!("The speakers could not be opened ({e})."))?;
-        let rate = cfg.sample_rate().0;
-        let channels = cfg.channels() as usize;
-        log::info!("call speakers: {:?} at {} Hz, {} ch, {:?}", dev.name().unwrap_or_default(), rate, channels, cfg.sample_format());
-        let sc: cpal::StreamConfig = cfg.clone().into();
-        let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => build_output::<f32>(&dev, &sc, rate, channels, mixer.clone(), on_error.clone()),
-            cpal::SampleFormat::I16 => build_output::<i16>(&dev, &sc, rate, channels, mixer.clone(), on_error.clone()),
-            cpal::SampleFormat::U16 => build_output::<u16>(&dev, &sc, rate, channels, mixer.clone(), on_error.clone()),
-            cpal::SampleFormat::I32 => build_output::<i32>(&dev, &sc, rate, channels, mixer.clone(), on_error.clone()),
-            f => return Err(format!("The speakers use a sound format Hearth can't play ({f:?}).")),
-        }
-        .map_err(|e| format!("The speakers could not be opened ({e})."))?;
-        stream.play().map_err(|e| format!("The speakers could not be started ({e})."))?;
-        Ok(stream)
-    })();
-    match result {
-        Ok(s) => Some(s),
-        Err(e) => {
-            log::warn!("{e}");
-            on_error(e);
-            None
         }
     }
 }
 
-fn build_output<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, rate: u32, channels: usize, mixer: Arc<Mutex<Mixer>>, on_error: ErrorSink) -> Result<cpal::Stream, cpal::BuildStreamError>
+fn open_output(dev: &cpal::Device, mixer: &Arc<Mutex<Mixer>>, beat: Beat) -> Result<cpal::Stream, String> {
+    let cfg = dev.default_output_config().map_err(|e| format!("The speakers could not be opened ({e})."))?;
+    let rate = cfg.sample_rate().0;
+    let channels = cfg.channels() as usize;
+    log::info!("call speakers: {:?} at {} Hz, {} ch, {:?}", dev.name().unwrap_or_default(), rate, channels, cfg.sample_format());
+    let sc: cpal::StreamConfig = cfg.clone().into();
+    let stream = match cfg.sample_format() {
+        cpal::SampleFormat::F32 => build_output::<f32>(dev, &sc, rate, channels, mixer.clone(), beat),
+        cpal::SampleFormat::I16 => build_output::<i16>(dev, &sc, rate, channels, mixer.clone(), beat),
+        cpal::SampleFormat::U16 => build_output::<u16>(dev, &sc, rate, channels, mixer.clone(), beat),
+        cpal::SampleFormat::I32 => build_output::<i32>(dev, &sc, rate, channels, mixer.clone(), beat),
+        f => return Err(format!("The speakers use a sound format Hearth can't play ({f:?}).")),
+    }
+    .map_err(|e| format!("The speakers could not be opened ({e})."))?;
+    stream.play().map_err(|e| format!("The speakers could not be started ({e})."))?;
+    Ok(stream)
+}
+
+fn build_output<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, rate: u32, channels: usize, mixer: Arc<Mutex<Mixer>>, beat: Beat) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
     let mut rs = Resampler::new(RATE, rate);
     let mut mixed: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
+    let failed = beat.clone();
     dev.build_output_stream(
         sc,
         move |data: &mut [T], _| {
+            beat.tick();
             let frames = data.len() / channels;
             let need = rs.needed_for(frames);
             if need > 0 {
@@ -459,47 +630,31 @@ where
                 frame.iter_mut().for_each(|o| *o = v);
             }
         },
-        move |e| {
-            log::warn!("speaker stream: {e}");
-            if matches!(e, cpal::StreamError::DeviceNotAvailable) {
-                on_error("The speakers were disconnected.".into());
-            }
-        },
+        move |e| failed.failed("speaker", &e),
         None,
     )
 }
 
-fn open_input(id: Option<&str>, cap_tx: &mpsc::SyncSender<Vec<f32>>, on_error: &ErrorSink) -> Option<cpal::Stream> {
-    let result = (|| -> Result<cpal::Stream, String> {
-        let dev = find_input(id).ok_or("No microphone was found.")?;
-        let cfg = dev.default_input_config().map_err(|e| format!("The microphone could not be opened ({e})."))?;
-        let rate = cfg.sample_rate().0;
-        let channels = cfg.channels() as usize;
-        log::info!("call microphone: {:?} at {} Hz, {} ch, {:?}", dev.name().unwrap_or_default(), rate, channels, cfg.sample_format());
-        let sc: cpal::StreamConfig = cfg.clone().into();
-        let tx = cap_tx.clone();
-        let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => build_input::<f32>(&dev, &sc, rate, channels, tx),
-            cpal::SampleFormat::I16 => build_input::<i16>(&dev, &sc, rate, channels, tx),
-            cpal::SampleFormat::U16 => build_input::<u16>(&dev, &sc, rate, channels, tx),
-            cpal::SampleFormat::I32 => build_input::<i32>(&dev, &sc, rate, channels, tx),
-            f => return Err(format!("The microphone uses a sound format Hearth can't read ({f:?}).")),
-        }
-        .map_err(|e| format!("The microphone could not be opened ({e})."))?;
-        stream.play().map_err(|e| format!("The microphone could not be started ({e})."))?;
-        Ok(stream)
-    })();
-    match result {
-        Ok(s) => Some(s),
-        Err(e) => {
-            log::warn!("{e}");
-            on_error(e);
-            None
-        }
+fn open_input(dev: &cpal::Device, cap_tx: &mpsc::SyncSender<Vec<f32>>, beat: Beat) -> Result<cpal::Stream, String> {
+    let cfg = dev.default_input_config().map_err(|e| format!("The microphone could not be opened ({e})."))?;
+    let rate = cfg.sample_rate().0;
+    let channels = cfg.channels() as usize;
+    log::info!("call microphone: {:?} at {} Hz, {} ch, {:?}", dev.name().unwrap_or_default(), rate, channels, cfg.sample_format());
+    let sc: cpal::StreamConfig = cfg.clone().into();
+    let tx = cap_tx.clone();
+    let stream = match cfg.sample_format() {
+        cpal::SampleFormat::F32 => build_input::<f32>(dev, &sc, rate, channels, tx, beat),
+        cpal::SampleFormat::I16 => build_input::<i16>(dev, &sc, rate, channels, tx, beat),
+        cpal::SampleFormat::U16 => build_input::<u16>(dev, &sc, rate, channels, tx, beat),
+        cpal::SampleFormat::I32 => build_input::<i32>(dev, &sc, rate, channels, tx, beat),
+        f => return Err(format!("The microphone uses a sound format Hearth can't read ({f:?}).")),
     }
+    .map_err(|e| format!("The microphone could not be opened ({e})."))?;
+    stream.play().map_err(|e| format!("The microphone could not be started ({e})."))?;
+    Ok(stream)
 }
 
-fn build_input<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, rate: u32, channels: usize, tx: mpsc::SyncSender<Vec<f32>>) -> Result<cpal::Stream, cpal::BuildStreamError>
+fn build_input<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, rate: u32, channels: usize, tx: mpsc::SyncSender<Vec<f32>>, beat: Beat) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
@@ -507,9 +662,11 @@ where
     use cpal::Sample;
     let mut rs = Resampler::new(rate, RATE);
     let mut mono: Vec<f32> = Vec::new();
+    let failed = beat.clone();
     dev.build_input_stream(
         sc,
         move |data: &[T], _| {
+            beat.tick();
             mono.clear();
             mono.extend(data.chunks(channels).map(|c| c.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32));
             let block = if rs.passthrough() {
@@ -523,7 +680,7 @@ where
             };
             let _ = tx.try_send(block);
         },
-        |e| log::warn!("microphone stream: {e}"),
+        move |e| failed.failed("microphone", &e),
         None,
     )
 }
@@ -573,6 +730,33 @@ fn mic_thread(rx: mpsc::Receiver<Vec<f32>>, mixer: Arc<Mutex<Mixer>>, source: Na
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_that_stops_is_noticed() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut w = Watch::new(t);
+        assert!(!w.stopped(100, at(1)));
+        assert!(!w.stopped(200, at(2)));
+        assert!(!w.stopped(200, at(6)));
+        assert!(w.stopped(200, at(7)));
+        w.opened(at(7));
+        assert!(!w.stopped(10, at(8)));
+    }
+
+    #[test]
+    fn a_device_that_never_makes_a_sound_is_left_alone_longer_each_time() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut w = Watch::new(t);
+        assert!(w.stopped(0, at(5)));
+        w.opened(at(5));
+        assert!(!w.stopped(0, at(14)));
+        assert!(w.stopped(0, at(15)));
+        w.opened(at(15));
+        assert!(!w.stopped(0, at(34)));
+        assert!(w.stopped(0, at(35)));
+    }
 
     /// Frequency of a sine from its zero crossings.
     fn freq(samples: &[f32], rate: u32) -> f64 {

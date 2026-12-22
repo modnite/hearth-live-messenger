@@ -592,6 +592,20 @@ impl Conv {
         });
     }
 
+    /// The transcript was brought up to date after a dropped connection. Where the reader is stays put.
+    pub fn history_loaded(self: &Rc<Self>, app: &Rc<App>, added: usize) {
+        let Some(s) = app.session() else { return };
+        *self.messages.borrow_mut() = s.messages(&self.room_id);
+        self.rebuild(app);
+        if added > 0 && self.win.window().is_visible() {
+            let room = self.room_id.clone();
+            s.note_read(&room);
+            tokio::spawn(async move {
+                let _ = s.api().mark_read(&room).await;
+            });
+        }
+    }
+
     fn load_older(self: &Rc<Self>, app: &Rc<App>) {
         if self.no_more_older.get() || self.win.get_loading_older() {
             return;

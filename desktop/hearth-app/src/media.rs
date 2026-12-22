@@ -177,9 +177,14 @@ impl Media {
 /// Something was sent in a chat.
 pub fn message_added(app: &App, m: &hearth_core::models::Message) {
     if m.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
-        if let Some(l) = m.room_id.as_deref().and_then(open_list) {
-            l.refresh(app);
-        }
+        room_changed(app, m.room_id.as_deref().unwrap_or_default());
+    }
+}
+
+/// Something may have been shared in this chat: its open media list is read again.
+pub fn room_changed(app: &App, room: &str) {
+    if let Some(l) = open_list(room) {
+        l.refresh(app);
     }
 }
 

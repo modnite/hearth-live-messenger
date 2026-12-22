@@ -813,11 +813,17 @@ impl App {
                 s.set_sign_in_error("The server signed this computer out. Sign in again.".into());
                 self.show_main();
             }
-            Resynced(_) => {
-                for c in self.convs.borrow().values() {
-                    c.reload(self);
+            HistoryLoaded { room_id, added } => {
+                let conv = self.convs.borrow().get(&room_id).cloned();
+                if let Some(c) = conv {
+                    c.history_loaded(self, added);
                 }
+                if added > 0 {
+                    crate::media::room_changed(self, &room_id);
+                }
+                self.schedule_rebuild();
             }
+            Resynced(n) => log::info!("caught up after a reconnect: {n} missed messages"),
             CallStateChanged(c) => self.call_state_changed(c),
             IncomingCall { room_id, from_user_id: _, from_name } => crate::calls::incoming(self, &room_id, &from_name),
             RingStopped { room_id } => crate::calls::ring_stopped(self, &room_id),
