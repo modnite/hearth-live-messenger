@@ -157,6 +157,7 @@ pub fn demo_encryption(waiting: bool) -> anyhow::Result<ConversationWindow> {
     let c = demo_conv(false)?;
     c.set_e2ee(true);
     c.set_gate(if waiting { 2 } else { 1 });
+    c.set_pinned_text("".into());
     c.set_typing_line("".into());
     c.set_messages(ModelRc::new(VecModel::from(if waiting { vec![msg(false, "Mira says:", "🔒"), msg(false, "", "🔒")] } else { vec![] })));
     Ok(c)

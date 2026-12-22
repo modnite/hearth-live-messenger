@@ -56,7 +56,7 @@ component SettingRow inherits Rectangle {
     in property <string> text;
     in property <string> value;
     callback clicked();
-    height: 45px;
+    height: 44px;
     HorizontalLayout {
         spacing: 6px;
         Text { text: root.text; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
@@ -146,6 +146,7 @@ export component GroupWindow inherits Window {
                 }
             }
             SkyBand {
+                vertical-stretch: 0;
                 HorizontalLayout {
                     padding: 12px;
                     padding-left: 16px;
@@ -163,6 +164,7 @@ export component GroupWindow inherits Window {
                         if root.topic != "": Text { text: "Topic: " + root.topic; font-size: T.small; color: H.reply-text; wrap: word-wrap; }
                         Rectangle { height: 7px; }
                         HorizontalLayout {
+                            height: 28px;
                             alignment: start;
                             change := PillButton {
                                 text: "Change picture";
@@ -199,7 +201,8 @@ export component GroupWindow inherits Window {
                         HorizontalLayout {
                             padding-left: 4px;
                             padding-bottom: 4px;
-                            CapsTitle { text: (root.online.length + root.offline.length) + (root.online.length + root.offline.length == 1 ? " MEMBER" : " MEMBERS"); }
+                            height: 21px;
+                            CapsTitle { vertical-alignment: center; text: (root.online.length + root.offline.length) + (root.online.length + root.offline.length == 1 ? " MEMBER" : " MEMBERS"); }
                         }
                         for p in root.online: MemberRow {
                             p: p;
@@ -394,7 +397,8 @@ export component GroupWindow inherits Window {
 export component EncryptionCard inherits Card {
     in property <bool> waiting;
     callback check(bool);       // look again; true: also make the key if nobody has one yet
-    VerticalLayout {
+    height: col.preferred-height;
+    col := VerticalLayout {
         padding-left: 13px;
         padding-right: 13px;
         padding-top: 11px;
@@ -406,6 +410,7 @@ export component EncryptionCard inherits Card {
             wrap: word-wrap;
         }
         HorizontalLayout {
+            height: 28px;
             alignment: start;
             spacing: 8px;
             PillButton { text: "Check again"; clicked => { root.check(false); } }
