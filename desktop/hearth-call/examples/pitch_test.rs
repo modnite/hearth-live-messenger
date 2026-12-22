@@ -29,7 +29,16 @@ async fn main() {
     let secs: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(10);
 
     // A: tone sender + listener
-    let (room_a, mut rx_a) = Room::connect(&url, &ta, RoomOptions::default()).await.expect("A connects");
+    // KEY_A / KEY_B: call each side with that secret (an encrypted chat); different ones must not hear each other
+    let (key_a, key_b) = (std::env::var("KEY_A").ok(), std::env::var("KEY_B").ok());
+    let mut options_a = RoomOptions::default();
+    if let Some(k) = &key_a {
+        use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+        use livekit::e2ee::{E2eeOptions, EncryptionType};
+        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), k.as_bytes().to_vec());
+        options_a.encryption = Some(E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider });
+    }
+    let (room_a, mut rx_a) = Room::connect(&url, &ta, options_a).await.expect("A connects");
     let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
     let track = LocalAudioTrack::create_audio_track("tone", RtcAudioSource::Native(source.clone()));
     room_a
@@ -120,7 +129,7 @@ async fn main() {
         }
     });
     let t0 = std::time::Instant::now();
-    engine.join(&url, &tb, true, false).await.expect("B joins");
+    engine.join(&url, &tb, true, false, key_b.as_deref()).await.expect("B joins");
     println!("B join() returned after {} ms", t0.elapsed().as_millis());
     {
         let e = engine.clone();
@@ -163,7 +172,8 @@ async fn main() {
         println!("B leaves and joins again");
         engine.leave().await;
         let tb2 = args.get(5).cloned().expect("second token for B");
-        engine.join(&url, &tb2, true, false).await.expect("B rejoins");
+        let engine = CallEngine::new(); // an engine is one call
+        engine.join(&url, &tb2, true, false, key_b.as_deref()).await.expect("B rejoins");
     }
     tokio::time::sleep(Duration::from_secs(secs)).await;
     let all = heard.lock().clone();

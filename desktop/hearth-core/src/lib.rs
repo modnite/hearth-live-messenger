@@ -88,11 +88,11 @@
 //! # async fn demo(session: hearth_core::Session) -> hearth_core::Result<()> {
 //! session.call_start("room-id").await?;                    // others get SessionEvent::IncomingCall
 //! let token = session.call_token("room-id").await?;        // { url, token, room } for the media server
-//! let media_key = session.call_media_key("room-id");       // Some(32-byte key) in encrypted rooms: frame encryption
+//! let key = session.call_key("room-id")?;                  // Some(secret) in encrypted chats: frame encryption
 //! session.call_state("room-id", true, false).await?;       // mic on, camera off
 //! session.call_leave("room-id").await?;
 //! // Answering: session.call_accept(room) then call_join(room); refusing: call_decline(room).
-//! # let _ = (token, media_key); Ok(()) }
+//! # let _ = (token, key); Ok(()) }
 //! ```
 
 pub mod format;
