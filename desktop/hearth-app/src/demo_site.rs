@@ -193,6 +193,10 @@ async fn shoot() -> anyhow::Result<()> {
     save(&w, LIST, "list").await?;
     save(&c, CHAT, "chat").await?;
     save(&main_window(true)?, LIST, "contacts").await?;
+    let si = main_window(false)?;
+    si.global::<MainState>().set_signed_in(false);
+    si.global::<MainState>().set_me(Me { has_picture: false, ..Default::default() });
+    save(&si, LIST, "signin").await?;
     let g = conversation(true)?;
     wall(&g, 0);
     save(&g, (700.0, 700.0), "group").await?;
