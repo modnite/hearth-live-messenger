@@ -423,6 +423,15 @@ impl Session {
         Ok(page)
     }
 
+    /// Reads the messages of a chat again that could not be opened when they came in, now that there may be a key for them.
+    /// Returns whether there were any.
+    pub async fn reopen_locked(&self, room_id: &str) -> Result<bool> {
+        let oldest = self.messages(room_id).iter().filter(|m| m.locked).map(|m| m.created_at).min();
+        let Some(oldest) = oldest else { return Ok(false) };
+        self.load_into(room_id, Some(oldest - 1), 200, false).await?;
+        Ok(true)
+    }
+
     /// `arrived`: these are messages that came in while the connection was down, so they are announced as new. The
     /// history of a chat being opened isn't: its window reads the store once this is done.
     async fn load_into(&self, room_id: &str, stop_after_exclusive: Option<i64>, max_pages: usize, arrived: bool) -> Result<usize> {

@@ -14,6 +14,7 @@ mod emoji;
 mod emoji_font;
 mod files;
 mod front;
+mod group;
 mod idle;
 mod mentions;
 mod notify;
@@ -88,6 +89,10 @@ fn main() -> anyhow::Result<()> {
         slint::run_event_loop_until_quit()?;
     } else if let Some(page) = args.iter().find_map(|a| a.strip_prefix("--demo-options=")) {
         demo::demo_options(page)?.run()?;
+    } else if let Some(show) = args.iter().find_map(|a| a.strip_prefix("--demo-group-details")) {
+        group::demo(show.trim_start_matches('='))?.run()?;
+    } else if let Some(state) = args.iter().find_map(|a| a.strip_prefix("--demo-encryption=")) {
+        demo::demo_encryption(state == "waiting")?.run()?;
     } else if has("--demo-conv") || has("--demo-group") {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
