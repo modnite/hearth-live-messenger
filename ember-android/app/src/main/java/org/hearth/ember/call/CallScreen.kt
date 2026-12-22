@@ -662,8 +662,7 @@ private fun PersonTile(controller: CallController, p: CallPerson, modifier: Modi
     var ratio by remember(p.identity) { mutableStateOf(controller.knownRatio(p.identity)) }
     val manualFit by controller.fitMode.collectAsState()
     var tile by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    // Every picture starts fitted; Fill is an explicit choice.
-    val fit = forceFit || (manualFit ?: true)
+    val fit = forceFit || manualFit == true
     // The big picture of someone else tells the call controls what is showing.
     if (big) androidx.compose.runtime.SideEffect { controller.shownFit.value = fit }
     else if (!p.isLocal) androidx.compose.runtime.SideEffect { if (p.camOn && ratio > 0f) controller.tileFit[p.identity] = fit else controller.tileFit.remove(p.identity) }

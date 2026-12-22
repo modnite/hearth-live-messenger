@@ -78,7 +78,7 @@ object Lenses {
  * ratio; this one can, and changing lens on the same camera (ultrawide, main, telephoto) is only a change to the repeating request, so the picture
  * does not even blink.
  */
-class LensCapturer(private val context: Context, initial: Lens) : VideoCapturer {
+class LensCapturer(private val context: Context, initial: Lens, private val onBackgroundFailed: () -> Unit) : VideoCapturer {
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private var helper: SurfaceTextureHelper? = null
     /** True between startListening and stopListening. stopListening waits for the helper's thread with no time limit, so it must run once
@@ -231,7 +231,7 @@ class LensCapturer(private val context: Context, initial: Lens) : VideoCapturer 
         // top and bottom when it is turned by 90 or 270.
         val flip = lens.front && context.ember.prefs.flipFrontCamera.value
         val buffer = turnTexture(source, undo, flip, rotation % 180 != 0) ?: source.also { it.retain() }
-        val turned = VideoFrame(newBackground(buffer, rotation), rotation, frame.timestampNs)
+        val turned = VideoFrame(newBackground(buffer, rotation) ?: return, rotation, frame.timestampNs)
         observer?.onFrameCaptured(turned)
         turned.release()
     }
@@ -242,16 +242,17 @@ class LensCapturer(private val context: Context, initial: Lens) : VideoCapturer 
 
     /**
      * The picture with the room blurred or removed, or as it is when that is off. Runs on the thread the camera hands pictures over on, which waits
-     * for it: a slow phone sends fewer pictures. Takes over [buffer].
+     * for it: a slow phone sends fewer pictures. Takes over [buffer]. Null if the background is on but can't be made: that picture shows the room, so
+     * nobody gets it, and [onBackgroundFailed] turns the camera off.
      */
-    private fun newBackground(buffer: VideoFrame.Buffer, rotation: Int): VideoFrame.Buffer {
+    private fun newBackground(buffer: VideoFrame.Buffer, rotation: Int): VideoFrame.Buffer? {
         val prefs = context.ember.prefs
         val what = prefs.callBackground.value
-        if (what == CallBackground.Off) { filter?.close(); filter = null; return buffer }
-        if (filterBroken) return buffer
+        if (what == CallBackground.Off) { filterBroken = false; filter?.close(); filter = null; return buffer }
+        if (filterBroken) { buffer.release(); return null }
         return runCatching {
             val f = filter ?: BackgroundFilter(LitePersonFinder(context)).also { filter = it }
-            val from = buffer.toI420() ?: return buffer
+            val from = buffer.toI420() ?: error("no picture data")
             val w = from.width
             val h = from.height
             val cw = (w + 1) / 2
@@ -261,17 +262,17 @@ class LensCapturer(private val context: Context, initial: Lens) : VideoCapturer 
             try {
                 read(from.dataY, from.strideY, w, h, y); read(from.dataU, from.strideU, cw, ch, u); read(from.dataV, from.strideV, cw, ch, v)
             } finally { from.release() }
-            f.apply(y, u, v, w, h, rotation, what, CallBackground.Colours[prefs.callColour.value])
+            check(f.apply(y, u, v, w, h, rotation, what, CallBackground.Colours[prefs.callColour.value])) { "no background" }
             val to = livekit.org.webrtc.JavaI420Buffer.allocate(w, h)
             write(y, w, h, to.dataY, to.strideY); write(u, cw, ch, to.dataU, to.strideU); write(v, cw, ch, to.dataV, to.strideV)
-            buffer.release()
             to
-        }.getOrElse {
-            // The call matters more than the background; what is chosen stays chosen for the next call.
+        }.onFailure {
             Log.w("LensCapturer", "background failed", it)
             filterBroken = true
-            buffer
-        }
+            runCatching { filter?.close() }
+            filter = null
+            onBackgroundFailed()
+        }.also { buffer.release() }.getOrNull()
     }
 
     private fun read(from: java.nio.ByteBuffer, stride: Int, w: Int, h: Int, to: ByteArray) {

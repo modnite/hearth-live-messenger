@@ -57,7 +57,7 @@ async fn run() {
         }
     });
     let engine = CallEngine::new();
-    engine.join(&url, &tb, false, false).await.expect("B joins");
+    engine.join(&url, &tb, false, false, None).await.expect("B joins");
     if let Ok(q) = std::env::var("QUALITY") {
         engine.set_share_quality(hearth_call::ShareQuality::from_key(&q));
     }

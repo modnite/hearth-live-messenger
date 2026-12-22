@@ -83,7 +83,7 @@ data class CallSettingsState(
     val background: org.hearth.ember.call.CallBackground = org.hearth.ember.call.CallBackground.Off,
     val colour: Int = 0,
     val mirror: Boolean = true,
-    val fitVideo: Boolean = true,
+    val fitVideo: Boolean = false,
     val extraEcho: Boolean = false,
 )
 

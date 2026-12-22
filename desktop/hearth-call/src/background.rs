@@ -40,29 +40,33 @@ impl BackgroundFilter {
         BackgroundFilter { finder: PersonFinder::new(), mask: Vec::new(), size: (0, 0), small: Vec::new(), spare: Vec::new(), average_ms: 0.0, skipped: false }
     }
 
-    /// Changes the picture (RGBA, no padding) in place.
-    pub fn apply(&mut self, rgba: &mut [u8], w: usize, h: usize, what: Background) {
-        if what == Background::Off || w < 16 || h < 16 || rgba.len() < w * h * 4 {
-            return;
+    /// Changes the picture (RGBA, no padding) in place. False: it could not, and the picture still shows the room,
+    /// so it must not go anywhere.
+    #[must_use]
+    pub fn apply(&mut self, rgba: &mut [u8], w: usize, h: usize, what: Background) -> bool {
+        if what == Background::Off {
+            return true;
+        }
+        if w < 16 || h < 16 || rgba.len() < w * h * 4 {
+            return false;
         }
         #[cfg(target_arch = "x86_64")]
         if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
             // SAFETY: just checked that this processor has both.
-            unsafe { self.apply_avx2(rgba, w, h, what) };
-            return;
+            return unsafe { self.apply_avx2(rgba, w, h, what) };
         }
-        self.apply_steps(rgba, w, h, what);
+        self.apply_steps(rgba, w, h, what)
     }
 
     /// The same steps, compiled for the wider instructions nearly every PC has.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
-    unsafe fn apply_avx2(&mut self, rgba: &mut [u8], w: usize, h: usize, what: Background) {
-        self.apply_steps(rgba, w, h, what);
+    unsafe fn apply_avx2(&mut self, rgba: &mut [u8], w: usize, h: usize, what: Background) -> bool {
+        self.apply_steps(rgba, w, h, what)
     }
 
     #[inline(always)]
-    fn apply_steps(&mut self, rgba: &mut [u8], w: usize, h: usize, what: Background) {
+    fn apply_steps(&mut self, rgba: &mut [u8], w: usize, h: usize, what: Background) -> bool {
         let began = Instant::now();
         if self.size != (w, h) {
             self.size = (w, h);
@@ -76,6 +80,10 @@ impl BackgroundFilter {
         self.skipped = reuse;
         if !reuse {
             self.find(sw, sh);
+            if self.mask.iter().any(|m| !m.is_finite()) {
+                self.mask.clear();
+                return false;
+            }
         }
         self.mask_to_small(sw, sh);
         match what {
@@ -92,6 +100,7 @@ impl BackgroundFilter {
         if !reuse {
             self.average_ms = if self.average_ms == 0.0 { ms } else { self.average_ms * 0.9 + ms * 0.1 };
         }
+        true
     }
 
     /// Averages f x f squares.
@@ -301,7 +310,7 @@ mod tests {
         for (w, h) in [(1280, 720), (640, 480), (642, 361), (360, 640)] {
             let before = room(w, h);
             let mut p = before.clone();
-            knowing(w, h).apply(&mut p, w, h, Background::Colour([10, 120, 200]));
+            assert!(knowing(w, h).apply(&mut p, w, h, Background::Colour([10, 120, 200])));
             assert_eq!(at(&p, w, w / 2, h * 55 / 144), at(&before, w, w / 2, h * 55 / 144), "{w}x{h} person");
             for (x, y) in [(3, 3), (w - 1, 0), (w - 1, h * 3 / 4), (0, h - 1)] {
                 assert_eq!(at(&p, w, x, y), [10, 120, 200], "{w}x{h} room at {x},{y}");
@@ -313,7 +322,7 @@ mod tests {
     fn blur_evens_out_the_stripes() {
         let (w, h) = (1280, 720);
         let mut p = room(w, h);
-        knowing(w, h).apply(&mut p, w, h, Background::Blur);
+        assert!(knowing(w, h).apply(&mut p, w, h, Background::Blur));
         let line: Vec<i32> = (40..240).map(|x| at(&p, w, x, 60)[0]).collect();
         let (low, high) = (line.iter().min().unwrap(), line.iter().max().unwrap());
         assert!(high - low < 60, "stripes still {low}..{high}");
@@ -324,7 +333,7 @@ mod tests {
     fn off_changes_nothing() {
         let mut p = room(320, 240);
         let before = p.clone();
-        BackgroundFilter::new().apply(&mut p, 320, 240, Background::Off);
+        assert!(BackgroundFilter::new().apply(&mut p, 320, 240, Background::Off));
         assert!(p == before);
     }
 }

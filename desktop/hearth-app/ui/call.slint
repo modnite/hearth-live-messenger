@@ -36,7 +36,7 @@ component DockButton inherits Rectangle {
 component Tile inherits Rectangle {
     in property <CallTile> t;
     in property <bool> small: false;
-    in property <bool> fit: true;
+    in property <bool> fit;
     callback clicked();
     callback double-clicked();
     border-radius: 12px;
@@ -154,7 +154,7 @@ export component CallWindow inherits Window {
     in-out property <string> notice;
     in-out property <bool> full: false;
     // Fit: every camera picture whole (bars around it). Fill: cropped to fill its tile. Like Android.
-    in-out property <bool> fit-video: true;
+    in-out property <bool> fit-video: false;
     // screen sharing, with Android's three qualities
     in-out property <bool> sharing: false;
     in-out property <[string]> qualities;
@@ -176,6 +176,7 @@ export component CallWindow inherits Window {
     in-out property <[color]> colours;
     in-out property <int> colour-index: 0;
     callback set-mirror(bool);
+    callback set-fit(bool);
     callback pick-background(int, int);                 // kind, colour
     // for the demo pictures
     public function open-settings() { root.settings-open = true; }
@@ -228,13 +229,13 @@ export component CallWindow inherits Window {
     if root.notice != "": Rectangle {
         y: 64px;
         x: (root.width - self.width) / 2;
-        height: 34px;
-        width: nl.preferred-width + 34px;
-        border-radius: 17px;
+        height: nl.preferred-height + 16px;
+        width: min(nl.preferred-width + 34px, root.width - 32px);
+        border-radius: min(self.height / 2, 17px);
         background: #263746e6;
         border-width: 1px;
         border-color: #3a4d5d;
-        nl := Text { text: root.notice; color: T.call-text; font-size: T.body; }
+        nl := Text { width: parent.width - 34px; text: root.notice; color: T.call-text; font-size: T.body; wrap: word-wrap; horizontal-alignment: center; }
     }
 
     // stage
@@ -461,8 +462,8 @@ export component CallWindow inherits Window {
                 }
                 SettingRow {
                     text: "Video";
-                    Choice { text: "Fit"; on: root.fit-video; clicked => { root.fit-video = true; } }
-                    Choice { text: "Fill"; on: !root.fit-video; clicked => { root.fit-video = false; } }
+                    Choice { text: "Fit"; on: root.fit-video; clicked => { root.set-fit(true); } }
+                    Choice { text: "Fill"; on: !root.fit-video; clicked => { root.set-fit(false); } }
                 }
                 SettingRow { text: "Full screen"; HearthSwitch { off-colour: #3a4b57; checked: root.full; toggled => { root.toggle-full(); } } }
                 SettingRow { text: "Screen sharing quality"; value: root.quality-label; open: root.list-open == "quality"; clicked => { root.list-open = root.list-open == "quality" ? "" : "quality"; } }

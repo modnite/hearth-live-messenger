@@ -81,6 +81,55 @@ where
     Ok(collected)
 }
 
+/// What [`catch_up`] fetched.
+pub struct CaughtUp {
+    /// Every message of the pages read, oldest first, the already known ones included (they may have been
+    /// edited or deleted meanwhile).
+    pub messages: Vec<Message>,
+    /// The pages join up with what was known, or go back to the start of the chat. When false, there may be
+    /// messages between the known ones and these.
+    pub joined: bool,
+}
+
+/// Reads backwards from the newest message until a page reaches `known_up_to`, the time up to which nothing is
+/// missing. Always reads at least the newest page. With `known_up_to = None` it reads just that one.
+pub async fn catch_up<F, Fut>(mut fetch: F, known_up_to: Option<i64>, page_size: usize, max_pages: usize) -> Result<CaughtUp>
+where
+    F: FnMut(Option<i64>, usize) -> Fut,
+    Fut: Future<Output = Result<Vec<Message>>>,
+{
+    let page_size = page_size.clamp(1, SERVER_PAGE_CAP);
+    let max_pages = if known_up_to.is_some() { max_pages.max(1) } else { 1 };
+    let mut messages: Vec<Message> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut before: Option<i64> = None;
+    let mut joined = false;
+
+    for _ in 0..max_pages {
+        let batch = fetch(before, page_size).await?;
+        let short = batch.len() < page_size;
+        let oldest = batch.iter().map(|m| m.created_at).min();
+        let known = seen.len();
+        for message in batch {
+            let id = message.id.clone().unwrap_or_default();
+            if !id.is_empty() && seen.insert(id) {
+                messages.push(message);
+            }
+        }
+        let reached = matches!((oldest, known_up_to), (Some(o), Some(k)) if o <= k);
+        if short || reached {
+            joined = true;
+            break;
+        }
+        // `before` is exclusive and times can collide, so the page's oldest millisecond is asked for again.
+        // A page that brings nothing new that way (one full page in a single millisecond) steps past it.
+        before = oldest.map(|o| if seen.len() == known { o } else { o + 1 });
+    }
+
+    messages.sort_by(|a, b| message_store::compare(Some(a), Some(b)));
+    Ok(CaughtUp { messages, joined })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

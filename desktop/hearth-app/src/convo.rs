@@ -612,6 +612,20 @@ impl Conv {
         });
     }
 
+    /// The transcript was brought up to date after a dropped connection. Where the reader is stays put.
+    pub fn history_loaded(self: &Rc<Self>, app: &Rc<App>, added: usize) {
+        let Some(s) = app.session() else { return };
+        *self.messages.borrow_mut() = s.messages(&self.room_id);
+        self.rebuild(app);
+        if added > 0 {
+            if crate::attention::in_front(self.win.window()) {
+                self.mark_read(app);
+            } else {
+                crate::attention::unread(app, &self.room_id);
+            }
+        }
+    }
+
     fn load_older(self: &Rc<Self>, app: &Rc<App>) {
         if self.no_more_older.get() || self.win.get_loading_older() {
             return;

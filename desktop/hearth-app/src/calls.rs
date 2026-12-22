@@ -26,6 +26,10 @@ pub struct CallCtl {
     closed: Cell<bool>,
     /// Holds the screen on while the call is going.
     awake: RefCell<Option<crate::keep_awake::KeepAwake>>,
+    /// Counts the attempts to join, so an answer to an older one is ignored.
+    attempt: Cell<u32>,
+    /// Attempts that failed since the call was last connected.
+    failures: Cell<u32>,
 }
 
 impl CallCtl {
@@ -55,6 +59,7 @@ impl CallCtl {
             win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
             win.set_quality_label(q.label().into());
             win.set_mirror_me(p.mirror_me);
+            win.set_fit_video(p.call_fit);
             win.set_backdrop(BACKGROUNDS.iter().position(|b| *b == p.call_background).unwrap_or(0) as i32);
             win.set_colours(colours());
             win.set_colour_index(p.call_colour.clamp(0, COLOURS.len() as i32 - 1));
@@ -75,6 +80,8 @@ impl CallCtl {
             last_report: Cell::new(None),
             closed: Cell::new(false),
             awake: RefCell::new(None),
+            attempt: Cell::new(0),
+            failures: Cell::new(0),
         });
         ctl.wire(app);
         ctl.listen();
@@ -159,6 +166,12 @@ impl CallCtl {
             p.mirror_me = on;
             p.save();
         });
+        on!(on_set_fit, |c, app, fit| {
+            c.win.set_fit_video(fit);
+            let mut p = app.prefs.borrow_mut();
+            p.call_fit = fit;
+            p.save();
+        });
         on!(on_pick_background, |c, app, kind, colour| {
             let mut p = app.prefs.borrow_mut();
             p.call_background = BACKGROUNDS[(kind.max(0) as usize).min(BACKGROUNDS.len() - 1)].into();
@@ -223,11 +236,10 @@ impl CallCtl {
                 self.joined.set(true);
                 crate::sounds::set_in_call(true);
                 self.joining.set(false);
+                self.reconnecting.set(false);
+                self.failures.set(0);
                 self.win.set_connected(true);
                 self.win.set_notice(SharedString::new());
-                if self.started.get().is_none() {
-                    self.started.set(Some(Instant::now()));
-                }
                 if let Some(s) = app.session() {
                     let room = self.room_id.clone();
                     let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
@@ -395,10 +407,20 @@ impl CallCtl {
         } else if !self.joined.get() {
             if self.joining.get() { "Connecting".into() } else { "Calling".into() }
         } else {
-            let n = self.parts.borrow().len().max(1);
+            // a shared screen is not a person
+            let n = self.parts.borrow().iter().filter(|p| !p.is_screen).count();
+            if n > 1 && self.started.get().is_none() {
+                self.started.set(Some(Instant::now()));
+            }
             let secs = self.started.get().map(|s| s.elapsed().as_secs()).unwrap_or(0);
             let time = if secs >= 3600 { format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60) } else { format!("{}:{:02}", secs / 60, secs % 60) };
-            format!("{n} connected · {time}")
+            if n > 1 {
+                format!("{n} connected · {time}")
+            } else if app.session().is_some_and(|s| s.active_calls().iter().any(|c| c.ringing && c.room_id.as_deref() == Some(self.room_id.as_str()))) {
+                "Ringing".into()
+            } else {
+                "Waiting for others".into()
+            }
         };
         self.win.set_state_line(line.into());
         self.win.set_connected(self.joined.get() && !self.reconnecting.get());
@@ -493,33 +515,67 @@ impl CallCtl {
         p.save();
     }
 
-    /// Fetch a token and join the media room (also used to rejoin with a fresh token).
+    /// Fetch a token and join the media room (also used to rejoin with a fresh token). Tried again until it works
+    /// or the window is closed: a call goes on for as long as anyone is in it.
     fn connect(self: &Rc<Self>, app: &App) {
+        if self.closed.get() {
+            return;
+        }
         let Some(s) = app.session() else { return };
+        let attempt = self.attempt.get() + 1;
+        self.attempt.set(attempt);
         self.joining.set(true);
         self.tick(app);
         let engine = self.engine.clone();
         let room = self.room_id.clone();
         let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
         tokio::spawn(async move {
-            step("asking for a call token");
-            let r = match s.call_token(&room).await {
-                Ok(t) => {
-                    step("joining the media room");
-                    let url = t.url.unwrap_or_default();
-                    let token = t.token.unwrap_or_default();
-                    engine.join(&url, &token, mic, cam).await
-                }
-                Err(e) => Err(friendly(&e)),
-            };
-            if let Err(msg) = r {
+            let r = async {
+                // asked for each time: the chat's key may have arrived or changed since
+                let key = s.call_key(&room).map_err(|e| (e.to_string(), false))?;
+                step("asking for a call token");
+                let t = s.call_token(&room).await.map_err(|e| {
+                    let refused = matches!(&e, hearth_core::error::Error::Api(a) if matches!(a.status, 403 | 404));
+                    (friendly(&e), refused)
+                })?;
+                step("joining the media room");
+                engine.join(&t.url.unwrap_or_default(), &t.token.unwrap_or_default(), mic, cam, key.as_deref()).await.map_err(|e| (e, false))
+            }
+            .await;
+            if let Err((msg, refused)) = r {
                 ui(move |app| {
-                    if let Some(c) = app.call.borrow().clone().filter(|c| c.room_id == room) {
-                        c.joining.set(false);
-                        c.win.set_notice(format!("Could not connect the call: {msg}").into());
-                        c.tick(app);
+                    let ctl = app.call.borrow().clone();
+                    if let Some(c) = ctl.filter(|c| c.room_id == room && c.attempt.get() == attempt) {
+                        c.connect_failed(app, &msg, refused);
                     }
                 });
+            }
+        });
+    }
+
+    fn connect_failed(self: &Rc<Self>, app: &Rc<App>, msg: &str, refused: bool) {
+        log::warn!("call: could not join (try {}): {msg}", self.failures.get() + 1);
+        if refused {
+            // no longer in this chat, or the chat is gone
+            self.win.set_notice(msg.into());
+            self.close_after(app, 3);
+            return;
+        }
+        // While a dropped call is being repaired the window already says "Reconnecting".
+        if !self.joined.get() {
+            self.win.set_notice(format!("Could not connect the call: {msg}").into());
+        }
+        let wait = retry_wait(self.failures.get());
+        self.failures.set(self.failures.get() + 1);
+        self.tick(app);
+        let attempt = self.attempt.get();
+        let w = Rc::downgrade(self);
+        let a = Rc::downgrade(app);
+        slint::Timer::single_shot(wait, move || {
+            if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                if c.attempt.get() == attempt {
+                    c.connect(&app);
+                }
             }
         });
     }
@@ -600,6 +656,14 @@ pub fn start(app: &Rc<App>, room_id: &str) {
         crate::ring::answer(app, room_id);
         return;
     }
+    // Without the chat's key this computer could not join, so nobody is rung for it.
+    if let Some(Err(e)) = app.session().map(|s| s.call_key(room_id)) {
+        let conv = app.convs.borrow().get(room_id).cloned();
+        if let Some(c) = conv {
+            c.win.set_notice(e.to_string().into());
+            return;
+        }
+    }
     enter(app, room_id, true);
 }
 
@@ -663,7 +727,11 @@ pub fn accept(app: &Rc<App>, room_id: &str) {
     enter(app, room_id, false);
 }
 
-/// Swaps left and right, row by row.
+/// How long to wait before trying to join again: short at first, never more than ten seconds.
+fn retry_wait(failures: u32) -> Duration {
+    Duration::from_secs((1u64 << failures.min(4)).min(10))
+}
+
 /// The background choices in the call settings, in order, as they are kept in the prefs.
 const BACKGROUNDS: [&str; 3] = ["off", "blur", "remove"];
 /// What can stand behind me instead of the room.
@@ -681,6 +749,7 @@ fn background(p: &crate::prefs::Prefs) -> hearth_call::Background {
     }
 }
 
+/// Swaps left and right, row by row.
 fn mirror<P>(pixels: &mut [P], width: u32) {
     pixels.chunks_exact_mut((width as usize).max(1)).for_each(|row| row.reverse());
 }

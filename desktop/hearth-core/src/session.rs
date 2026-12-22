@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::broadcast;
@@ -25,13 +26,20 @@ pub const LOCKED_TEXT: &str = "Encrypted message. This computer cannot read it y
 /// The encryption type a session uses.
 pub type SessionE2ee = E2ee<ApiClient>;
 
+/// How long to wait before each new try when catching up after a reconnect fails.
+const RESYNC_RETRY: [Duration; 4] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
+
 /// What a session reports to the UI, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     /// The `ready` frame: who I am, who is online, which calls are in progress.
     Ready { me: Option<HearthUser>, online: Vec<HearthUser>, calls: Vec<CallState> },
-    /// A message the transcript did not have (live, sent by me, or backfilled).
+    /// A message the transcript did not have, as it happens: live or sent by me. Messages read from the
+    /// server's history never come this way, see `HistoryLoaded`.
     MessageAdded(Message),
+    /// After a dropped connection: this chat's transcript was brought up to date, with `added` messages that
+    /// were missed (0 when only edits or deletions could have been). Read it with [`Session::messages`].
+    HistoryLoaded { room_id: String, added: usize },
     MessageUpdated(Message),
     MessageRemoved { room_id: String, message_id: String },
     RoomChanged(Room),
@@ -71,6 +79,13 @@ struct State {
     stores: HashMap<String, MessageStore>,
     open_rooms: HashSet<String>,
     history_loaded: HashSet<String>,
+    /// Per chat: nothing sent up to this time is missing from its store. Only the socket and the history move
+    /// it on. A message I sent over HTTP does not, because others may have written before it unseen.
+    complete_to: HashMap<String, i64>,
+    /// Chats that may have missed something since the connection last dropped.
+    stale: HashSet<String>,
+    /// Counts the drops, so a catch-up that another drop overtook does not count as complete.
+    drops: u64,
     rooms: Vec<Room>,
     me: Option<HearthUser>,
     online: Vec<HearthUser>,
@@ -87,6 +102,7 @@ struct Inner {
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     events: broadcast::Sender<SessionEvent>,
     resyncing: AtomicBool,
+    resync_wanted: AtomicBool,
     realtime_options: RealtimeOptions,
 }
 
@@ -120,6 +136,7 @@ impl Session {
                 pump: Mutex::new(None),
                 events,
                 resyncing: AtomicBool::new(false),
+                resync_wanted: AtomicBool::new(false),
                 realtime_options,
             }),
         }
@@ -340,6 +357,7 @@ impl Session {
                     Ok(ev) => me.on_realtime_event(ev).await,
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         log::warn!("session fell {n} realtime events behind; resyncing");
+                        me.connection_dropped();
                         me.spawn_resync();
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -379,27 +397,14 @@ impl Session {
         Ok(rooms)
     }
 
-    /// Opens a chat for the UI: subscribes, loads the newest page if the transcript has no history yet,
-    /// otherwise backfills anything newer, and marks it read. Returns the transcript.
+    /// Opens a chat for the UI: subscribes, brings the transcript up to date (the newest page the first time)
+    /// and marks it read. Returns the transcript.
     pub async fn open_room(&self, room_id: &str) -> Result<Vec<Message>> {
-        let (has_history, newest) = {
-            let mut st = self.inner.state.lock();
-            st.open_rooms.insert(room_id.to_string());
-            let loaded = st.history_loaded.contains(room_id);
-            let store = st.stores.entry(room_id.to_string()).or_default();
-            (loaded && !store.is_empty(), store.newest_at())
-        };
+        self.inner.state.lock().open_rooms.insert(room_id.to_string());
         if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
             let _ = rt.subscribe_room(room_id).await;
         }
-        // A message that arrived live for a chat nobody had opened lands in its store too; loading only what is
-        // newer than it would show it alone, so the first open always loads the newest page.
-        if has_history {
-            self.load_into(room_id, newest, 20, false).await?;
-        } else {
-            self.load_into(room_id, None, 1, false).await?;
-        }
-        self.inner.state.lock().history_loaded.insert(room_id.to_string());
+        self.catch_up(room_id).await?;
         let _ = self.inner.api.mark_read(room_id).await;
         Ok(self.messages(room_id))
     }
@@ -428,68 +433,132 @@ impl Session {
     pub async fn reopen_locked(&self, room_id: &str) -> Result<bool> {
         let oldest = self.messages(room_id).iter().filter(|m| m.locked).map(|m| m.created_at).min();
         let Some(oldest) = oldest else { return Ok(false) };
-        self.load_into(room_id, Some(oldest - 1), 200, false).await?;
+        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before, limit), Some(oldest - 1), 50, 200).await?;
+        for mut m in got.messages {
+            self.unseal(&mut m);
+            // only the ones still locked: anything else here may be newer than what was just fetched
+            self.with_store(room_id, |s| {
+                if s.find(m.id_str()).is_some_and(|held| held.locked) {
+                    s.add_or_update(m);
+                }
+            });
+        }
         Ok(true)
     }
 
-    /// `arrived`: these are messages that came in while the connection was down, so they are announced as new. The
-    /// history of a chat being opened isn't: its window reads the store once this is done.
-    async fn load_into(&self, room_id: &str, stop_after_exclusive: Option<i64>, max_pages: usize, arrived: bool) -> Result<usize> {
-        let api = self.inner.api.clone();
-        let rid = room_id.to_string();
-        let messages = history::load(
-            |before, limit| {
-                let api = api.clone();
-                let rid = rid.clone();
-                async move { api.messages(&rid, before, limit).await }
-            },
-            stop_after_exclusive,
-            50,
-            max_pages,
-            None,
-        )
-        .await?;
-        let mut added = 0;
-        for mut m in messages {
-            self.unseal(&mut m);
-            let is_new = self.with_store(room_id, |s| s.add_or_update(m.clone()));
-            if is_new {
-                added += 1;
-                if arrived {
-                    self.emit(SessionEvent::MessageAdded(m));
-                }
+    /// The connection dropped, or events were lost: every chat may miss messages from here on.
+    fn connection_dropped(&self) {
+        let mut st = self.inner.state.lock();
+        st.drops += 1;
+        st.stale = st.history_loaded.clone();
+    }
+
+    /// Reads the server's history back to the point where nothing was missing, and merges it. Returns how many
+    /// messages were new here.
+    async fn catch_up(&self, room_id: &str) -> Result<usize> {
+        let (known, drops) = {
+            let st = self.inner.state.lock();
+            let known = st.history_loaded.contains(room_id).then(|| st.complete_to.get(room_id).copied()).flatten();
+            (known, st.drops)
+        };
+        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before, limit), known, 50, 200).await?;
+        let mut messages = got.messages;
+        for m in messages.iter_mut() {
+            self.unseal(m);
+        }
+        let mut st = self.inner.state.lock();
+        let store = st.stores.entry(room_id.to_string()).or_default();
+        if !got.joined {
+            // What is held is older than these pages, with a possible hole in between. Scrolling up reads on
+            // from the oldest message held, so keeping the older ones would hide the hole for good.
+            if let Some(first) = messages.first().map(|m| m.created_at) {
+                store.remove_before(first);
             }
+        }
+        let newest = messages.last().map(|m| m.created_at);
+        let mut added = 0;
+        for m in messages {
+            // an edit or a deletion that came over the socket while this page was on its way is newer
+            let outdated = store.find(m.id_str()).is_some_and(|held| {
+                (held.deleted_at.is_some() && m.deleted_at.is_none()) || held.edited_at.unwrap_or(0) > m.edited_at.unwrap_or(0)
+            });
+            if !outdated && store.add_or_update(m) {
+                added += 1;
+            }
+        }
+        st.history_loaded.insert(room_id.to_string());
+        if st.drops == drops {
+            st.stale.remove(room_id);
+            let at = st.complete_to.entry(room_id.to_string()).or_insert(0);
+            *at = (*at).max(newest.unwrap_or(0));
         }
         Ok(added)
     }
 
-    /// Nothing is queued while the socket is down, so a reconnect re-reads the chat list and pulls every
-    /// message newer than the newest one held, for each open chat. Returns how many were merged.
+    /// Nothing is queued while the socket is down, so a reconnect re-reads the chat list and brings each open
+    /// chat up to date. The other chats follow when they are opened. One chat that fails does not hold up the
+    /// rest; the first failure is returned at the end. Returns how many messages were merged.
     pub async fn resync(&self) -> Result<usize> {
         self.refresh_rooms().await?;
         let open: Vec<String> = self.inner.state.lock().open_rooms.iter().cloned().collect();
         let mut merged = 0;
+        let mut failed = None;
         for room_id in open {
-            let newest = self.with_store(&room_id, |s| s.newest_at());
-            merged += self.load_into(&room_id, newest, 200, newest.is_some()).await?;
+            match self.catch_up(&room_id).await {
+                Ok(added) => {
+                    merged += added;
+                    self.emit(SessionEvent::HistoryLoaded { room_id: room_id.clone(), added });
+                }
+                // I was removed from this chat, or it is gone: nothing to fetch, now or later.
+                Err(e) if e.api().is_some_and(|a| matches!(a.status, 403 | 404)) => log::info!("resync: a chat is no longer readable: {e}"),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                    continue;
+                }
+            }
             if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
                 let _ = rt.subscribe_room(&room_id).await;
             }
         }
-        Ok(merged)
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(merged),
+        }
     }
 
+    /// Resyncs in the background, again when the connection drops meanwhile, and a few times more when it fails.
     fn spawn_resync(&self) {
+        self.inner.resync_wanted.store(true, Ordering::SeqCst);
         if self.inner.resyncing.swap(true, Ordering::SeqCst) {
             return;
         }
         let me = self.clone();
         tokio::spawn(async move {
-            match me.resync().await {
-                Ok(n) => me.emit(SessionEvent::Resynced(n)),
-                Err(e) => me.emit(SessionEvent::Faulted(e.to_string())),
+            let mut failures = 0;
+            loop {
+                while me.inner.resync_wanted.swap(false, Ordering::SeqCst) {
+                    match me.resync().await {
+                        Ok(n) => {
+                            failures = 0;
+                            me.emit(SessionEvent::Resynced(n));
+                        }
+                        Err(e) => {
+                            me.emit(SessionEvent::Faulted(e.to_string()));
+                            // while the socket is down the next reconnect asks again
+                            if let Some(wait) = RESYNC_RETRY.get(failures).filter(|_| me.realtime().is_some_and(|r| r.is_open())) {
+                                failures += 1;
+                                tokio::time::sleep(*wait).await;
+                                me.inner.resync_wanted.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                }
+                me.inner.resyncing.store(false, Ordering::SeqCst);
+                // asked for between the last look and letting go
+                if !me.inner.resync_wanted.load(Ordering::SeqCst) || me.inner.resyncing.swap(true, Ordering::SeqCst) {
+                    break;
+                }
             }
-            me.inner.resyncing.store(false, Ordering::SeqCst);
         });
     }
 
@@ -511,6 +580,7 @@ impl Session {
         let mut message = self.inner.api.send_message(room_id, &wire, reply_to).await?;
         self.unseal(&mut message);
         if self.with_store(room_id, |s| s.add_or_update(message.clone())) {
+            self.note_last_message(&message);
             self.emit(SessionEvent::MessageAdded(message.clone()));
         }
         Ok(message)
@@ -554,6 +624,7 @@ impl Session {
         };
         self.unseal(&mut message);
         if self.with_store(room_id, |s| s.add_or_update(message.clone())) {
+            self.note_last_message(&message);
             self.emit(SessionEvent::MessageAdded(message.clone()));
         }
         Ok(message)
@@ -603,12 +674,17 @@ impl Session {
         self.inner.api.call_token(room_id, &self.inner.device_id).await
     }
 
-    /// The LiveKit end-to-end media key for a chat, when it is encrypted and this device has the key.
-    pub fn call_media_key(&self, room_id: &str) -> Option<[u8; 32]> {
+    /// The secret a call in this chat is sealed with, or `None` in an ordinary chat. All clients use the media key
+    /// in base64 text, so their frame keys come out the same. An encrypted chat whose key this device does not have
+    /// is an error: its call must not go out in the clear.
+    pub fn call_key(&self, room_id: &str) -> Result<Option<String>> {
         if !self.find_room(room_id).map(|r| r.encrypted).unwrap_or(false) {
-            return None;
+            return Ok(None);
         }
-        self.e2ee()?.media_key(room_id)
+        match self.e2ee().and_then(|e| e.media_key(room_id)) {
+            Some(k) => Ok(Some(crate::e2ee::b64(&k))),
+            None => Err(Error::Crypto("This call is end-to-end encrypted, and this device does not have the chat's key yet.".into())),
+        }
     }
 
     pub async fn call_start(&self, room_id: &str) -> Result<()> {
@@ -639,7 +715,12 @@ impl Session {
     /// Apply one realtime event (the session's pump calls this; public so tests and tools can feed frames).
     pub async fn on_realtime_event(&self, ev: RealtimeEvent) {
         match ev {
-            RealtimeEvent::StateChanged(s) => self.emit(SessionEvent::ConnectionChanged(s)),
+            RealtimeEvent::StateChanged(s) => {
+                if s != ConnectionState::Open {
+                    self.connection_dropped();
+                }
+                self.emit(SessionEvent::ConnectionChanged(s))
+            }
             RealtimeEvent::Opened => {}
             RealtimeEvent::Reopened { .. } => self.spawn_resync(),
             RealtimeEvent::Demoted { reason } => self.emit(SessionEvent::Demoted(reason)),
@@ -658,6 +739,14 @@ impl Session {
             RealtimeEvent::Message(Some(mut m)) => {
                 self.unseal(&mut m);
                 let room = opt(&m.room_id);
+                {
+                    let mut st = self.inner.state.lock();
+                    if !st.stale.contains(&room) {
+                        if let Some(at) = st.complete_to.get_mut(&room) {
+                            *at = (*at).max(m.created_at);
+                        }
+                    }
+                }
                 if self.with_store(&room, |s| s.add_or_update(m.clone())) {
                     self.note_last_message(&m);
                     self.emit(SessionEvent::MessageAdded(m));
@@ -667,6 +756,15 @@ impl Session {
                 self.unseal(&mut m);
                 let room = opt(&m.room_id);
                 self.with_store(&room, |s| s.add_or_update(m.clone()));
+                {
+                    // the chat list shows the newest message: an edit changes that line too
+                    let mut st = self.inner.state.lock();
+                    if let Some(r) = st.rooms.iter_mut().find(|r| r.id.as_deref() == Some(room.as_str())) {
+                        if r.last_message.as_ref().is_some_and(|lm| lm.id == m.id) {
+                            r.last_message = Some(Box::new(m.clone()));
+                        }
+                    }
+                }
                 self.emit(SessionEvent::MessageUpdated(m));
             }
             RealtimeEvent::MessageDeleted { room_id: Some(room_id), id: Some(id) } if !room_id.is_empty() && !id.is_empty() => {
@@ -755,6 +853,8 @@ impl Session {
                     st.stores.remove(&room_id);
                     st.open_rooms.remove(&room_id);
                     st.history_loaded.remove(&room_id);
+                    st.complete_to.remove(&room_id);
+                    st.stale.remove(&room_id);
                 }
                 self.emit(SessionEvent::RoomRemoved { room_id });
             }
@@ -889,5 +989,114 @@ mod tests {
         assert_eq!(room.members.as_ref().unwrap()[0].status.as_deref(), Some("online"));
         s.on_realtime_event(frame(r#"{"t":"room.removed","roomId":"r1"}"#)).await;
         assert!(s.room("r1").is_none());
+    }
+
+    /// A server that answers the chat list and one chat's history, with as many messages as `total` says.
+    /// Message n is sent at time n * 10. `gone` is a chat I am not in.
+    async fn history_server(total: Arc<std::sync::atomic::AtomicI64>) -> Session {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let total = total.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                    let query = |k: &str| path.split(['?', '&']).find_map(|p| p.strip_prefix(&format!("{k}="))).and_then(|v| v.parse::<i64>().ok());
+                    let (status, body) = if path.contains("/rooms/gone/messages") {
+                        ("403 Forbidden", r#"{"error":"not a member"}"#.to_string())
+                    } else if path.contains("/messages") {
+                        let last = total.load(Ordering::SeqCst).min(query("before").map_or(i64::MAX, |b| (b - 1) / 10));
+                        let first = (last - query("limit").unwrap_or(50) + 1).max(1);
+                        let list: Vec<String> = (first..=last).map(|i| format!(r#"{{"id":"m{i}","roomId":"r1","userId":"u1","body":"{i}","createdAt":{}}}"#, i * 10)).collect();
+                        ("200 OK", format!(r#"{{"messages":[{}]}}"#, list.join(",")))
+                    } else {
+                        ("200 OK", r#"{"rooms":[]}"#.to_string())
+                    };
+                    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                });
+            }
+        });
+        Session::new(ApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap(), "pc-test")
+    }
+
+    fn live(n: i64) -> RealtimeEvent {
+        frame(&format!(r#"{{"t":"message","message":{{"id":"m{n}","roomId":"r1","userId":"u1","body":"{n}","createdAt":{}}}}}"#, n * 10))
+    }
+
+    fn numbers(s: &Session) -> Vec<i64> {
+        s.messages("r1").iter().map(|m| m.created_at / 10).collect()
+    }
+
+    #[tokio::test]
+    async fn a_new_message_after_an_outage_does_not_hide_the_missed_ones() {
+        let total = Arc::new(std::sync::atomic::AtomicI64::new(60));
+        let s = history_server(total.clone()).await;
+        let mut rx = s.subscribe();
+        s.open_room("r1").await.unwrap();
+        assert_eq!(numbers(&s), (11..=60).collect::<Vec<_>>());
+        assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, SessionEvent::MessageAdded(_))), "history is not news");
+
+        s.on_realtime_event(live(61)).await;
+        s.on_realtime_event(RealtimeEvent::StateChanged(ConnectionState::Reconnecting)).await;
+        // 62 to 199 are missed, then 200 arrives live before the catch-up
+        total.store(200, Ordering::SeqCst);
+        s.on_realtime_event(live(200)).await;
+        assert_eq!(s.resync().await.unwrap(), 138);
+        assert_eq!(numbers(&s), (11..=200).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn my_own_message_sent_while_offline_does_not_hide_the_missed_ones() {
+        let total = Arc::new(std::sync::atomic::AtomicI64::new(60));
+        let s = history_server(total.clone()).await;
+        s.open_room("r1").await.unwrap();
+        // sent over HTTP on a socket that is already dead, before anyone noticed
+        s.with_store("r1", |st| st.add_or_update(Message { id: Some("m90".into()), room_id: Some("r1".into()), created_at: 900, ..Default::default() }));
+        s.on_realtime_event(RealtimeEvent::StateChanged(ConnectionState::Reconnecting)).await;
+        total.store(95, Ordering::SeqCst);
+        s.resync().await.unwrap();
+        assert_eq!(numbers(&s), (11..=95).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn a_closed_chat_catches_up_when_it_is_opened_again() {
+        let total = Arc::new(std::sync::atomic::AtomicI64::new(60));
+        let s = history_server(total.clone()).await;
+        s.open_room("r1").await.unwrap();
+        s.close_room("r1");
+        s.on_realtime_event(RealtimeEvent::StateChanged(ConnectionState::Reconnecting)).await;
+        total.store(150, Ordering::SeqCst);
+        s.on_realtime_event(live(150)).await;
+        s.resync().await.unwrap();
+        s.open_room("r1").await.unwrap();
+        assert_eq!(numbers(&s), (11..=150).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn a_live_message_before_the_first_open_leaves_no_hole() {
+        let total = Arc::new(std::sync::atomic::AtomicI64::new(5));
+        let s = history_server(total.clone()).await;
+        s.on_realtime_event(live(5)).await;
+        total.store(100, Ordering::SeqCst);
+        s.open_room("r1").await.unwrap();
+        assert_eq!(numbers(&s), (51..=100).collect::<Vec<_>>());
+        s.load_older("r1", 50).await.unwrap();
+        assert_eq!(numbers(&s), (1..=100).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn a_chat_i_was_removed_from_does_not_stop_the_others() {
+        let total = Arc::new(std::sync::atomic::AtomicI64::new(60));
+        let s = history_server(total.clone()).await;
+        s.open_room("r1").await.unwrap();
+        assert!(s.open_room("gone").await.is_err());
+        s.on_realtime_event(RealtimeEvent::StateChanged(ConnectionState::Reconnecting)).await;
+        total.store(70, Ordering::SeqCst);
+        assert_eq!(s.resync().await.unwrap(), 10);
     }
 }

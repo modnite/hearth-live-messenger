@@ -186,10 +186,10 @@ class CallController(private val app: EmberApp) {
         rebuild()
     }
 
-    /** How other people's pictures are drawn: null = by themselves (whole picture when its shape does not match the window), true = whole picture, false = filling the window. */
-    val fitMode = MutableStateFlow<Boolean?>(true)
+    /** How people's pictures are drawn: true = whole picture, false = filling the window. Fill until someone picks Fit; the choice is remembered. Shared screens are always whole. */
+    val fitMode = MutableStateFlow<Boolean?>(viewPrefs.getBoolean("fit", false))
     /** What is on screen right now, so the button can say what a press will do. */
-    val shownFit = MutableStateFlow(true)
+    val shownFit = MutableStateFlow(viewPrefs.getBoolean("fit", false))
     /** In a group each tile fits or fills by itself until the button is pressed: what each tile shows now, so the button reflects the tiles and not just the last choice. */
     val tileFit = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     fun gridFit(): Boolean = fitMode.value ?: tileFit.values.any { it }
@@ -197,10 +197,10 @@ class CallController(private val app: EmberApp) {
         // Taken from what is shown and applied to what is shown at once, so a quick second press never acts on a value that has not caught up yet.
         val next = !shownFit.value
         shownFit.value = next
-        fitMode.value = next
+        setFit(next)
     }
     /** Set it from what a tile is showing right now, so a quick second press never acts on a value that has not caught up yet. */
-    fun setFit(fit: Boolean) { fitMode.value = fit }
+    fun setFit(fit: Boolean) { fitMode.value = fit; viewPrefs.edit().putBoolean("fit", fit).apply() }
     private val frameRatios = java.util.concurrent.ConcurrentHashMap<String, Float>()
     @Volatile private var pipIdentity: String? = null
 
@@ -342,8 +342,9 @@ class CallController(private val app: EmberApp) {
         val r = ensureRoom()
         val lens = _state.value.lens ?: return
         if (cameraTrack != null) return
+        heldForBackground = false
         runCatching {
-            val c = LensCapturer(app, lens)
+            val c = LensCapturer(app, lens) { app.scope.launch { backgroundFailed() } }
             capturer = c
             val track = r.localParticipant.createVideoTrack(
                 name = "camera", capturer = c,
@@ -351,7 +352,7 @@ class CallController(private val app: EmberApp) {
             )
             track.startCapture()
             cameraTrack = track
-            _state.update { it.copy(camOn = true, preview = track) }
+            _state.update { it.copy(camOn = true, preview = track, error = it.error.takeIf { e -> e != BACKGROUND_FAILED }) }
         }.onFailure {
             Log.w("Call", "camera failed", it)
             _state.update { s -> s.copy(camOn = false, error = "The camera could not start.") }
@@ -363,6 +364,28 @@ class CallController(private val app: EmberApp) {
         cameraTrack = null
         capturer = null
         _state.update { it.copy(camOn = false, preview = null) }
+    }
+
+    /** The camera went off because the background could not be shown; turning the background off brings it back. */
+    private var heldForBackground = false
+
+    /** Someone who hides their room relies on it: rather than show it, the camera goes off and the call goes on. */
+    private fun backgroundFailed() {
+        // Turned off in the meantime: the pictures go out again by themselves.
+        if (cameraTrack == null || app.prefs.callBackground.value == CallBackground.Off) return
+        stopCamera()
+        heldForBackground = true
+        _state.update { it.copy(error = BACKGROUND_FAILED) }
+        push()
+    }
+
+    fun setBackground(b: CallBackground) {
+        app.prefs.setCallBackground(b)
+        if (b != CallBackground.Off || !heldForBackground) return
+        heldForBackground = false
+        startCamera()
+        if (_state.value.phase == Phase.Connected) app.scope.launch { publishCamera() }
+        push()
     }
 
     fun toggleMic() {
@@ -679,7 +702,6 @@ class CallController(private val app: EmberApp) {
         watchJob?.cancel(); watchJob = null
         lostAt = 0L
         stopMicrophoneMeter()
-        fitMode.value = true
         tileFit.clear()
         mutedForMe.value = emptySet()
         frameRatios.clear()
@@ -695,6 +717,7 @@ class CallController(private val app: EmberApp) {
         telecom.end()
         val leaving = roomId != null && (s.phase == Phase.Connected || s.phase == Phase.Connecting)
         stopCamera()
+        heldForBackground = false
         job?.cancel()
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
@@ -1050,6 +1073,7 @@ class CallController(private val app: EmberApp) {
     }
 
     companion object {
+        private const val BACKGROUND_FAILED = "Your background isn't working, so your camera is off. Turn the background off to get the camera back."
         private const val GIVE_UP_MS = 60_000L
         const val ACTION_MUTE = "org.hearth.ember.CALL_MUTE"
         const val ACTION_HANGUP = "org.hearth.ember.CALL_HANGUP"

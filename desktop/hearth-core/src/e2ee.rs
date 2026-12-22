@@ -181,7 +181,7 @@ pub struct E2ee<A: E2eeApi> {
     changed: broadcast::Sender<()>,
 }
 
-fn b64(b: &[u8]) -> String {
+pub(crate) fn b64(b: &[u8]) -> String {
     B64.encode(b)
 }
 

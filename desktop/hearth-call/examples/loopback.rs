@@ -10,8 +10,8 @@ async fn main() {
     let a = CallEngine::new();
     let b = CallEngine::new();
     let mut eb = b.subscribe();
-    a.join(&args[1], &args[2], true, false).await.expect("a join");
-    b.join(&args[1], &args[3], true, false).await.expect("b join");
+    a.join(&args[1], &args[2], true, false, None).await.expect("a join");
+    b.join(&args[1], &args[3], true, false, None).await.expect("b join");
     tokio::time::sleep(Duration::from_secs(6)).await;
     while let Ok(e) = eb.try_recv() {
         match e {
