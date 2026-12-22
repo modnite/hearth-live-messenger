@@ -557,7 +557,12 @@ impl Session {
 
     /// Downloads an attachment and, when it is encrypted, opens it. `Ok(None)` when this computer has no key.
     pub async fn download_attachment(&self, room_id: &str, attachment: &Attachment) -> Result<Option<Vec<u8>>> {
-        let bytes = self.inner.api.download_attachment(attachment.id.as_deref().unwrap_or(""), false).await?;
+        self.download_attachment_with(room_id, attachment, |_, _| {}).await
+    }
+
+    /// The same, telling `progress` how many bytes have arrived and how many there will be (when known).
+    pub async fn download_attachment_with(&self, room_id: &str, attachment: &Attachment, progress: impl FnMut(u64, Option<u64>)) -> Result<Option<Vec<u8>>> {
+        let bytes = self.inner.api.download_attachment_with(attachment.id.as_deref().unwrap_or(""), progress).await?;
         if !attachment.is_encrypted() {
             return Ok(Some(bytes));
         }

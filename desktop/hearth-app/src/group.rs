@@ -290,7 +290,7 @@ impl Details {
         tokio::spawn(async move {
             let r = f(s.clone(), room.clone()).await;
             let _ = s.refresh_rooms().await;
-            let text = r.unwrap_or_else(|e| friendly(&e));
+            let text = r.unwrap_or_else(|e| crate::convo::refusal(&e));
             ui(move |app| {
                 refresh(app);
                 if let Some(d) = of(&room).filter(|_| !text.is_empty()) {

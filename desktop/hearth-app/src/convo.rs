@@ -176,6 +176,7 @@ impl Conv {
         });
         c.wire(app);
         c.refresh_header(app);
+        c.show_quick_reactions(app);
         c.call_changed(app);
         c.win.show()?;
         crate::front::raise(c.win.window());
@@ -787,7 +788,7 @@ impl Conv {
                         has_picture: pic.is_some(),
                         picture: pic.map(|p| p.0).unwrap_or_default(),
                         aspect,
-                        progress: -1.0,
+                        progress: DOWNLOADS.with(|d| d.borrow().get(&key).copied().unwrap_or(-1.0)),
                         key: key.clone().into(),
                         ..Default::default()
                     };
@@ -1059,6 +1060,12 @@ impl Conv {
         self.messages.borrow().iter().find(|m| m.id.as_deref() == Some(id)).cloned()
     }
 
+    /// The six emoji over a message's menu.
+    fn show_quick_reactions(&self, app: &App) {
+        let six: Vec<SharedString> = app.prefs.borrow().quick_reactions().into_iter().map(Into::into).collect();
+        self.win.set_quick_reactions(ModelRc::new(VecModel::from(six)));
+    }
+
     fn message_action(self: &Rc<Self>, app: &Rc<App>, i: usize, action: &str) {
         let Some(id) = self.message_id(i) else { return };
         let Some(s) = app.session() else { return };
@@ -1066,6 +1073,14 @@ impl Conv {
         let body = s.readable(&self.room_id, m.body.as_deref()).unwrap_or_default();
         if let Some(emoji) = action.strip_prefix("react:") {
             let emoji = emoji.to_string();
+            {
+                let mut p = app.prefs.borrow_mut();
+                p.use_emoji(&emoji);
+                p.save();
+            }
+            for c in app.convs.borrow().values() {
+                c.show_quick_reactions(app);
+            }
             tokio::spawn(async move {
                 let _ = s.api().toggle_reaction(&id, &emoji).await;
             });
@@ -1709,10 +1724,15 @@ pub fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
     }
 }
 
+/// Why a change to a chat did not work. An older hearth-server has no routes for muting, notifying or passing a group on.
+pub fn refusal(e: &hearth_core::error::Error) -> String {
+    if e.is_not_found() { "This server can't do that yet.".to_string() } else { friendly(e) }
+}
+
 /// After changing how a chat reaches me: show the room as the server now has it, or say why it did not work.
 pub async fn room_changed(s: hearth_core::session::Session, room: String, failed: Option<hearth_core::error::Error>) {
     let _ = s.refresh_rooms().await;
-    if let Some(e) = failed.map(|e| friendly(&e)) {
+    if let Some(e) = failed.map(|e| refusal(&e)) {
         ui(move |app| match app.convs.borrow().get(&room) {
             Some(c) => c.win.set_notice(e.into()),
             None => app.alert(&e, ""),
@@ -1720,12 +1740,55 @@ pub async fn room_changed(s: hearth_core::session::Session, room: String, failed
     }
 }
 
+thread_local! {
+    /// Files being fetched: attachment id -> how far, 0 to 1 (UI thread).
+    static DOWNLOADS: RefCell<HashMap<String, f32>> = RefCell::default();
+}
+
+fn download_fraction(done: u64, total: Option<u64>, size: i64) -> f32 {
+    match total.filter(|t| *t > 0).unwrap_or(size.max(0) as u64) {
+        0 => 0.0,
+        t => (done as f32 / t as f32).clamp(0.0, 1.0),
+    }
+}
+
+/// Moves the bar on a file's tile; None: the file is here (or failed), no bar.
+fn show_download(room: &str, key: &str, at: Option<f32>) {
+    let (room, key) = (room.to_string(), key.to_string());
+    ui(move |app| {
+        DOWNLOADS.with(|d| match at {
+            Some(f) => d.borrow_mut().insert(key.clone(), f),
+            None => d.borrow_mut().remove(&key),
+        });
+        let Some(c) = app.convs.borrow().get(&room).cloned() else { return };
+        for m in c.model.iter() {
+            for (j, mut a) in m.attachments.iter().enumerate() {
+                if a.key == key.as_str() {
+                    a.progress = at.unwrap_or(-1.0);
+                    m.attachments.set_row_data(j, a);
+                }
+            }
+        }
+    });
+}
+
 pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
     let Some(s) = app.session() else { return };
     let room = room_id.to_string();
     tokio::spawn(async move {
         let name = crate::media::safe_name(a.filename.as_deref().unwrap_or("file"));
-        let Ok(Some(bytes)) = s.download_attachment(&room, &a).await else { return };
+        let key = a.id.clone().unwrap_or_default();
+        show_download(&room, &key, Some(0.0));
+        let mut shown = Instant::now();
+        let r = s.download_attachment_with(&room, &a, |done, total| {
+            if shown.elapsed().as_millis() >= 100 {
+                shown = Instant::now();
+                show_download(&room, &key, Some(download_fraction(done, total, a.size)));
+            }
+        });
+        let r = r.await;
+        show_download(&room, &key, None);
+        let Ok(Some(bytes)) = r else { return };
         let path = if save {
             match rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
                 Some(f) => f.path().to_path_buf(),
@@ -1910,6 +1973,15 @@ fn rich(spans: &[hearth_core::format::Span], heading: bool, people: &[crate::men
 
 #[cfg(test)]
 mod link_tests {
+    #[test]
+    fn a_download_shows_how_far_it_is() {
+        use super::download_fraction as f;
+        assert_eq!(f(50, Some(200), 0), 0.25);
+        assert_eq!(f(50, None, 100), 0.5); // the server did not say: the attachment's own size
+        assert_eq!(f(50, None, 0), 0.0);
+        assert_eq!(f(300, Some(200), 0), 1.0);
+    }
+
     #[test]
     fn a_mute_ends_when_its_choice_says() {
         assert_eq!(super::mute_until("hour", 10), Some(3_600_010));
