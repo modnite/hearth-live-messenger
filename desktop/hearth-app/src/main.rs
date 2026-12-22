@@ -3,6 +3,7 @@
 slint::include_modules!();
 
 mod app;
+mod attention;
 mod backup;
 mod calls;
 mod clipboard;

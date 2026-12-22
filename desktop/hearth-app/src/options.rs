@@ -184,6 +184,7 @@ impl Options {
             ],
             "Notifications and sounds" => vec![
                 switch("notify", "Show a notification when a message arrives", p.notify),
+                switch("taskbar", "Light up the taskbar button when a message arrives", p.taskbar),
                 switch("chat-sounds", "Sounds in chats", p.chat_sounds),
                 switch("sounds", "Notification sound and ringtone", p.sounds),
             ],
@@ -269,6 +270,7 @@ impl Options {
                 "send-hd" => p.send_hd = v,
                 "keep-running" => p.keep_running = v,
                 "notify" => p.notify = v,
+                "taskbar" => p.taskbar = v,
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
                 "update-notify" => p.update_notify = v,

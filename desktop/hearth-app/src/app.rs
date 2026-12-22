@@ -712,9 +712,12 @@ impl App {
                     if !mine && !m.is_system_text() {
                         crate::sounds::play(crate::sounds::Kind::In);
                     }
+                    if !mine && !m.is_system_text() {
+                        self.message_alert(&room, &m, crate::attention::wants_notification(self, &room), false);
+                    }
                     c.message_added(self, m);
                 } else if !mine && !m.is_system_text() {
-                    self.toast_message(&room, &m);
+                    self.message_alert(&room, &m, true, true);
                 }
                 self.schedule_rebuild();
             }
@@ -789,7 +792,10 @@ impl App {
                     c.pins_changed(self, pinned);
                 }
             }
-            ReadChanged { room_id, .. } => {
+            ReadChanged { room_id, user_id, .. } => {
+                if user_id == self.me_id() {
+                    crate::attention::read(self, &room_id);
+                }
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.reads_changed(self);
                 }
@@ -860,18 +866,22 @@ impl App {
         self.schedule_rebuild();
     }
 
-    fn toast_message(&self, room_id: &str, m: &hearth_core::models::Message) {
-        if !self.prefs.borrow().notify {
-            return;
-        }
+    /// A message that reaches me: the taskbar button, and with `toast` a notification (with its sound, `chime`).
+    fn message_alert(self: &Rc<Self>, room_id: &str, m: &hearth_core::models::Message, toast: bool, chime: bool) {
         let who = m.user.as_ref().map(|u| u.name().to_string()).unwrap_or_default();
         let readable = self.session().and_then(|s| s.readable(room_id, m.body.as_deref()));
         if !self.reaches_me(room_id, readable.as_deref()) {
             return;
         }
+        crate::attention::message(self, room_id);
+        if !toast || !self.prefs.borrow().notify {
+            return;
+        }
         let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
         crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
-        crate::sounds::play(crate::sounds::Kind::Notify);
+        if chime {
+            crate::sounds::play(crate::sounds::Kind::Notify);
+        }
     }
 
     /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted or set to
