@@ -1,7 +1,7 @@
 // Everything shared in a chat, in its own window: photos and videos as a grid by month, files and voice messages as lists.
 // Rust lays the rows out and gives only the ones in view (shared.rs), so a long history costs no more than a short one.
 import { H, T } from "theme.slint";
-import { G, Glyph, HearthSpinner, HScroll, PillButton, HeaderTab, SkyBand, Strip } from "parts.slint";
+import { G, Glyph, HearthSpinner, HScroll, PillButton, HeaderTab, SkyBand, Strip, ScaleRepaint } from "parts.slint";
 
 export struct ShCell {
     item: int,          // place in the list; -1: empty
@@ -63,6 +63,7 @@ export component MediaCell inherits Rectangle {
 }
 
 export component SharedWindow inherits Window {
+    ScaleRepaint { }
     in property <string> heading;
     in-out property <int> tab: 0;
     in property <[ShRow]> rows;

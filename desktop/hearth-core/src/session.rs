@@ -395,9 +395,9 @@ impl Session {
         // A message that arrived live for a chat nobody had opened lands in its store too; loading only what is
         // newer than it would show it alone, so the first open always loads the newest page.
         if has_history {
-            self.load_into(room_id, newest, 20).await?;
+            self.load_into(room_id, newest, 20, false).await?;
         } else {
-            self.load_into(room_id, None, 1).await?;
+            self.load_into(room_id, None, 1, false).await?;
         }
         self.inner.state.lock().history_loaded.insert(room_id.to_string());
         let _ = self.inner.api.mark_read(room_id).await;
@@ -423,7 +423,9 @@ impl Session {
         Ok(page)
     }
 
-    async fn load_into(&self, room_id: &str, stop_after_exclusive: Option<i64>, max_pages: usize) -> Result<usize> {
+    /// `arrived`: these are messages that came in while the connection was down, so they are announced as new. The
+    /// history of a chat being opened isn't: its window reads the store once this is done.
+    async fn load_into(&self, room_id: &str, stop_after_exclusive: Option<i64>, max_pages: usize, arrived: bool) -> Result<usize> {
         let api = self.inner.api.clone();
         let rid = room_id.to_string();
         let messages = history::load(
@@ -444,7 +446,9 @@ impl Session {
             let is_new = self.with_store(room_id, |s| s.add_or_update(m.clone()));
             if is_new {
                 added += 1;
-                self.emit(SessionEvent::MessageAdded(m));
+                if arrived {
+                    self.emit(SessionEvent::MessageAdded(m));
+                }
             }
         }
         Ok(added)
@@ -458,7 +462,7 @@ impl Session {
         let mut merged = 0;
         for room_id in open {
             let newest = self.with_store(&room_id, |s| s.newest_at());
-            merged += self.load_into(&room_id, newest, 200).await?;
+            merged += self.load_into(&room_id, newest, 200, newest.is_some()).await?;
             if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
                 let _ = rt.subscribe_room(&room_id).await;
             }
@@ -548,7 +552,12 @@ impl Session {
 
     /// Downloads an attachment and, when it is encrypted, opens it. `Ok(None)` when this computer has no key.
     pub async fn download_attachment(&self, room_id: &str, attachment: &Attachment) -> Result<Option<Vec<u8>>> {
-        let bytes = self.inner.api.download_attachment(attachment.id.as_deref().unwrap_or(""), false).await?;
+        self.download_attachment_with(room_id, attachment, |_, _| {}).await
+    }
+
+    /// The same, telling `progress` how many bytes have arrived and how many there will be (when known).
+    pub async fn download_attachment_with(&self, room_id: &str, attachment: &Attachment, progress: impl FnMut(u64, Option<u64>)) -> Result<Option<Vec<u8>>> {
+        let bytes = self.inner.api.download_attachment_with(attachment.id.as_deref().unwrap_or(""), progress).await?;
         if !attachment.is_encrypted() {
             return Ok(Some(bytes));
         }

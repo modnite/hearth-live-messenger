@@ -355,4 +355,28 @@ mod tests {
         let bgr = [want[2], want[1], want[0]];
         make(b"BGR3", 12, [bgr, bgr, bgr, bgr].concat().repeat(2));
     }
+
+    /// With a real webcam plugged in: what is listed, and two seconds of the first one.
+    #[test]
+    #[ignore = "needs a camera"]
+    fn real_camera() {
+        let found = list();
+        println!("{found:?}");
+        for d in &found {
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
+            let got = std::sync::Arc::new(parking_lot::Mutex::new((0, 0, 0)));
+            let (s, g, n) = (stop.clone(), got.clone(), d.id.parse().unwrap());
+            let t = std::thread::spawn(move || {
+                run(n, &s, |r| println!("{n}: {r:?}"), std::sync::Arc::new(move |p: Picture| {
+                    let mut g = g.lock();
+                    *g = (g.0 + 1, p.width, p.height);
+                }))
+            });
+            std::thread::sleep(Duration::from_secs(5));
+            stop.store(true, Ordering::Relaxed);
+            t.join().unwrap();
+            println!("{}: {:?} pictures, width, height", d.name, *got.lock());
+            assert!(got.lock().0 > 0);
+        }
+    }
 }

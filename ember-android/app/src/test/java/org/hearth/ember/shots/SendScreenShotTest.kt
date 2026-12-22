@@ -38,7 +38,8 @@ class SendScreenShotTest {
     private var sent: List<Outgoing>? = null
 
     @Before fun files() {
-        val bytes = SendQualityTest.photo(1600, 1200)
+        // SITE_PICS: the website's sample photo (tools/site-shots)
+        val bytes = System.getenv("SITE_PICS")?.let { java.io.File(it, "canoe.jpg").readBytes() } ?: SendQualityTest.photo(1600, 1200)
         org.robolectric.Robolectric.setupContentProvider(SendQualityTest.Provider::class.java, "test")
         for (u in uris) Shadows.shadowOf(app.contentResolver).registerInputStreamSupplier(u) { bytes.inputStream() }
     }

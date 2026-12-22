@@ -1,13 +1,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Hearth Live Messenger for Windows and Linux: native Rust, Slint UI, native calls.
-slint::include_modules!();
+use hearth_ui::*;
 
 mod app;
+mod attention;
 mod backup;
 mod calls;
 mod clipboard;
 mod convo;
 mod demo;
+mod demo_site;
 mod emoji;
 mod emoji_font;
 mod front;
@@ -16,11 +18,15 @@ mod keep_awake;
 mod mentions;
 mod notify;
 mod options;
+mod out;
 mod photo_draw;
 mod photo_edit;
 mod photo_words;
 mod pictures;
 mod prefs;
+mod ring;
+#[cfg(windows)]
+mod ring_toast;
 mod send;
 mod shake;
 mod sounds;
@@ -50,17 +56,28 @@ fn main() -> anyhow::Result<()> {
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file
     // each start) so a call problem on someone's PC can be read afterwards.
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,hearth_call=info"));
-    if let Ok(f) = std::fs::File::create(hearth_core::store::data_dir().join("hearth.log")) {
+    let log_file = hearth_core::store::data_dir().join("hearth.log");
+    // the last run's log is kept, so opening Hearth again after a crash doesn't wipe what happened
+    let _ = std::fs::rename(&log_file, log_file.with_extension("previous.log"));
+    if let Ok(f) = std::fs::File::create(&log_file) {
         logger.target(env_logger::Target::Pipe(Box::new(f)));
     }
     logger.format_timestamp_millis().init();
+    // a panic closes the app without a Windows crash report, so its place goes into hearth.log
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        default_hook(info);
+    }));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
     select_backend();
     emoji_font::load();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
-    if has("--demo-call") || has("--demo-group-call") {
+    if args.iter().any(|a| a.starts_with("--demo-site=")) {
+        demo_site::run()?;
+    } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
         let w = demo::demo_call(has("--demo-group-call"), people, has("--focus"))?;
         // as in a real call: attached again and again until the window is there
@@ -132,14 +149,12 @@ fn select_backend() {
             use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
             a.with_taskbar_icon(icon.clone())
         };
-        #[cfg(target_os = "linux")]
-        let a = {
-            use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
-            a.with_name("hearth-live-messenger", "hearth-live-messenger")
-        };
         a
     });
     if let Err(e) = sel.select() {
         log::warn!("backend: {e}");
     }
+    // for every window, also when it opens again: on Wayland closing one ends it, and the hook above is not asked twice
+    #[cfg(target_os = "linux")]
+    let _ = slint::set_xdg_app_id(tray::APP_ID);
 }

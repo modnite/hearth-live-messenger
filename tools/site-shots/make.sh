@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Makes the website's screenshots (site/shots/*.webp) from the real windows and screens, with made-up people.
+# Needs: node + playwright, python3, cwebp, an X display (DISPLAY, Xvfb will do), a release build of hearth-app,
+# the Android SDK. The desktop photo editor (photo.webp) is drawn on by hand: hearth-app --demo-send=$PICS/canoe.jpg.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../.." && pwd)
+work=${WORK:-$(mktemp -d)}; pics=$work/pics; desk=$work/desk; out=$repo/site/shots
+mkdir -p "$desk" "$out"
+python3 "$here/make_art.py"; node "$here/render.js" "$pics"
+app=$repo/desktop/target/release/hearth-app
+SLINT_SCALE_FACTOR=2 "$app" --demo-site="$desk" --pics="$pics" &
+SLINT_SCALE_FACTOR=2 "$app" --demo-site="$desk" --pics="$pics" --looks &
+wait
+if [ -z "${NO_PHONE:-}" ]; then
+  (cd "$repo/ember-android" && SITE_PICS=$pics ./gradlew testDebugUnitTest --tests '*SiteShotTest' --tests '*SendScreenShotTest.phone')
+fi
+web() { cwebp -quiet -q 84 -sharp_yuv "$1" -o "$out/$2.webp"; }
+rm -f "$desk"/list.png "$desk"/chat.png
+for f in "$desk"/*.png; do web "$f" "$(basename "$f" .png)"; done
+phone=$repo/ember-android/app/build/shots
+for f in "$phone"/site-chat-*.png; do n=$(basename "$f" .png); web "$f" "phone-${n#site-chat-}"; done
+for n in list group call contacts stickers; do web "$phone/site-$n.png" "phone-$n"; done
+web "$phone/send-text.png" phone-photo
+du -sh "$out"

@@ -4,5 +4,6 @@ Name=Hearth Live Messenger
 Exec=hearth-live-messenger %U
 Icon=hearth-live-messenger
 StartupWMClass=hearth-live-messenger
+StartupNotify=true
 Categories=Network;InstantMessaging;Chat;
 Terminal=false

@@ -1,7 +1,7 @@
 // Options: page list on the left (Ember's page names), one card of rows on the right.
 import { H, T } from "theme.slint";
 import { G, Glyph, PillButton, PillKind, WordButton, Row, SearchPill, HearthField, HearthSwitch, FramedTile, HScroll,
-         HearthSpinner, HearthProgress, HearthSlider, DialogCard } from "parts.slint";
+         HearthSpinner, HearthProgress, HearthSlider, DialogCard, ScaleRepaint } from "parts.slint";
 
 export struct SettingItem {
     kind: string,        // title, switch, choice, slider (selected = value, progress = max), value, action, field, password, swatches, picture, progress, line
@@ -20,6 +20,7 @@ export struct SettingItem {
 }
 
 export component OptionsWindow inherits Window {
+    ScaleRepaint { }
     in-out property <[string]> pages: ["Profile", "Username and password", "Privacy", "Chats and calls", "Notifications and sounds", "Files and backup", "Appearance", "About"];
     in-out property <int> page: 0;
     in-out property <[SettingItem]> items;
@@ -64,7 +65,7 @@ export component OptionsWindow inherits Window {
     title: "Options";
     preferred-width: 706px;
     preferred-height: 560px;
-    min-width: 560px;
+    min-width: 680px;
     min-height: 420px;
     background: H.surface;
     default-font-family: T.font;

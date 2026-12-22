@@ -225,7 +225,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     }
     val typers = typing[roomId].orEmpty().filter { it != meId }
     val someoneTyping = typers.isNotEmpty()
-    LaunchedEffect(roomId, someoneTyping) { if (someoneTyping) app.sounds.play(SoundPlayer.Kind.Typing) }
+    LaunchedEffect(roomId, someoneTyping) { app.sounds.typing(someoneTyping) }
 
     var draft by remember(roomId) { mutableStateOf("") }
     var replyTo by remember(roomId) { mutableStateOf<Message?>(null) }
@@ -940,7 +940,7 @@ private fun Attachments(
             when {
                 a.isAudio || sealed?.startsWith("audio/") == true -> VoiceBubble(a, room.id, mine)
                 a.isSticker -> StickerPicture(a, room.id, onHold) { onSticker(a) }
-                a.isVideo || sealed?.startsWith("video/") == true -> VideoTile(a, onHold) { onVideo(a) }
+                a.isVideo || sealed?.let { org.hearth.ember.data.isVideo(a.filename, it) } == true -> VideoTile(a, onHold) { onVideo(a) }
                 sealed?.startsWith("image/") == true -> EncryptedImage(a, room.id, onImage, null)
                 a.isImage -> {
                     val request = remember(a.id) { ImageRequest.Builder(context).data(app.store.server + "/api/attachments/" + a.id).crossfade(true).build() }

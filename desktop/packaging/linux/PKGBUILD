@@ -12,6 +12,8 @@ options=(!strip !debug)
 
 package() {
   install -Dm755 "$startdir/hearth-live-messenger" "$pkgdir/usr/bin/hearth-live-messenger"
+  install -Dm755 "$startdir/libhearthmedia.so" "$pkgdir/usr/lib/hearth-live-messenger/libhearthmedia.so"
+  install -Dm644 "$startdir/hearthmedia-licenses.txt" "$pkgdir/usr/share/licenses/hearth-live-messenger/hearthmedia-licenses.txt"
   install -Dm644 "$startdir/hearth-live-messenger.desktop" "$pkgdir/usr/share/applications/hearth-live-messenger.desktop"
   install -Dm644 "$startdir/hearth-live-messenger.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/hearth-live-messenger.png"
 }

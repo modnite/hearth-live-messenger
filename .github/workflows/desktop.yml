@@ -16,15 +16,20 @@ jobs:
           workspaces: desktop
       - name: Build
         working-directory: desktop
-        run: cargo build --release -p hearth-app -p hearth-launch
+        run: cargo build --release -p hearth-app -p hearth-launch -p hearth-setup --bin hearth-app --bin hearth-launch
       - name: Installer
         working-directory: desktop
         shell: pwsh
         run: |
-          $env:HEARTH_PAYLOAD = "$PWD\target\release\hearth-app.exe"
-          $env:HEARTH_LAUNCHER = "$PWD\target\release\hearth-launch.exe"
-          cargo test --release -p hearth-setup
-          cargo build --release -p hearth-setup
+          New-Item -ItemType Directory -Force target\pack | Out-Null
+          Copy-Item target\release\hearth-app.exe, target\release\hearth-launch.exe target\pack -Force
+          $env:HEARTH_PAYLOAD = "$PWD\target\pack\hearth-app.exe"
+          $env:HEARTH_LAUNCHER = "$PWD\target\pack\hearth-launch.exe"
+          $env:HEARTH_MEDIA = "$PWD\media\prebuilt\windows\hearthmedia.dll"
+          $env:HEARTH_MEDIA_LICENSES = "$PWD\media\hearthmedia-licenses.txt"
+          cargo build --release -p hearth-app -p hearth-launch -p hearth-setup --bin hearth-app --bin hearth-launch --bin hearth-setup
+          $check = Start-Process target\release\hearth-setup.exe -ArgumentList "--check" -Wait -PassThru
+          if ($check.ExitCode) { throw "installer check failed" }
       - name: Package
         shell: pwsh
         run: |
@@ -70,8 +75,10 @@ jobs:
           cp desktop/target/release/hearth-app pkg/hearth-live-messenger
           cp desktop/hearth-app/ui/icons/hearth-256.png pkg/hearth-live-messenger.png
           cp desktop/packaging/linux/hearth-live-messenger.desktop desktop/packaging/linux/PKGBUILD pkg/
+          cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt pkg/
           sed -i "s/^pkgver=.*/pkgver=$V/" pkg/PKGBUILD
           cp pkg/hearth-live-messenger AppDir/usr/bin/
+          mkdir -p AppDir/usr/lib/hearth-live-messenger && cp desktop/media/prebuilt/linux/libhearthmedia.so desktop/media/hearthmedia-licenses.txt AppDir/usr/lib/hearth-live-messenger/
           cp pkg/hearth-live-messenger.desktop pkg/hearth-live-messenger.png AppDir/
           cp desktop/packaging/linux/AppRun AppDir/
           ln -s hearth-live-messenger.png AppDir/.DirIcon

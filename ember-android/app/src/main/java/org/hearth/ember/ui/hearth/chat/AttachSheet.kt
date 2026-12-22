@@ -33,7 +33,7 @@ import org.hearth.ember.ui.hearth.*
 enum class AttachKind(val label: String, val icon: ImageVector) {
     Photos("Photos and videos", Icons.Filled.PhotoLibrary), Camera("Take a photo", Icons.Filled.PhotoCamera),
     Video("Record a video", Icons.Filled.Videocam), File("File", Icons.Filled.InsertDriveFile),
-    Voice("Voice note", Icons.Filled.Mic), Nudge("Nudge", Icons.Filled.Vibration),
+    Voice("Voice note", Icons.Filled.Mic), Nudge("Nudge", NudgeIcon),
     Gifs("GIFs", Icons.Filled.Gif), Stickers("Stickers", Icons.Filled.EmojiEmotions);
 
     companion object {
@@ -78,7 +78,7 @@ fun AttachDrawer(
                             rowKinds.forEach { k ->
                                 Column(Modifier.weight(1f).clickable { onPick(k) }, horizontalAlignment = Alignment.CenterHorizontally) {
                                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(H.ChipFill), contentAlignment = Alignment.Center) {
-                                        Icon(k.icon, null, tint = H.Accent, modifier = Modifier.size(26.dp))
+                                        Icon(k.icon, null, tint = H.Accent, modifier = Modifier.size(if (k == AttachKind.Nudge) 26.dp * NUDGE_SCALE else 26.dp))
                                     }
                                     Text(k.label, style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                                 }

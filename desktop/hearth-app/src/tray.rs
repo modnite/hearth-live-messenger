@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 
+/// Hearth's name to Linux desktops: its app entry, its icon and its windows all go by it.
+#[cfg(target_os = "linux")]
+pub const APP_ID: &str = "hearth-live-messenger";
+
 thread_local! {
     static TRAY: std::cell::RefCell<Option<crate::HearthTray>> = const { std::cell::RefCell::new(None) };
 }
@@ -37,7 +41,20 @@ pub fn winit_icon() -> Option<slint::winit_030::winit::window::Icon> {
 /// Starts the tray icon; call on the UI thread.
 pub fn start() {
     #[cfg(target_os = "linux")]
-    install_desktop_entry();
+    {
+        // not in the way of the first window: this writes files and talks to the desktop
+        let _ = std::thread::Builder::new().name("tray-host".into()).spawn(|| {
+            install_desktop_entry();
+            if let Err(e) = host::follow() {
+                log::warn!("tray: {e}");
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    show();
+}
+
+fn show() {
     use slint::ComponentHandle;
     let t = match crate::HearthTray::new() {
         Ok(t) => t,
@@ -65,7 +82,7 @@ pub fn start() {
         return;
     }
     TRAY.with(|x| *x.borrow_mut() = Some(t));
-    VISIBLE.store(host_present(), Ordering::Relaxed);
+    VISIBLE.store(true, Ordering::Relaxed);
 }
 
 pub fn stop() {
@@ -74,26 +91,64 @@ pub fn stop() {
 }
 
 /// Windows always has a notification area. On Linux the desktop must run a StatusNotifierItem host
-/// (KDE, Cinnamon, XFCE, GNOME with the AppIndicator extension), or the icon would be nowhere.
+/// (KDE, Cinnamon, XFCE, waybar, GNOME with the AppIndicator extension), or the icon would be nowhere. The panel can
+/// come up after Hearth does (at login) and can go away and come back (a panel restart), so the icon follows it.
 #[cfg(target_os = "linux")]
-fn host_present() -> bool {
-    let check = || -> zbus::Result<bool> {
-        let c = zbus::blocking::Connection::session()?;
-        let reply = c.call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &("org.kde.StatusNotifierWatcher",),
-        )?;
-        reply.body().deserialize::<bool>()
-    };
-    check().unwrap_or(false)
-}
+mod host {
+    use crate::app::ui;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+    use zbus::blocking::{Connection, MessageIterator};
 
-#[cfg(not(target_os = "linux"))]
-fn host_present() -> bool {
-    true
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    /// Counts the changes, so a late check knows whether the panel came back meanwhile.
+    static CHANGES: AtomicU32 = AtomicU32::new(0);
+
+    pub fn follow() -> zbus::Result<()> {
+        let conn = Connection::session()?;
+        let signal = || zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
+        let bus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+        bus.add_match_rule(signal().interface("org.freedesktop.DBus")?.member("NameOwnerChanged")?.arg(0, WATCHER)?.build())?;
+        // hosts coming and going at a watcher that stays (KDE's runs apart from the panel)
+        bus.add_match_rule(signal().interface(WATCHER)?.build())?;
+        let heard = MessageIterator::from(&conn);
+        let mut here = present(&conn);
+        if here {
+            ui(|_| super::show());
+        }
+        for m in heard.flatten() {
+            if m.message_type() != zbus::message::Type::Signal || present(&conn) == here {
+                continue;
+            }
+            here = !here;
+            let change = CHANGES.fetch_add(1, Ordering::Relaxed) + 1;
+            if here {
+                ui(|_| super::show());
+                continue;
+            }
+            ui(|_| super::stop());
+            // gone for good, with the contact list closed: nothing would lead back to Hearth
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(15));
+                if CHANGES.load(Ordering::Relaxed) == change {
+                    ui(|app| {
+                        let _ = slint::ComponentHandle::show(&app.main);
+                    });
+                }
+            });
+        }
+        Ok(())
+    }
+
+    fn present(c: &Connection) -> bool {
+        let ask = || -> zbus::Result<bool> {
+            let of = (WATCHER, "IsStatusNotifierHostRegistered");
+            let r = c.call_method(Some(WATCHER), "/StatusNotifierWatcher", Some("org.freedesktop.DBus.Properties"), "Get", &of)?;
+            let v: zbus::zvariant::OwnedValue = r.body().deserialize()?;
+            Ok(bool::try_from(v)?)
+        };
+        ask().unwrap_or(false)
+    }
 }
 
 /// The app entry and icon the desktop uses for the taskbar/dock and app menu (kept up to date with where this copy runs).
@@ -111,22 +166,62 @@ fn install_desktop_entry() {
     if exe.starts_with("/usr") {
         return;
     }
-    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
-    let share = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
-    let icon_dir = share.join("icons/hicolor/256x256/apps");
-    let icon = icon_dir.join("hearth-live-messenger.png");
+    let Some(share) = data_home() else { return };
+    let icon = icon_file(&share);
     if std::fs::read(&icon).ok().as_deref() != Some(ICON_256) {
-        let _ = std::fs::create_dir_all(&icon_dir);
+        let _ = icon.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(&icon, ICON_256);
+        // desktops look at the theme folder's own time to see that there is a new icon
+        if let Ok(d) = std::fs::File::open(share.join("icons/hicolor")) {
+            let _ = d.set_modified(std::time::SystemTime::now());
+        }
     }
-    let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Hearth Live Messenger\nExec=\"{}\" %U\nIcon=hearth-live-messenger\nStartupWMClass=hearth-live-messenger\nCategories=Network;InstantMessaging;Chat;\nTerminal=false\n",
-        exe.display()
-    );
+    let entry = desktop_entry(&exe.to_string_lossy());
     let apps = share.join("applications");
-    let file = apps.join("hearth-live-messenger.desktop");
+    let file = apps.join(format!("{APP_ID}.desktop"));
     if std::fs::read_to_string(&file).ok().as_deref() != Some(entry.as_str()) {
         let _ = std::fs::create_dir_all(&apps);
         let _ = std::fs::write(&file, entry);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn data_home() -> Option<std::path::PathBuf> {
+    let set = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    set.or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
+}
+
+#[cfg(target_os = "linux")]
+fn icon_file(share: &std::path::Path) -> std::path::PathBuf {
+    share.join(format!("icons/hicolor/256x256/apps/{APP_ID}.png"))
+}
+
+/// The icon a toast names: the file this copy installed (a desktop that is already running may not find a new name
+/// yet), else the package's icon by name.
+#[cfg(target_os = "linux")]
+pub fn icon_for_toasts() -> String {
+    match data_home().map(|s| icon_file(&s)).filter(|p| p.is_file()) {
+        Some(p) => p.to_string_lossy().into_owned(),
+        None => APP_ID.into(),
+    }
+}
+
+/// The same entry as packaging/linux/hearth-live-messenger.desktop, for this copy's path.
+#[cfg(target_os = "linux")]
+fn desktop_entry(exe: &str) -> String {
+    // quoted for Exec, then once more as a string value (backslashes double), then % for its own codes
+    let quoted: String = exe.chars().flat_map(|c| matches!(c, '"' | '`' | '$' | '\\').then_some('\\').into_iter().chain([c])).collect();
+    let exec = quoted.replace('\\', "\\\\").replace('%', "%%");
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Hearth Live Messenger\nExec=\"{exec}\" %U\nIcon={APP_ID}\nStartupWMClass={APP_ID}\nStartupNotify=true\nCategories=Network;InstantMessaging;Chat;\nTerminal=false\n"
+    )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn any_path_survives_the_entry() {
+        let e = super::desktop_entry(r#"/home/a b/50% $x`"\y.AppImage"#);
+        assert!(e.contains(r#"Exec="/home/a b/50%% \\$x\\`\\"\\\\y.AppImage" %U"#), "{e}");
     }
 }

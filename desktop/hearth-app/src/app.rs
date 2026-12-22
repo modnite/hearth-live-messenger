@@ -34,9 +34,21 @@ enum RowRef {
     Contact(String),
     Group(String),
     Request(String),
+    Blocked(String),
     Chat(String),
     Archived,
     Empty,
+}
+
+impl ListData {
+    pub fn set_blocked(&mut self, people: Vec<hearth_core::models::UserCard>) {
+        self.blocked_people = people
+            .into_iter()
+            .filter_map(|u| Some((u.id?, u.display_name.filter(|n| !n.is_empty()).or(u.username).unwrap_or_else(|| "Someone".into()))))
+            .collect();
+        self.blocked_people.sort_by_key(|p| p.1.to_lowercase());
+        self.blocked = self.blocked_people.iter().map(|p| p.0.clone()).collect();
+    }
 }
 
 #[derive(Default)]
@@ -46,6 +58,8 @@ pub struct ListData {
     pub incoming: Vec<HearthUser>,
     pub outgoing: Vec<HearthUser>,
     pub blocked: HashSet<String>,
+    /// The same people with their names, for the lists that unblock them.
+    pub blocked_people: Vec<(String, String)>,
     selected: Option<String>,
 }
 
@@ -55,6 +69,7 @@ pub struct App {
     pub data: RefCell<ListData>,
     pub convs: RefCell<HashMap<String, Rc<Conv>>>,
     pub call: RefCell<Option<Rc<CallCtl>>>,
+    pub rings: RefCell<Vec<Rc<crate::ring::Ring>>>,
     pub options: RefCell<Option<Rc<crate::options::Options>>>,
     pub pictures: Pictures,
     pub prefs: RefCell<Prefs>,
@@ -89,6 +104,7 @@ pub fn run() -> anyhow::Result<()> {
         data: RefCell::new(ListData::default()),
         convs: RefCell::new(HashMap::new()),
         call: RefCell::new(None),
+        rings: RefCell::new(vec![]),
         options: RefCell::new(None),
         pictures: Pictures::default(),
         prefs: RefCell::new(prefs),
@@ -116,6 +132,8 @@ pub fn run() -> anyhow::Result<()> {
     app.apply_look();
     app.wire();
     app.load_saved();
+    #[cfg(target_os = "linux")]
+    crate::front::watch(app.main.window());
     app.main.show()?;
     crate::startup::mark("window shown");
     crate::startup::watch_first_frame(app.main.window());
@@ -134,6 +152,7 @@ pub fn run() -> anyhow::Result<()> {
     }
     slint::run_event_loop_until_quit()?;
     crate::tray::stop();
+    crate::notify::clear_all();
     // the window closed: leave any call cleanly, sign the socket off
     if let Some(c) = app.call.borrow().clone() {
         c.leave_now();
@@ -173,9 +192,10 @@ impl App {
 
     pub(crate) fn apply_theme(&self) {
         let p = self.prefs.borrow();
+        let theme = p.look(self.main.get_computer_dark());
         let (turn, scale) = accent_tint(p.accent, &p.accent_custom);
         let apply = |h: H, t: T| {
-            h.set_mode(p.theme);
+            h.set_mode(theme);
             h.set_hue_turn(turn);
             h.set_sat_scale(scale);
             t.set_compact(p.compact);
@@ -184,12 +204,16 @@ impl App {
         apply(self.main.global::<H>(), self.main.global::<T>());
         for c in self.convs.borrow().values() {
             apply(c.win.global::<H>(), c.win.global::<T>());
+            c.win.set_enter_sends(p.enter_sends);
         }
         if let Some(o) = self.options.borrow().as_ref() {
             apply(o.win.global::<H>(), o.win.global::<T>());
         }
         if let Some(c) = self.call.borrow().as_ref() {
             apply(c.win.global::<H>(), c.win.global::<T>());
+        }
+        for r in self.rings.borrow().iter() {
+            apply(r.win.global::<H>(), r.win.global::<T>());
         }
         crate::shared::each_window(apply);
     }
@@ -203,7 +227,7 @@ impl App {
                 crate::wallpaper::PHOTO => 2,
                 _ => 0,
             };
-            (kind, p.doodles, p.wallpaper_dim, p.theme)
+            (kind, p.doodles, p.wallpaper_dim, p.look(self.main.get_computer_dark()))
         };
         let photo = if kind == 2 { crate::wallpaper::photo() } else { None };
         let kind = if kind == 2 && photo.is_none() { 0 } else { kind };
@@ -248,6 +272,14 @@ impl App {
                 });
             }};
         }
+        self.main.on_computer_look_changed({
+            let w = w.clone();
+            move || {
+                if let Some(app) = w.upgrade() {
+                    app.apply_look();
+                }
+            }
+        });
         cb!(on_sign_in, |app| app.sign_in());
         cb!(on_create_account, |app| app.open_web("register"));
         cb!(on_forgot_password, |app| app.open_web("forgot"));
@@ -540,7 +572,7 @@ impl App {
 
     /// The tray's Open: bring the contact list back.
     pub fn show_main(&self) {
-        crate::front::raise_main(self.main.window());
+        crate::front::raise_main(&self.main);
     }
 
     pub fn tray_status(self: &Rc<Self>, st: &str) {
@@ -567,6 +599,7 @@ impl App {
     }
 
     fn sign_out(self: &Rc<Self>) {
+        crate::ring::stop_all(self);
         if let Some(c) = self.call.borrow_mut().take() {
             c.leave_now();
         }
@@ -576,6 +609,7 @@ impl App {
         if let Some(o) = self.options.borrow_mut().take() {
             let _ = o.win.hide();
         }
+        crate::notify::clear_all();
         crate::shared::close_all();
         crate::viewer::close();
         crate::media::signed_out();
@@ -660,7 +694,7 @@ impl App {
                         d.outgoing = c.outgoing.unwrap_or_default();
                     }
                     if let Ok(b) = blocks {
-                        d.blocked = b.into_iter().filter_map(|u| u.id).collect();
+                        d.set_blocked(b);
                     }
                 }
                 app.update_me();
@@ -712,9 +746,12 @@ impl App {
                     if !mine && !m.is_system_text() {
                         crate::sounds::play(crate::sounds::Kind::In);
                     }
+                    if !mine && !m.is_system_text() {
+                        self.message_alert(&room, &m, crate::attention::wants_notification(self, &room), false);
+                    }
                     c.message_added(self, m);
                 } else if !mine && !m.is_system_text() {
-                    self.toast_message(&room, &m);
+                    self.message_alert(&room, &m, true, true);
                 }
                 self.schedule_rebuild();
             }
@@ -766,9 +803,6 @@ impl App {
                 }
                 self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
-                    if typing && user_id != self.me_id() {
-                        crate::sounds::play(crate::sounds::Kind::Typing);
-                    }
                     c.typing(self, &user_id, typing);
                 }
             }
@@ -792,7 +826,10 @@ impl App {
                     c.pins_changed(self, pinned);
                 }
             }
-            ReadChanged { room_id, .. } => {
+            ReadChanged { room_id, user_id, .. } => {
+                if user_id == self.me_id() {
+                    crate::attention::read(self, &room_id);
+                }
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.reads_changed(self);
                 }
@@ -822,11 +859,13 @@ impl App {
                 }
             }
             CallStateChanged(c) => self.call_state_changed(c),
-            IncomingCall { room_id, from_user_id: _, from_name } => crate::calls::incoming(self, &room_id, &from_name),
-            RingStopped { room_id } => crate::calls::ring_stopped(self, &room_id),
+            IncomingCall { room_id, from_user_id, from_name } => crate::ring::incoming(self, &room_id, &from_user_id, &from_name),
+            RingStopped { room_id } => {
+                crate::ring::stop(self, &room_id);
+            }
             CallAccepted { .. } | CallDeclined { .. } => {}
             CallEnded { room_id } => {
-                crate::calls::ring_stopped(self, &room_id);
+                crate::ring::stop(self, &room_id);
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.call_changed(self);
                 }
@@ -856,24 +895,38 @@ impl App {
         if let Some(conv) = self.convs.borrow().get(&room).cloned() {
             conv.call_changed(self);
         }
-        if let Some(ctl) = self.call.borrow().clone() {
-            ctl.server_state(self, &c);
+        if c.ringing {
+            // someone else joined while it rings here
+            let ring = self.rings.borrow().iter().find(|r| r.room_id == room).cloned();
+            if let Some(r) = ring {
+                r.refresh(self);
+            }
+        } else {
+            crate::ring::stop(self, &room);
         }
         self.schedule_rebuild();
     }
 
-    fn toast_message(&self, room_id: &str, m: &hearth_core::models::Message) {
-        if !self.prefs.borrow().notify {
-            return;
-        }
+    /// A message that reaches me: the taskbar button, and with `toast` a notification (with its sound, `chime`).
+    fn message_alert(self: &Rc<Self>, room_id: &str, m: &hearth_core::models::Message, toast: bool, chime: bool) {
         let who = m.user.as_ref().map(|u| u.name().to_string()).unwrap_or_default();
         let readable = self.session().and_then(|s| s.readable(room_id, m.body.as_deref()));
         if !self.reaches_me(room_id, readable.as_deref()) {
             return;
         }
-        let body = readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() });
+        crate::attention::message(self, room_id);
+        if !toast || !self.prefs.borrow().notify {
+            return;
+        }
+        let body = if !self.prefs.borrow().notify_text {
+            "New message".to_string()
+        } else {
+            readable.unwrap_or_else(|| if m.has_attachments() { "Sent a file".into() } else { String::new() })
+        };
         crate::notify::message(room_id, &who, &hearth_core::format::strip(&body));
-        crate::sounds::play(crate::sounds::Kind::Notify);
+        if chime {
+            crate::sounds::play(crate::sounds::Kind::Notify);
+        }
     }
 
     /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted or set to
@@ -989,6 +1042,9 @@ impl App {
         }
         if let Some(c) = self.call.borrow().as_ref() {
             c.refresh_tiles(self);
+        }
+        for r in self.rings.borrow().iter() {
+            r.refresh(self);
         }
     }
 
@@ -1119,15 +1175,23 @@ impl App {
                 }
                 for u in d.outgoing.iter().filter(|u| matches(u.name())) {
                     rows.push(ListRow {
-                        kind: "contact".into(),
+                        kind: "sent".into(),
                         id: u.id.clone().unwrap_or_default().into(),
                         name: u.name().into(),
                         message: "Request sent".into(),
                         status: "offline".into(),
                         ..Default::default()
                     });
-                    refs.push(RowRef::Empty);
+                    refs.push(RowRef::Request(u.id.clone().unwrap_or_default()));
                 }
+            }
+        }
+        // Blocked people, each with Unblock (Android's Contacts)
+        let blocked: Vec<&(String, String)> = d.blocked_people.iter().filter(|p| matches(&p.1)).collect();
+        if !blocked.is_empty() && header(&mut rows, &mut refs, "Blocked", format!("({})", blocked.len())) {
+            for (id, name) in blocked {
+                rows.push(ListRow { kind: "blocked".into(), id: id.into(), name: name.into(), status: "offline".into(), ..Default::default() });
+                refs.push(RowRef::Blocked(id.clone()));
             }
         }
         if rows.is_empty() && !search.is_empty() {
@@ -1365,8 +1429,9 @@ impl App {
 
     /// Opens (or brings forward) the conversation window for a room.
     pub fn open_room(self: &Rc<Self>, room_id: &str) -> Option<Rc<Conv>> {
+        crate::notify::clear(room_id);
         if let Some(c) = self.convs.borrow().get(room_id).cloned() {
-            crate::front::raise(c.win.window());
+            crate::front::raise(&c.win);
             return Some(c);
         }
         let c = Conv::open(self, room_id).ok()?;
@@ -1394,9 +1459,16 @@ impl App {
                     ui(|app| app.reload_everything());
                 });
             }
-            (RowRef::Request(id), "ignore") => {
+            // taking back a request I sent is the same call as ignoring one
+            (RowRef::Request(id), "ignore" | "cancel") => {
                 tokio::spawn(async move {
                     let _ = session.api().remove_contact(&id).await;
+                    ui(|app| app.reload_everything());
+                });
+            }
+            (RowRef::Blocked(id), "unblock") => {
+                tokio::spawn(async move {
+                    let _ = session.api().unblock(&id).await;
                     ui(|app| app.reload_everything());
                 });
             }
@@ -1434,14 +1506,21 @@ impl App {
                 let name = session.room(&id).map(|r| r.title(&self.me_id())).unwrap_or_default();
                 self.prompt(&format!("rename:{id}"), "Rename group", "", "Group name", &name, "Save");
             }
-            (RowRef::Contact(_), "rename") => {}
             (RowRef::Chat(id), "mute") => {
-                let muted = session.room(&id).map(|r| r.is_muted(chrono::Utc::now().timestamp_millis())).unwrap_or(false);
+                let room = session.room(&id).unwrap_or_default();
+                let (muted, silent) = (room.is_muted(chrono::Utc::now().timestamp_millis()), room.effective_notify_level() == "none");
                 tokio::spawn(async move {
-                    // 0 = muted for ever, as Android's Mute does
-                    let _ = session.api().set_room_muted(&id, if muted { None } else { Some(0) }).await;
-                    let _ = session.refresh_rooms().await;
-                    ui(|app| app.schedule_rebuild());
+                    let api = session.api().clone();
+                    // the bell (and "Unmute") also stands for a chat set to "Nothing at all"
+                    let r = if silent {
+                        match api.set_room_notify_level(&id, "all").await {
+                            Ok(_) if muted => api.set_room_muted(&id, None).await,
+                            r => r,
+                        }
+                    } else {
+                        api.set_room_muted(&id, if muted { None } else { Some(hearth_core::models::MUTED_FOREVER) }).await
+                    };
+                    crate::convo::room_changed(session, id, r.err()).await;
                 });
             }
             (RowRef::Chat(id), "archive") => {
@@ -1501,6 +1580,7 @@ impl App {
         s.set_dialog_progress(-2.0);
         s.set_dialog_open(true);
         let _ = self.main.show();
+        crate::front::redraw_after_show(self.main.window());
     }
 
     pub fn confirm(&self, key: &str, title: &str, body: &str, confirm: &str) {

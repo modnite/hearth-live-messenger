@@ -63,7 +63,7 @@ internal fun AttachSheet(
         Triple(Icons.Filled.Videocam, "Record a video") { onDismiss(); onCamera(true) },
         Triple(Icons.Filled.AttachFile, "File", onFile),
         Triple(Icons.Filled.Mic, "Voice note") { onDismiss(); onVoice() },
-        Triple(Icons.Filled.WavingHand, "Nudge") { onDismiss(); onNudge() },
+        Triple(org.hearth.ember.ui.hearth.NudgeIcon, "Nudge") { onDismiss(); onNudge() },
         Triple(Icons.Filled.Gif, "GIFs") { onDismiss(); onEmoji() },
         Triple(Icons.Filled.EmojiEmotions, "Stickers") { onDismiss(); onEmoji() },
     )

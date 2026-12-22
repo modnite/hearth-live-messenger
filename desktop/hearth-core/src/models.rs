@@ -111,11 +111,19 @@ impl Attachment {
         if self.is_encrypted() {
             if let Some(env) = self.envelope.as_deref().filter(|e| !e.is_empty()) {
                 if let Some(m) = crate::e2ee::mime_of(env) {
-                    return Some(m);
+                    return Some(self.by_name(m));
                 }
             }
         }
-        self.mime.clone()
+        self.mime.clone().map(|m| self.by_name(m))
+    }
+    /// Some systems don't know the type of a .mkv or .mov and send it as a plain file: then its name decides. The Android app does the same
+    /// (Models.kt).
+    fn by_name(&self, mime: String) -> String {
+        const VIDEO: [&str; 18] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv"];
+        let ext = self.filename.as_deref().and_then(|n| n.rsplit_once('.')).map(|n| n.1.to_ascii_lowercase()).unwrap_or_default();
+        let plain = mime.trim().is_empty() || mime == "application/octet-stream" || mime == "application/x-matroska";
+        if plain && VIDEO.contains(&ext.as_str()) { "video/mp4".into() } else { mime }
     }
     pub fn is_image(&self) -> bool {
         self.real_mime().map(|m| m.to_ascii_lowercase().starts_with("image/")).unwrap_or(false)
@@ -209,18 +217,22 @@ pub struct Room {
     pub pinned: Option<Vec<Message>>,
     /// Pins whose banner I closed (my pinned history, kept by the server so it stays closed on every device).
     pub pins_closed: Option<Vec<String>>,
-    /// Milliseconds since 1970 until which this chat is muted for the signed-in person (0 = for ever), or None.
+    /// Milliseconds since 1970 until which this chat is muted for the signed-in person ([`MUTED_FOREVER`], or 0 from older
+    /// computer clients, = for ever), or None.
     pub muted_until: Option<i64>,
     /// "all", "mentions" or "none".
     pub notify_level: Option<String>,
 }
+
+/// "Until I turn it off", as Android writes it.
+pub const MUTED_FOREVER: i64 = -1;
 
 impl Room {
     pub fn id_str(&self) -> &str {
         self.id.as_deref().unwrap_or("")
     }
     pub fn is_muted(&self, now_ms: i64) -> bool {
-        matches!(self.muted_until, Some(v) if v == 0 || v > now_ms)
+        matches!(self.muted_until, Some(v) if v == 0 || v == MUTED_FOREVER || v > now_ms)
     }
     pub fn effective_notify_level(&self) -> &str {
         match self.notify_level.as_deref() {
@@ -657,6 +669,13 @@ pub struct ServerBackupList {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_mute_lasts_until_its_time_or_for_ever() {
+        let muted = |until: Option<i64>| Room { muted_until: until, ..Default::default() }.is_muted(1_000);
+        assert!(muted(Some(MUTED_FOREVER)) && muted(Some(0)) && muted(Some(1_001)));
+        assert!(!muted(None) && !muted(Some(999)));
+    }
 
     #[test]
     fn options_answers_read_as_plain_text() {

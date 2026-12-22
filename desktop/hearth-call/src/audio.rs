@@ -834,28 +834,6 @@ impl Drop for MicRecording {
     }
 }
 
-/// Something played outside a call (a voice note) on the system's default speakers, through the
-/// sound server; dropping it stops it at once. None when there is no sound server.
-#[cfg(target_os = "linux")]
-pub struct Playback {
-    _open: Open,
-}
-
-#[cfg(target_os = "linux")]
-impl Playback {
-    /// `fill` must write the whole slice (48 kHz mono).
-    pub fn start(fill: impl FnMut(&mut [f32]) + Send + 'static) -> Option<Playback> {
-        let server = Pulse::connect(|| {})?;
-        match server_play(&server, None, "Voice note", "music", 100, fill) {
-            Ok(_open) => Some(Playback { _open }),
-            Err(e) => {
-                log::warn!("voice note: {e}");
-                None
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

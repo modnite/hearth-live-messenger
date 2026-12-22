@@ -24,7 +24,7 @@ mod screen;
 mod v4l2;
 
 #[cfg(target_os = "linux")]
-pub use audio::{MicRecording, Playback, RATE};
+pub use audio::{MicRecording, RATE};
 #[cfg(target_os = "linux")]
 pub use screen::linux::prepare_session;
 pub use screen::ShareQuality;

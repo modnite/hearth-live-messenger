@@ -93,67 +93,15 @@ struct Track {
     rate: u32,
 }
 
-/// The speakers, as rodio opens them.
-struct Speakers(Option<(rodio::OutputStream, rodio::OutputStreamHandle)>);
-
-impl Speakers {
-    fn open() -> Speakers {
-        Speakers(rodio::OutputStream::try_default().map_err(|e| log::warn!("no audio output: {e}")).ok())
-    }
-}
-
-/// A voice note being played, and on Linux the sound server's stream it plays through.
-struct Live {
-    sink: rodio::Sink,
-    #[cfg(target_os = "linux")]
-    _server: Option<hearth_call::Playback>,
-}
-
-impl std::ops::Deref for Live {
-    type Target = rodio::Sink;
-    fn deref(&self) -> &rodio::Sink {
-        &self.sink
-    }
-}
-
-impl Live {
-    #[cfg(not(target_os = "linux"))]
-    fn new(out: &std::cell::OnceCell<Speakers>) -> Option<Live> {
-        let (_, h) = out.get_or_init(Speakers::open).0.as_ref()?;
-        Some(Live { sink: rodio::Sink::try_new(h).ok()? })
-    }
-
-    /// Straight to the sound server; rodio (ALSA) only where there is none.
-    #[cfg(target_os = "linux")]
-    fn new(out: &std::cell::OnceCell<Speakers>) -> Option<Live> {
-        let (sink, queue) = rodio::Sink::new_idle();
-        let mut samples = rodio::source::UniformSourceIterator::<_, f32>::new(queue, 1, hearth_call::RATE);
-        if let Some(p) = hearth_call::Playback::start(move |out| out.iter_mut().for_each(|o| *o = samples.next().unwrap_or(0.0).clamp(-1.0, 1.0))) {
-            return Some(Live { sink, _server: Some(p) });
-        }
-        let (_, h) = out.get_or_init(Speakers::open).0.as_ref()?;
-        Some(Live { sink: rodio::Sink::try_new(h).ok()?, _server: None })
-    }
-}
-
 fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
-    let out = std::cell::OnceCell::new();
-    if cfg!(not(target_os = "linux")) {
-        out.get_or_init(Speakers::open);
-    }
     let mut track: Option<Track> = None;
-    let mut sink: Option<Live> = None;
-    #[cfg(target_os = "linux")]
-    let mut quiet_since: Option<Instant> = None;
+    let mut sink: Option<crate::out::Playing> = None;
     let mut base = 0f32;
-    let start_at = |track: &Track, off: f32, speed: f32| -> Option<Live> {
-        let s = Live::new(&out)?;
+    let start_at = |track: &Track, off: f32, speed: f32| -> Option<crate::out::Playing> {
         let ch = track.channels.max(1) as usize;
         let idx = ((off.max(0.0) * track.rate as f32) as usize * ch).min(track.samples.len());
         let idx = idx - idx % ch;
-        s.append(rodio::buffer::SamplesBuffer::new(track.channels, track.rate, track.samples[idx..].to_vec()));
-        s.set_speed(speed);
-        Some(s)
+        crate::out::play(rodio::buffer::SamplesBuffer::new(track.channels, track.rate, track.samples[idx..].to_vec()), 1.0, speed)
     };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -236,22 +184,11 @@ fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
                 if s.empty() {
                     st.playing = false;
                     st.pos = 0.0;
-                    #[cfg(not(target_os = "linux"))]
-                    {
-                        sink = None;
-                    }
+                    sink = None;
                 } else {
                     st.pos = (base + s.get_pos().as_secs_f32()).min(st.dur);
                 }
             }
-        }
-        // Closed a moment after it falls quiet: the server still has the last tenth of a second to play, and an
-        // open stream would keep the sound card awake.
-        #[cfg(target_os = "linux")]
-        if st.playing || sink.is_none() {
-            quiet_since = None;
-        } else if quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(1) {
-            sink = None;
         }
     }
 }
