@@ -1909,11 +1909,11 @@ fn rich(spans: &[hearth_core::format::Span], heading: bool, people: &[crate::men
 mod link_tests {
     #[test]
     fn a_mute_ends_when_its_choice_says() {
-        assert_eq!(mute_until("hour", 10), Some(3_600_010));
-        assert_eq!(mute_until("8-hours", 0), Some(28_800_000));
-        assert_eq!(mute_until("week", 0), Some(604_800_000));
-        assert_eq!(mute_until("ever", 10), Some(-1));
-        assert_eq!(mute_until("off", 10), None);
+        assert_eq!(super::mute_until("hour", 10), Some(3_600_010));
+        assert_eq!(super::mute_until("8-hours", 0), Some(28_800_000));
+        assert_eq!(super::mute_until("week", 0), Some(604_800_000));
+        assert_eq!(super::mute_until("ever", 10), Some(-1));
+        assert_eq!(super::mute_until("off", 10), None);
     }
 
     #[test]
