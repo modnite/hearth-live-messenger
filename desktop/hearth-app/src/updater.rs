@@ -48,10 +48,12 @@ pub fn kind() -> Kind {
     if cfg!(windows) {
         return Kind::Windows;
     }
-    if std::env::var_os("APPIMAGE").is_some_and(|p| Path::new(&p).is_file()) {
+    let exe = std::env::current_exe().unwrap_or_default();
+    // Another AppImage (a terminal, say) that started this Hearth leaves these variables behind too: the program has to be in it.
+    let inside = std::env::var_os("APPDIR").filter(|d| !d.is_empty()).is_some_and(|d| exe.starts_with(d));
+    if inside && std::env::var_os("APPIMAGE").is_some_and(|p| Path::new(&p).is_file()) {
         return Kind::AppImage;
     }
-    let exe = std::env::current_exe().unwrap_or_default();
     if exe.starts_with("/usr/") && Path::new("/usr/bin/pacman").exists() {
         return Kind::Arch;
     }
@@ -185,7 +187,7 @@ async fn check(asked: bool) {
 
 fn refresh_options(app: &Rc<App>) {
     if let Some(o) = app.options.borrow().clone() {
-        if o.win.get_page() == 7 {
+        if o.win.get_page() == crate::options::ABOUT {
             o.refresh(app);
         }
     }
@@ -247,7 +249,7 @@ pub fn install(app: &Rc<App>) {
     let Some(r) = AVAILABLE.lock().clone() else { return };
     let s = app.main.global::<MainState>();
     if kind() == Kind::Manual || r.url.is_empty() {
-        let _ = open::that_detached(&r.page);
+        crate::files::open(&r.page);
         s.set_dialog_open(false);
         return;
     }
@@ -284,13 +286,15 @@ pub fn install(app: &Rc<App>) {
     });
 }
 
-/// Where the download goes: next to the AppImage (so the swap is a rename on one disk), else the temp folder.
+/// Where the download goes: next to the AppImage (so the swap is a rename on one disk), else the temp folder. A package that the
+/// administrator is going to install must not lie where anybody can put another one in its place.
 fn target(r: &Release) -> anyhow::Result<PathBuf> {
     let dir = match kind() {
         Kind::AppImage => PathBuf::from(std::env::var_os("APPIMAGE").unwrap_or_default())
             .parent()
             .map(Path::to_path_buf)
             .ok_or_else(|| anyhow::anyhow!("Can't find the AppImage's folder"))?,
+        Kind::Arch => hearth_core::store::data_dir().join("update"),
         _ => std::env::temp_dir().join("hearth-update"),
     };
     std::fs::create_dir_all(&dir)?;
@@ -310,7 +314,10 @@ async fn download(r: &Release) -> anyhow::Result<PathBuf> {
         anyhow::bail!("The download failed ({})", resp.status().as_u16());
     }
     let total = resp.content_length().filter(|n| *n > 0).unwrap_or(r.size).max(1);
-    let mut out = std::fs::File::create(&part)?;
+    let mut out = std::fs::File::create(&part).map_err(|e| match (kind(), part.parent()) {
+        (Kind::AppImage, Some(dir)) => anyhow::anyhow!("Hearth can't be replaced in {} ({e}). Move it to a folder of yours and try again.", dir.display()),
+        _ => e.into(),
+    })?;
     let mut done = 0u64;
     let mut shown = -1i32;
     while let Some(chunk) = resp.chunk().await? {
@@ -371,31 +378,64 @@ async fn put_in_place(file: &Path) -> anyhow::Result<()> {
             std::fs::rename(file, &app).map_err(|e| anyhow::anyhow!("Can't replace the AppImage ({e})"))?;
             restart(&app)
         }
+        #[cfg(unix)]
         Kind::Arch => {
             let f = file.to_path_buf();
-            let ok = tokio::task::spawn_blocking(move || {
-                std::process::Command::new("pkexec").args(["pacman", "-U", "--noconfirm"]).arg(&f).status()
+            let o = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("pkexec").args(["pacman", "-U", "--noconfirm"]).arg(&f).stdin(std::process::Stdio::null()).output()
             })
-            .await??;
-            let _ = std::fs::remove_file(file);
-            if !ok.success() {
-                anyhow::bail!("The package wasn't installed");
+            .await?;
+            let (code, said) = match &o {
+                Ok(o) => (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).into_owned()),
+                Err(_) => (127, String::new()), // no pkexec
+            };
+            if let Some(why) = not_installed(code, &said, Path::new("/var/lib/pacman/db.lck").exists(), file) {
+                if code != 127 {
+                    let _ = std::fs::remove_file(file);
+                }
+                anyhow::bail!(why);
             }
+            let _ = std::fs::remove_file(file);
             restart(Path::new("/usr/bin/hearth-live-messenger"))
         }
         _ => Ok(()),
     }
 }
 
-/// Start `exe` a moment after this Hearth has quit.
+/// What went wrong when `pkexec pacman -U` ended with `code`, `None` when nothing did.
 #[allow(dead_code)]
+fn not_installed(code: i32, said: &str, locked: bool, file: &Path) -> Option<String> {
+    match code {
+        0 => None,
+        126 => Some("The package wasn't installed".into()),
+        // not allowed, or nothing here can ask for the password (no polkit agent running)
+        127 => Some(format!("Hearth can't ask for your password here. Install it with: sudo pacman -U \"{}\"", file.display())),
+        _ if locked => Some("Another package manager is running. Try again when it has finished.".into()),
+        _ => {
+            let why = said.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+            Some(format!("The package wasn't installed. {why}").trim_end().into())
+        }
+    }
+}
+
+/// Start `exe` once this Hearth has quit (a second one would only bring this one to the front and leave).
+#[cfg(unix)]
 fn restart(exe: &Path) -> anyhow::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
     std::process::Command::new("sh")
-        .args(["-c", "sleep 1; exec \"$0\"", &exe.to_string_lossy()])
+        .args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; exec \"$0\""])
+        .arg(exe)
+        .arg(std::process::id().to_string())
         .env_remove("APPIMAGE")
         .env_remove("APPDIR")
+        .env_remove("ARGV0")
+        .env_remove("OWD")
         .env_remove("HEARTH_READY_FILE")
-        .stdin(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
         .spawn()?;
     Ok(())
 }
@@ -403,6 +443,30 @@ fn restart(exe: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_not_installed() {
+        let f = Path::new("/home/a/hearth.pkg.tar.zst");
+        assert_eq!(not_installed(0, "", true, f), None);
+        assert!(not_installed(127, "", false, f).unwrap().contains(r#"sudo pacman -U "/home/a/hearth.pkg.tar.zst""#));
+        assert!(not_installed(1, "error: x", true, f).unwrap().starts_with("Another package manager"));
+        assert!(not_installed(1, "error: one\nerror: two\n\n", false, f).unwrap().ends_with("error: two"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restarts() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("hearth restart {}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (exe, out) = (d.join("new hearth"), d.join("out"));
+        std::fs::write(&exe, format!("#!/bin/sh\necho started > '{}'\n", out.display())).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        restart(&exe).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(!out.exists(), "waits for this process");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn versions() {

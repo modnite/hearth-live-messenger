@@ -5,32 +5,55 @@
 //! (the pinned taskbar icon, the Start menu, a desktop shortcut) asks the running one to bring its contact list
 //! forward and quits. The installer asks it to quit the same way before it replaces the files.
 use slint::winit_030::WinitWindowAccessor;
+use slint::ComponentHandle;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::watch;
+
 /// Shows and raises a chat, call, viewer or Settings window. On Windows each of these gets a taskbar button of its
 /// own, so one click on it brings that window forward (grouped under the contact list's button, a click only
 /// showed thumbnails).
-pub fn raise(w: &slint::Window) {
-    let _ = w.show();
+pub fn raise<T: ComponentHandle + 'static>(t: &T) {
     #[cfg(windows)]
-    own_button(w);
-    raise_shown(w);
+    {
+        let _ = t.window().show();
+        own_button(t.window());
+    }
+    raise_main(t);
+}
+
+/// Slint 1.19 drops a waiting repaint when `show()` is called on a window that is already up, and the window then
+/// stays as it was until it is resized. Asking again after `show()` gets it painted.
+pub fn redraw_after_show(w: &slint::Window) {
+    w.request_redraw();
 }
 
 /// The contact list: it keeps the process's own taskbar identity, so it groups with the pinned Hearth icon.
-pub fn raise_main(w: &slint::Window) {
-    let _ = w.show();
-    raise_shown(w);
+pub fn raise_main<T: ComponentHandle + 'static>(t: &T) {
+    #[cfg(target_os = "linux")]
+    linux::raise(t);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let w = t.window();
+        let _ = w.show();
+        redraw_after_show(w);
+        w.set_minimized(false);
+        w.with_winit_window(|ww| {
+            ww.set_minimized(false);
+            ww.focus_window();
+        });
+    }
 }
 
-fn raise_shown(w: &slint::Window) {
-    w.set_minimized(false);
-    w.with_winit_window(|ww| {
-        ww.set_minimized(false);
-        ww.focus_window();
-    });
+/// The desktop's proof that the person asked for the window opened or raised next (Linux; nothing elsewhere).
+pub fn give_token(_token: Option<String>) {
+    #[cfg(target_os = "linux")]
+    linux::give_token(_token);
 }
 
 /// An incoming call's window: above every other window and in the middle of the screen, with its taskbar button
@@ -99,6 +122,14 @@ fn port_file() -> std::path::PathBuf {
     hearth_core::store::data_dir().join("instance.port")
 }
 
+/// What the app menu or dock gave this start to come forward with.
+#[cfg(target_os = "linux")]
+fn start_token() -> Option<String> {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let var = if wayland { "XDG_ACTIVATION_TOKEN" } else { "DESKTOP_STARTUP_ID" };
+    std::env::var(var).ok().filter(|t| !t.is_empty() && !t.contains('\n'))
+}
+
 /// True when this is the only Hearth running. Otherwise the running one was asked to come forward.
 pub fn claim() -> bool {
     if let Some(port) = std::fs::read_to_string(port_file()).ok().and_then(|s| s.trim().parse::<u16>().ok()) {
@@ -110,7 +141,14 @@ pub fn claim() -> bool {
                 windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
             }
             let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-            if s.write_all(b"show\n").is_ok() {
+            #[allow(unused_mut)]
+            let mut ask = String::from("show\n");
+            // in one piece with "show": an older running copy reads the first line and answers it
+            #[cfg(target_os = "linux")]
+            if let Some(t) = start_token() {
+                ask += &format!("token {t}\n");
+            }
+            if s.write_all(ask.as_bytes()).is_ok() {
                 let mut line = String::new();
                 if BufReader::new(&s).read_line(&mut line).is_ok() && line.trim() == "hearth" {
                     return false;
@@ -126,13 +164,19 @@ pub fn claim() -> bool {
         for mut s in l.incoming().flatten() {
             let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
             let mut line = String::new();
-            if BufReader::new(&s).read_line(&mut line).is_err() {
+            let mut r = BufReader::new(&s);
+            if r.read_line(&mut line).is_err() {
                 continue;
             }
+            // came along with the first line, or not at all
+            let token = std::str::from_utf8(r.buffer()).ok().and_then(|t| t.trim().strip_prefix("token ")).map(str::to_string);
             match line.trim() {
                 "show" => {
                     let _ = s.write_all(b"hearth\n");
-                    crate::app::ui(|app| app.show_main());
+                    crate::app::ui(move |app| {
+                        give_token(token);
+                        app.show_main()
+                    });
                 }
                 // the installer, before it replaces the files
                 "quit" => {

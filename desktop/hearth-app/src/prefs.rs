@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    pub theme: i32,           // 0 Light, 1 Dark, 2 Black
+    pub theme: i32,           // 0 Light, 1 Dark, 2 Black, 3 same as the computer (the default; a saved theme stays)
     pub accent: i32,
     pub accent_custom: String, // "#rrggbb" of the tenth swatch, "your colour" (accent 9)
     pub says: bool,           // "Name says:" lines in 1:1 chats
@@ -15,6 +15,7 @@ pub struct Prefs {
     pub sounds: bool,         // notification chime and ringtone
     pub chat_sounds: bool,    // in a chat: arriving, sent, typing; nudge; call end
     pub notify: bool,
+    pub notify_text: bool,    // notifications show the message (Android's "Show message text")
     pub taskbar: bool,        // light up the taskbar button when a message arrives
     pub shake_on_nudge: bool,
     pub keep_running: bool,
@@ -29,6 +30,8 @@ pub struct Prefs {
     pub list_w: f32,
     pub list_h: f32,
     pub share_quality: String, // "Gaming", "Everyday" or "Sharp" (Android's screen sharing qualities)
+    pub enter_sends: bool,     // Android's switch; off: Enter adds a line and Ctrl+Enter sends
+    pub emoji_use: Vec<(String, u32)>, // reactions I used, and how often, for the quick ones
     pub mirror_me: bool,       // in a call I see myself like in a mirror (Android's switch)
     pub call_background: String, // "off", "blur" or "remove": the room behind me in calls
     pub call_colour: i32,      // which of the colours stands behind me with "remove"
@@ -41,10 +44,10 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
-            theme: 0, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, taskbar: true,
+            theme: SYSTEM_THEME, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, notify_text: true, taskbar: true,
             shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
-            share_quality: "Everyday".into(), mirror_me: true, call_background: "off".into(), call_colour: 0, call_fit: false, send_hd: false, update_notify: true, update_notified: String::new(),
+            share_quality: "Everyday".into(), mirror_me: true, call_background: "off".into(), call_colour: 0, call_fit: false, enter_sends: true, emoji_use: vec![], send_hd: false, update_notify: true, update_notified: String::new(),
         }
     }
 }
@@ -53,7 +56,45 @@ fn path() -> PathBuf {
     hearth_core::store::data_dir().join("desktop-prefs.json")
 }
 
+/// `Prefs::theme`: follow the computer's light or dark.
+pub const SYSTEM_THEME: i32 = 3;
+
 impl Prefs {
+    /// The theme to draw: 0 Light, 1 Dark, 2 Black.
+    pub fn look(&self, computer_is_dark: bool) -> i32 {
+        match self.theme {
+            1 | 2 => self.theme,
+            SYSTEM_THEME if computer_is_dark => 1,
+            _ => 0,
+        }
+    }
+
+    /// The six quick reactions: the ones used most, then the usual ones (Android's Prefs.topSix).
+    pub fn quick_reactions(&self) -> Vec<String> {
+        let mut used: Vec<&(String, u32)> = self.emoji_use.iter().collect();
+        used.sort_by_key(|e| std::cmp::Reverse(e.1));
+        let mut six: Vec<String> = vec![];
+        for e in used.into_iter().map(|e| e.0.as_str()).chain(["👍", "❤️", "😂", "😮", "😢", "🙏"]) {
+            if six.len() < 6 && !six.iter().any(|s| s == e) {
+                six.push(e.to_string());
+            }
+        }
+        six
+    }
+
+    /// Counts a reaction. Only the 60 most used are kept.
+    pub fn use_emoji(&mut self, emoji: &str) {
+        match self.emoji_use.iter_mut().find(|e| e.0 == emoji) {
+            Some(e) => e.1 += 1,
+            None => self.emoji_use.push((emoji.to_string(), 1)),
+        }
+        if self.emoji_use.len() > 60 {
+            if let Some(i) = (0..self.emoji_use.len()).min_by_key(|&i| self.emoji_use[i].1) {
+                self.emoji_use.remove(i);
+            }
+        }
+    }
+
     pub fn load() -> Prefs {
         std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -62,5 +103,35 @@ impl Prefs {
             let _ = std::fs::create_dir_all(hearth_core::store::data_dir());
             let _ = hearth_core::store::write_atomic(&path(), &b);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quick_reactions_are_the_most_used_then_the_usual_ones() {
+        let mut p = Prefs::default();
+        assert_eq!(p.quick_reactions(), ["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+        p.use_emoji("🔥");
+        p.use_emoji("😢");
+        p.use_emoji("😢");
+        assert_eq!(p.quick_reactions(), ["😢", "🔥", "👍", "❤️", "😂", "😮"]);
+        for i in 0..80 {
+            p.use_emoji(&i.to_string());
+        }
+        assert_eq!(p.emoji_use.len(), 60);
+        assert_eq!(p.quick_reactions()[0], "😢");
+    }
+
+    #[test]
+    fn a_saved_theme_stays_and_the_default_follows_the_computer() {
+        let new = Prefs::default();
+        assert_eq!((new.look(false), new.look(true)), (0, 1));
+        let light: Prefs = serde_json::from_str(r#"{"theme":0}"#).unwrap();
+        assert_eq!((light.look(false), light.look(true)), (0, 0));
+        let black = Prefs { theme: 2, ..Prefs::default() };
+        assert_eq!((black.look(false), black.look(true)), (2, 2));
     }
 }

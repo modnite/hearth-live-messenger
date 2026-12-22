@@ -1,0 +1,111 @@
+// Options, "Sticker packs": your packs with their order, and the server's other packs to add.
+import { H, T } from "theme.slint";
+import { PillButton, PillKind, SearchPill, HearthSpinner } from "parts.slint";
+
+export struct PackRow { id: string, title: string, detail: string, picture: image, has-picture: bool }
+
+export global PackState {
+    in property <[PackRow]> mine;
+    in property <[PackRow]> more;
+    in property <bool> loading: false;
+    callback cover(string);          // this pack came into view without its picture
+    callback move(string, int);
+    callback remove(string);
+    callback add(string);
+    callback search(string);
+}
+
+component PackLine inherits Rectangle {
+    in property <PackRow> pack;
+    in property <bool> last;
+    in property <length> view-height;
+    property <bool> settled: false;
+    property <bool> bare: self.settled && !pack.has-picture && self.absolute-position.y > -self.height && self.absolute-position.y < root.view-height;
+    property <string> id: pack.id;
+    changed bare => { if (self.bare) { PackState.cover(pack.id); } }
+    changed id => { if (self.bare) { PackState.cover(pack.id); } }
+    // the rows get their places first
+    Timer { interval: 30ms; running: !root.settled; triggered => { root.settled = true; } }
+    height: 54px;
+    if !last: Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
+    HorizontalLayout {
+        Rectangle {
+            width: 40px;
+            if pack.has-picture: Image { width: 40px; height: 40px; source: pack.picture; image-fit: contain; }
+        }
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: pack.title; color: H.text; font-weight: 600; overflow: elide; }
+            Text { text: pack.detail; color: H.text-soft; font-size: T.small; overflow: elide; }
+        }
+        @children
+    }
+}
+
+component MoveWord inherits VerticalLayout {
+    in property <string> arrow;
+    in property <bool> enabled;
+    in property <string> label;
+    callback clicked();
+    alignment: center;
+    Rectangle {
+        width: 30px;
+        height: 28px;
+        border-radius: 5px;
+        background: !root.enabled ? transparent : ta.pressed ? T.glow-strong : ta.has-hover ? T.glow : transparent;
+        Text { text: root.arrow; font-size: 17px; font-weight: 700; color: root.enabled ? H.section : H.section.with-alpha(0.2); }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: root.label;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+component Heading inherits Rectangle {
+    in property <string> text;
+    height: 34px;
+    Text { x: 0; y: 10px; text: root.text; font-size: T.section; color: H.section; }
+}
+
+export component PacksCard inherits Rectangle {
+    in property <length> view-height;
+    background: H.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: H.card-line;
+    height: rows.preferred-height;
+    rows := VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        if PackState.mine.length > 0: Heading { text: "Your packs"; }
+        for p[i] in PackState.mine: PackLine {
+            pack: p;
+            view-height: root.view-height;
+            MoveWord { arrow: "\u{2191}"; label: "Move up"; enabled: i > 0; clicked => { PackState.move(p.id, -1); } }
+            MoveWord { arrow: "\u{2193}"; label: "Move down"; enabled: i < PackState.mine.length - 1; clicked => { PackState.move(p.id, 1); } }
+            VerticalLayout { padding-left: 8px; alignment: center; PillButton { text: "Remove"; clicked => { PackState.remove(p.id); } } }
+        }
+        if PackState.mine.length > 0: Rectangle { height: 4px; }
+        Heading { text: "Add packs"; }
+        VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 6px;
+            SearchPill { hint: "Search packs"; edited(t) => { PackState.search(t); } escape => { self.clear(); } }
+        }
+        if PackState.loading: Rectangle { height: 80px; HearthSpinner { } }
+        for p[i] in PackState.more: PackLine {
+            pack: p;
+            last: i == PackState.more.length - 1;
+            view-height: root.view-height;
+            VerticalLayout { padding-left: 8px; alignment: center; PillButton { text: "Add"; kind: PillKind.primary; clicked => { PackState.add(p.id); } } }
+        }
+    }
+}

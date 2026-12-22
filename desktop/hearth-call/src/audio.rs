@@ -6,7 +6,9 @@
 //! silence on some headsets, and a device picker that did nothing mid-call.
 //!
 //! Here every device is opened in its own native format (rate, channels, sample type) through
-//! cpal (WASAPI shared mode on Windows, ALSA/PulseAudio/PipeWire on Linux), and Hearth converts:
+//! cpal (WASAPI shared mode on Windows, ALSA on a Linux without a sound server), and Hearth
+//! converts. With a sound server (PulseAudio or PipeWire, so nearly every Linux) `pulse` talks
+//! to it directly in Hearth's own format and the server converts:
 //! - Speakers: every remote voice arrives from WebRTC as 48 kHz mono ([`RATE`]), is queued per
 //!   person (so a device clock that runs slightly fast or slow never changes pitch: the queue
 //!   absorbs it), mixed, resampled to the device rate and copied to all its channels.
@@ -37,6 +39,8 @@ use parking_lot::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::model::MediaDevice;
+#[cfg(target_os = "linux")]
+use crate::pulse::{self, Pulse};
 
 /// The rate Hearth works at internally (WebRTC/Opus native).
 pub const RATE: u32 = 48_000;
@@ -53,8 +57,9 @@ fn host() -> cpal::Host {
     cpal::default_host()
 }
 
-/// Linux ALSA lists every plugin and raw card (hw:, plughw:, dmix…); people want the sound
-/// server's devices. Windows (WASAPI) lists real endpoints only, so nothing is hidden there.
+/// Linux without a sound server: ALSA lists every plugin and raw card (hw:, plughw:, dmix…);
+/// people want one row per card. Windows (WASAPI) lists real endpoints only, so nothing is
+/// hidden there.
 fn wanted(name: &str) -> bool {
     if cfg!(target_os = "linux") {
         // "default" is already the picker's "System default" row
@@ -62,6 +67,21 @@ fn wanted(name: &str) -> bool {
     } else {
         true
     }
+}
+
+/// The card's readable name ("HDA Intel PCH") for ALSA's short id ("PCH").
+fn card_name(id: &str) -> String {
+    let cards = std::fs::read_to_string("/proc/asound/cards").unwrap_or_default();
+    card_name_in(&cards, id).unwrap_or_else(|| format!("Sound card {id}"))
+}
+
+/// Lines look like ` 0 [PCH            ]: HDA-Intel - HDA Intel PCH`.
+fn card_name_in(cards: &str, id: &str) -> Option<String> {
+    cards.lines().find_map(|l| {
+        let (short, rest) = l.split_once('[')?.1.split_once(']')?;
+        let name = rest.split_once(" - ")?.1.trim();
+        (short.trim() == id && !name.is_empty()).then(|| name.to_string())
+    })
 }
 
 fn list(devices: Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError>) -> Vec<MediaDevice> {
@@ -74,7 +94,7 @@ fn list(devices: Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError>)
                     let shown = match name.as_str() {
                         "pulse" => "PulseAudio".to_string(),
                         "pipewire" => "PipeWire".to_string(),
-                        n => n.strip_prefix("sysdefault:CARD=").map(|c| format!("Sound card {c}")).unwrap_or_else(|| n.to_string()),
+                        n => n.strip_prefix("sysdefault:CARD=").map(|c| card_name(c.split(',').next().unwrap_or(c))).unwrap_or_else(|| n.to_string()),
                     };
                     out.push(MediaDevice { id: name, name: shown });
                 }
@@ -84,11 +104,24 @@ fn list(devices: Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError>)
     out
 }
 
+#[cfg(target_os = "linux")]
+fn server_list(devices: Vec<pulse::Device>) -> Vec<MediaDevice> {
+    devices.into_iter().filter(|d| d.plugged).map(|d| MediaDevice { id: d.id, name: d.name }).collect()
+}
+
 pub fn microphones() -> Vec<MediaDevice> {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = Pulse::connect(|| {}) {
+        return server_list(p.microphones());
+    }
     list(host().input_devices())
 }
 
 pub fn speakers() -> Vec<MediaDevice> {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = Pulse::connect(|| {}) {
+        return server_list(p.speakers());
+    }
     list(host().output_devices())
 }
 
@@ -215,6 +248,9 @@ enum Cmd {
     Mic(Option<String>),
     Speaker(Option<String>),
     MicOn(bool),
+    /// The sound server says a device came or went, or that it is going away itself.
+    #[cfg(target_os = "linux")]
+    Devices,
     Stop,
 }
 
@@ -239,9 +275,18 @@ impl CallAudio {
         {
             let mixer = mixer.clone();
             let on_error = on_error.clone();
+            #[cfg(target_os = "linux")]
+            let again = cmd.clone();
             std::thread::Builder::new()
                 .name("call-audio".into())
-                .spawn(move || device_thread(rx, mic, speaker, mic_on, mixer, cap_tx, on_error))
+                .spawn(move || {
+                    // A sound server is asked first; ALSA through cpal is for systems without one.
+                    #[cfg(target_os = "linux")]
+                    if let Some(server) = Pulse::connect(changed(&again)) {
+                        return server_thread(rx, again, server, mic, speaker, mic_on, mixer, cap_tx, on_error);
+                    }
+                    device_thread(rx, mic, speaker, mic_on, mixer, cap_tx, on_error)
+                })
                 .expect("call-audio thread");
         }
         {
@@ -576,11 +621,207 @@ fn device_thread(
             Ok(Cmd::Speaker(id)) => out.pick(id),
             Ok(Cmd::Mic(id)) => input.pick(id),
             Ok(Cmd::MicOn(on)) => input.set_on(on),
+            // only a sound server sends this, and then `server_thread` runs instead
+            #[cfg(target_os = "linux")]
+            Ok(Cmd::Devices) => {}
             Ok(Cmd::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 out.check();
                 input.check();
             }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn changed(cmd: &mpsc::Sender<Cmd>) -> impl Fn() + Send + Sync + 'static {
+    let cmd = cmd.clone();
+    move || {
+        let _ = cmd.send(Cmd::Devices);
+    }
+}
+
+/// [`device_thread`] for a Linux sound server. The server itself moves a stream along when its
+/// device is unplugged or the system's default changes; this brings a stream back to the chosen
+/// device once that returns, and survives the server restarting.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn server_thread(
+    rx: mpsc::Receiver<Cmd>,
+    tx: mpsc::Sender<Cmd>,
+    mut server: Arc<Pulse>,
+    mut mic: Option<String>,
+    mut speaker: Option<String>,
+    mut mic_on: bool,
+    mixer: Arc<Mutex<Mixer>>,
+    cap_tx: mpsc::SyncSender<Vec<f32>>,
+    on_error: ErrorSink,
+) {
+    let play = |server: &Arc<Pulse>, id: &Option<String>, err: Option<&ErrorSink>| {
+        let mixer = mixer.clone();
+        report(server_play(server, id.as_deref(), "Call", "phone", 40, move |out| mixer.lock().mix_into(out)), err)
+    };
+    let record = |server: &Arc<Pulse>, id: &Option<String>, err: Option<&ErrorSink>| {
+        let tx = cap_tx.clone();
+        report(server_record(server, id.as_deref(), "Call", move |d| drop(tx.try_send(d.to_vec()))), err)
+    };
+    let mut out = play(&server, &speaker, Some(&on_error));
+    let mut input = if mic_on { record(&server, &mic, Some(&on_error)) } else { None };
+    let mut lost = false;
+    loop {
+        // Something that should be open is not: try again now and then, as the server may not say when it can.
+        let cmd = if lost || out.is_none() || (mic_on && input.is_none()) {
+            match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(c) => c,
+                Err(mpsc::RecvTimeoutError::Timeout) => Cmd::Devices,
+                Err(_) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(c) => c,
+                Err(_) => break,
+            }
+        };
+        match cmd {
+            Cmd::Speaker(id) => {
+                if id != speaker || out.is_none() {
+                    speaker = id;
+                    drop(out.take());
+                    if !lost {
+                        out = play(&server, &speaker, Some(&on_error));
+                    }
+                }
+            }
+            Cmd::Mic(id) => {
+                if id != mic || (mic_on && input.is_none()) {
+                    mic = id;
+                    drop(input.take());
+                    if mic_on && !lost {
+                        input = record(&server, &mic, Some(&on_error));
+                    }
+                }
+            }
+            Cmd::MicOn(on) => {
+                mic_on = on;
+                if on && input.is_none() && !lost {
+                    input = record(&server, &mic, Some(&on_error));
+                } else if !on {
+                    drop(input.take());
+                }
+            }
+            Cmd::Devices => {
+                if !server.alive() {
+                    if !lost {
+                        log::warn!("call: the sound server went away");
+                    }
+                    lost = true;
+                    drop(out.take());
+                    drop(input.take());
+                    match Pulse::connect(changed(&tx)) {
+                        Some(s) => server = s,
+                        None => continue,
+                    }
+                    log::info!("call: the sound server is back");
+                    lost = false;
+                }
+                // Give the server a moment to move the streams itself first.
+                std::thread::sleep(Duration::from_millis(100));
+                let (mics, speakers) = (server.microphones(), server.speakers());
+                if misplaced(&out, &speaker, &speakers) {
+                    drop(out.take());
+                    out = play(&server, &speaker, None);
+                }
+                if mic_on && mics.is_empty() {
+                    // The server would go on with a "monitor", sending the call its own sound.
+                    if input.take().is_some() {
+                        on_error("The microphone was disconnected.".into());
+                    }
+                } else if mic_on && misplaced(&input, &mic, &mics) {
+                    drop(input.take());
+                    input = record(&server, &mic, None);
+                }
+            }
+            Cmd::Stop => break,
+        }
+    }
+}
+
+/// Whether a stream must be opened (again): it is closed although there is a device for it, or
+/// the chosen device is there but it runs on another one.
+#[cfg(target_os = "linux")]
+fn misplaced(open: &Option<pulse::Stream>, chosen: &Option<String>, devices: &[pulse::Device]) -> bool {
+    if devices.is_empty() {
+        return false;
+    }
+    match open {
+        Some(s) if s.alive() => chosen.as_ref().is_some_and(|c| devices.iter().any(|d| d.id == *c) && s.device() != *c),
+        _ => true,
+    }
+}
+
+/// The chosen device if the server has it, otherwise the default. Also catches the names older
+/// versions saved ("pulse", "sysdefault:CARD=PCH").
+#[cfg(target_os = "linux")]
+fn on_server<'a>(id: Option<&'a str>, devices: &[pulse::Device], what: &str) -> Option<&'a str> {
+    let found = id.filter(|id| devices.iter().any(|d| d.id == *id));
+    if let (Some(id), None) = (id, found) {
+        log::warn!("{what} {id:?} is gone, using the default one");
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn server_play(server: &Arc<Pulse>, id: Option<&str>, title: &str, role: &str, latency_ms: u32, fill: impl FnMut(&mut [f32]) + Send + 'static) -> Result<pulse::Stream, String> {
+    let devices = server.speakers();
+    if devices.is_empty() {
+        return Err("No speakers were found.".into());
+    }
+    // shared, because a picked device that will not open is followed by a try on the default one
+    let fill = Arc::new(Mutex::new(fill));
+    let open = |device: Option<&str>| {
+        let fill = fill.clone();
+        server.play(device, title, role, latency_ms, move |out| (*fill.lock())(out))
+    };
+    let picked = on_server(id, &devices, "speaker");
+    let s = open(picked)
+        .or_else(|e| if picked.is_some() { open(None) } else { Err(e) })
+        .map_err(|e| format!("The speakers could not be opened ({e})."))?;
+    log::info!("{title} speakers: {:?} through the sound server", s.device());
+    Ok(s)
+}
+
+#[cfg(target_os = "linux")]
+fn server_record(server: &Arc<Pulse>, id: Option<&str>, title: &str, got: impl FnMut(&[f32]) + Send + 'static) -> Result<pulse::Stream, String> {
+    let devices = server.microphones();
+    if devices.is_empty() {
+        // Asking anyway would record a "monitor": what the speakers play.
+        return Err("No microphone was found.".into());
+    }
+    // "phone" lets the server switch a Bluetooth headset to the mode that has a microphone.
+    let got = Arc::new(Mutex::new(got));
+    let open = |device: Option<&str>| {
+        let got = got.clone();
+        server.record(device, title, "phone", move |d| (*got.lock())(d))
+    };
+    let picked = on_server(id, &devices, "microphone");
+    let s = open(picked)
+        .or_else(|e| if picked.is_some() { open(None) } else { Err(e) })
+        .map_err(|e| format!("The microphone could not be opened ({e})."))?;
+    log::info!("{title} microphone: {:?} through the sound server", s.device());
+    Ok(s)
+}
+
+/// Tells the person when something they asked for could not be opened; a later try on its own (None) stays quiet.
+#[cfg(target_os = "linux")]
+fn report(result: Result<pulse::Stream, String>, on_error: Option<&ErrorSink>) -> Option<pulse::Stream> {
+    match result {
+        Ok(s) => Some(s),
+        Err(e) => {
+            if let Some(on_error) = on_error {
+                log::warn!("{e}");
+                on_error(e);
+            }
+            None
         }
     }
 }
@@ -727,9 +968,68 @@ fn mic_thread(rx: mpsc::Receiver<Vec<f32>>, mixer: Arc<Mutex<Mixer>>, source: Na
     }
 }
 
+// ---------------------------------------------------------------------------- outside calls
+
+/// A microphone recorded for something other than a call (a voice note), through the same
+/// devices and the same route as calls. Dropping it closes the microphone.
+#[cfg(target_os = "linux")]
+pub struct MicRecording {
+    stop: mpsc::Sender<()>,
+}
+
+#[cfg(target_os = "linux")]
+impl MicRecording {
+    /// Hands over 48 kHz mono in small pieces.
+    pub fn start(mic: Option<String>, mut got: impl FnMut(&[f32]) + Send + 'static) -> Result<MicRecording, String> {
+        let (stop, stopped) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("microphone".into())
+            .spawn(move || {
+                let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(64);
+                // The one of the two that is open stays so until the end of this closure.
+                let opened = match Pulse::connect(|| {}) {
+                    Some(p) => server_record(&p, mic.as_deref(), "Voice note", move |d| drop(tx.try_send(d.to_vec()))).map(|s| (Some(s), None)),
+                    None => match Side::Mic.target(mic.as_deref()) {
+                        Some(d) => open_input(&d, &tx, Beat::default()).map(|s| (None, Some(s))),
+                        None => Err("No microphone was found.".into()),
+                    },
+                };
+                let _open = match opened {
+                    Ok(o) => o,
+                    Err(e) => return drop(ready_tx.send(Err(e))),
+                };
+                let _ = ready_tx.send(Ok(()));
+                while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                    if let Ok(d) = rx.recv_timeout(Duration::from_millis(20)) {
+                        got(&d);
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        ready_rx.recv_timeout(Duration::from_secs(8)).map_err(|_| "the microphone did not answer".to_string())??;
+        Ok(MicRecording { stop })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for MicRecording {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alsa_cards_have_readable_names() {
+        let cards = " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0xe1230000 irq 133\n 1 [Headset        ]: USB-Audio - Jabra Evolve 20\n";
+        assert_eq!(card_name_in(cards, "Headset").as_deref(), Some("Jabra Evolve 20"));
+        assert_eq!(card_name_in(cards, "PCH").as_deref(), Some("HDA Intel PCH"));
+        assert_eq!(card_name_in(cards, "Other"), None);
+    }
 
     #[test]
     fn a_stream_that_stops_is_noticed() {
@@ -808,5 +1108,116 @@ mod tests {
         assert!((f - 440.0).abs() < 3.0, "{f} Hz");
         // 2 s of output used ~2 s of input: no speed-up
         assert!((fed as f64 / RATE as f64 - 2.0).abs() < 0.01, "fed {fed}");
+    }
+
+    /// The whole route against a real sound server (PulseAudio or PipeWire): names, picking,
+    /// switching mid-call, unplugging, re-plugging and the server restarting. Run it alone on a
+    /// spare server: `HEARTH_RESTART="<how to restart it>" cargo test -p hearth-call -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a sound server, and changes its devices"]
+    #[cfg(target_os = "linux")]
+    fn sound_server() {
+        use std::process::{Command, Stdio};
+        let sh = |c: &str| String::from_utf8(Command::new("sh").args(["-c", c]).output().unwrap().stdout).unwrap().trim().to_string();
+        let sink = |n: &str, d: &str| sh(&format!(r#"pactl load-module module-null-sink sink_name={n} "sink_properties='device.description=\"{d}\"'""#));
+        // What a sink plays: (loudness, frequency, longest silence in ms) over a second and a half.
+        let heard = |n: &str| {
+            let out = Command::new("sh")
+                .args(["-c", &format!("timeout 1.8 parec -d {n}.monitor --raw --format=float32le --rate=48000 --channels=1 --latency-msec=20")])
+                .stderr(Stdio::null())
+                .output()
+                .unwrap()
+                .stdout;
+            let v: Vec<f32> = out.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            let v = &v[v.len().min(9_600)..];
+            let (mut gap, mut longest) = (0, 0);
+            for s in v {
+                gap = if s.abs() < 1e-4 { gap + 1 } else { 0 };
+                longest = longest.max(gap);
+            }
+            let loud = (v.iter().map(|s| s * s).sum::<f32>() / v.len().max(1) as f32).sqrt();
+            (loud, freq(v, RATE), longest / 48)
+        };
+        let plays = |n: &str| {
+            let (loud, f, gap) = heard(n);
+            println!("{n}: rms {loud:.3}, {f:.1} Hz, longest gap {gap} ms");
+            loud > 0.2 && (f - 440.0).abs() < 5.0 && gap < 5
+        };
+        let wait = || std::thread::sleep(Duration::from_millis(900));
+
+        sink("hearth_a", "Living room speakers");
+        let b = sink("hearth_b", "Jabra Evolve 20");
+        sh("pactl set-default-sink hearth_a; pactl load-module module-sine-source source_name=hearth_mic frequency=440");
+        let shown = speakers();
+        println!("speakers {shown:?}\nmicrophones {:?}", microphones());
+        assert!(shown.iter().any(|d| d.id == "hearth_b" && d.name == "Jabra Evolve 20"));
+        assert!(microphones().iter().all(|d| !d.id.contains("monitor")));
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // an id an older version saved
+        let call = CallAudio::start(rt.handle().clone(), Some("pulse".into()), Some("sysdefault:CARD=PCH".into()), true, Arc::new(|e| println!("error: {e}")));
+        call.mixer.lock().voices.insert("x".into(), Voice { identity: "x".into(), queue: VecDeque::new(), playing: false, added: std::time::Instant::now(), heard: false });
+        let mixer = Arc::downgrade(&call.mixer);
+        std::thread::spawn(move || {
+            let (start, mut n) = (std::time::Instant::now(), 0u64);
+            while let Some(m) = mixer.upgrade() {
+                // 10 ms at a time, in real time, as WebRTC delivers a voice
+                while n < start.elapsed().as_millis() as u64 * 48 {
+                    let q = (0..480).map(|i| ((n + i) as f64 * 440.0 * std::f64::consts::TAU / 48_000.0).sin() as f32 * 0.5);
+                    if let Some(v) = m.lock().voices.get_mut("x") {
+                        v.queue.extend(q);
+                        if v.queue.len() > MAX_QUEUE {
+                            let extra = v.queue.len() - PRIME;
+                            v.queue.drain(..extra);
+                        }
+                    }
+                    n += 480;
+                }
+                drop(m);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        wait();
+        assert!(plays("hearth_a"), "old saved id: the default");
+        println!("latency: {}", sh("pactl list sink-inputs | grep -i 'latency\\|media.role'"));
+        call.set_speaker(Some("hearth_b".into()));
+        wait();
+        assert!(plays("hearth_b") && heard("hearth_a").0 < 0.01, "switched mid-call");
+        sh(&format!("pactl unload-module {b}"));
+        wait();
+        assert!(plays("hearth_a"), "unplugged: moves to the default");
+        sink("hearth_b", "Jabra Evolve 20");
+        wait();
+        assert!(plays("hearth_b"), "plugged in again: back to the chosen one");
+        call.set_speaker(None);
+        wait();
+        assert!(plays("hearth_a"), "system default");
+        sh("pactl set-default-sink hearth_b");
+        wait();
+        assert!(plays("hearth_b"), "follows the system default");
+
+        // a microphone that hears what hearth_b plays
+        sh("pactl load-module module-remap-source master=hearth_b.monitor source_name=hearth_ear");
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        let mic = MicRecording::start(Some("hearth_ear".into()), move |d| g.lock().extend_from_slice(d)).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        drop(mic);
+        let v = got.lock().clone();
+        println!("microphone: {} samples in 1 s, {:.1} Hz", v.len(), freq(&v, RATE));
+        assert!((freq(&v[v.len() / 4..], RATE) - 440.0).abs() < 6.0 && (40_000..56_000).contains(&v.len()));
+
+        if let Ok(restart) = std::env::var("HEARTH_RESTART") {
+            sh(&restart);
+            sink("hearth_a", "Living room speakers");
+            sh("pactl set-default-sink hearth_a");
+            std::thread::sleep(Duration::from_secs(3));
+            assert!(plays("hearth_a"), "after the server restarted");
+        }
+        let t = std::time::Instant::now();
+        drop(call);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(sh("pactl list short sink-inputs").is_empty(), "closed at the end");
+        println!("closed within {} ms", t.elapsed().as_millis());
     }
 }

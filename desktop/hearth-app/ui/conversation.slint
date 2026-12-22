@@ -1,9 +1,12 @@
 // Windows B (1:1, 485 x 560) and C (group, with members): the conversation window.
 import { H, T } from "theme.slint";
+import { EncryptionCard } from "group.slint";
 import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, NudgeGlyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
-         PillTab, HearthChip, SectionTitle } from "parts.slint";
+         PillTab, HearthChip, SectionTitle, ScaleRepaint } from "parts.slint";
+
+import { LinkInfo, LinkCard, LinkWatch } from "link-card.slint";
 
 export struct Reaction { emoji: string, count: int, mine: bool }
 
@@ -60,6 +63,7 @@ export struct Msg {
     jump: bool,         // scroll this row into view (Show original, pinned Show, search hit)
     formatted: bool,    // the body has links, names or formatting: drawn from its blocks
     blocks: [MsgBlock],
+    link: LinkInfo,     // the card for its first link
 }
 
 export struct Member { id: string, name: string, status: string, letter: string, fill: color, picture: image, has-picture: bool, role: string }
@@ -128,13 +132,15 @@ component BlockView inherits VerticalLayout {
 component Bubble inherits Rectangle {
     in property <Msg> m;
     in property <length> max-w;
+    in property <length> view-height;
     callback menu(Point);
     callback tap(Point);
     callback open-reply();
     callback open-link(string);
+    callback link-near(string);
     property <length> pad-x: 13px;
     property <bool> has-meta: m.own || m.edited || m.pinned;
-    width: min(max-w, max(m.formatted ? fmt.preferred-width : body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width, meta.preferred-width + 10px) + 2 * pad-x);
+    width: min(max-w, max(m.formatted ? fmt.preferred-width : body.preferred-width, quote.preferred-width + 10px, fwd.preferred-width, meta.preferred-width + 10px, m.link.ready ? 260px : 0px) + 2 * pad-x);
     height: lay.preferred-height;
     border-width: m.highlight ? 2px : 1px;
     border-color: m.highlight ? H.accent : m.own ? H.out-line : H.in-line;
@@ -180,6 +186,7 @@ component Bubble inherits Rectangle {
             color: (m.own ? H.out-text : H.text).with-alpha(m.deleted ? 0.6 : 1);
             wrap: word-wrap;
         }
+        if m.link.ready: VerticalLayout { padding-top: 3px; LinkCard { l: m.link; own: m.own; width: min(260px, root.width - 2 * pad-x); } }
         // pin, "edited", and on my messages the time with ✓ sent / ✓✓ read (Android's bubble meta)
         meta := HorizontalLayout {
             visible: root.has-meta && !m.deleted;
@@ -204,6 +211,20 @@ component Bubble inherits Rectangle {
             }
         }
     }
+    if m.link.ready: TouchArea {
+        x: pad-x;
+        y: lay.y + body.y + body.height + 6px;
+        width: min(260px, root.width - 2 * pad-x);
+        height: max(0px, lay.y + meta.y - 3px - self.y);
+        mouse-cursor: pointer;
+        clicked => { root.open-link(m.link.url); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.menu({ x: self.x + self.mouse-x, y: self.y + self.mouse-y });
+            }
+        }
+    }
+    if m.link.url != "" && !m.link.ready: LinkWatch { url: m.link.url; view-height: root.view-height; asked(u) => { root.link-near(u); } }
     // above the touch area so links open; the rest of the bubble still picks the message
     fmt := VerticalLayout {
         x: lay.x + body.x;
@@ -334,8 +355,10 @@ component AttachmentView inherits Rectangle {
 component MessageView inherits VerticalLayout {
     in property <Msg> m;
     in property <length> list-width;
+    in property <length> view-height;
     callback menu(Point);
     callback open-link(string);
+    callback link-near(string);
     callback tap(Point);
     callback react(string);
     callback open-attachment(int);
@@ -372,6 +395,8 @@ component MessageView inherits VerticalLayout {
         Bubble {
             m: root.m;
             max-w: root.max-w;
+            view-height: root.view-height;
+            link-near(u) => { root.link-near(u); }
             menu(p) => { root.menu({ x: p.x + self.x, y: p.y }); }
             tap(p) => { root.tap({ x: p.x + self.x, y: p.y }); }
             open-link(u) => { root.open-link(u); }
@@ -444,6 +469,7 @@ component PinLine inherits Row {
 }
 
 export component ConversationWindow inherits Window {
+    ScaleRepaint { }
     in-out property <string> room-id;
     // the chat wallpaper (Android's): 0 the sky wash, 1 a wash of the accent, 2 your photo; doodles over 0 and 1; dimming over all
     in property <int> wall-kind: 0;
@@ -462,6 +488,9 @@ export component ConversationWindow inherits Window {
     in-out property <image> picture;
     in-out property <bool> has-picture;
     in-out property <bool> e2ee: false;
+    in property <int> gate: 0;                      // the card in place of the message box: 1 encryption not set up, 2 waiting to be let in
+    callback gate-check(bool);
+    changed gate => { if (gate > 0) { root.drawer = 0; } }
     in-out property <[Msg]> messages;
     in-out property <[Member]> members;
     in property <int> first-offline: -1;          // members are sorted: everyone online, then the offline ones from here
@@ -484,8 +513,13 @@ export component ConversationWindow inherits Window {
     in-out property <bool> editing: false;
     in-out property <bool> loading-older: false;
     in-out property <bool> blocked: false;
+    in-out property <bool> enter-sends: true;       // off: Enter adds a line, Ctrl+Enter sends
+    in-out property <[string]> quick-reactions: ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+    in-out property <bool> muted: false;
+    in-out property <string> notify-level: "all";   // all, mentions or none
     property <bool> search-open: false;
     property <bool> peer-menu-open: false;
+    property <string> peer-menu-page;   // "" the menu itself, or the choices it opens: "mute", "notify"
     in-out property <int> drawer: 0;   // 0 closed, 1 emoji, 2 stickers, 3 GIFs, 4 attach
     property <length> drag-dy: 0;
     in-out property <string> sticker-shelf;
@@ -504,6 +538,10 @@ export component ConversationWindow inherits Window {
     in-out property <string> rec-time: "0:00";
     in-out property <[float]> rec-levels;
     in-out property <int> menu-index: -1;
+    in property <string> menu-sticker;       // the menu's favourites entry, when the message has a sticker
+    callback menu-opened(int);
+    changed menu-index => { if (self.menu-index >= 0) { self.menu-opened(self.menu-index); } }
+    callback link-near(string);              // a message with this link, still without its card, is in view
     in-out property <Point> menu-at;
     in-out property <length> menu-top: -1px;   // top of the tapped message; -1 for a right-click menu
     // picked messages (a click picks one, more clicks pick more), as on Android
@@ -571,6 +609,10 @@ export component ConversationWindow inherits Window {
     callback pin-show(string);
     callback pin-forget(string);
     callback pins-clear();
+    // the window's scale changed: another monitor, or on Wayland the real scale arriving once the window is up
+    callback scale-changed();
+    property <length> device-px: 1phx;
+    changed device-px => { root.scale-changed(); }
 
     title: (is-group ? peer-name : peer-name) + " - Conversation";
     preferred-width: is-group ? 560px : 485px;
@@ -623,7 +665,7 @@ export component ConversationWindow inherits Window {
                 VerticalLayout { alignment: center; BarWord { text: "Search"; on: root.search-open; clicked => { root.search-open = !root.search-open; if (!root.search-open) { root.search(""); } } } }
                 if root.is-group: VerticalLayout { alignment: center; BarWord { text: "Invite"; clicked => { root.invite(); } } }
                 Rectangle { horizontal-stretch: 1; }
-                VerticalLayout { alignment: center; BarWord { text: "»"; clicked => { root.peer-menu-open = true; } } }
+                VerticalLayout { alignment: center; BarWord { text: "»"; clicked => { root.peer-action("opened"); root.peer-menu-page = ""; root.peer-menu-open = true; } } }
             }
         }
         // Sky band: the peer's large framed tile, name (status), personal message, lock line.
@@ -759,15 +801,22 @@ export component ConversationWindow inherits Window {
                 background: root.wall-kind == 1 ? root.wall-accent : T.wall-wash;
                 horizontal-stretch: 1;
                 clip: true;
-                if root.wall-show-doodles && root.wall-kind != 2: Image {
+                // The tile is drawn at the screen's own scale, so it is laid out in screen pixels (Slint's image tiling would
+                // blow it up by the scale once more).
+                if root.wall-show-doodles && root.wall-kind != 2: Rectangle {
+                    property <length> tile-w: max(1, root.wall-doodles.width) * 1phx;
+                    property <length> tile-h: max(1, root.wall-doodles.height) * 1phx;
+                    property <int> across: max(1, ceil(self.width / self.tile-w));
                     x: 0; y: 0;
                     width: parent.width;
                     height: parent.height;
-                    source: root.wall-doodles;
-                    horizontal-tiling: repeat;
-                    vertical-tiling: repeat;
-                    horizontal-alignment: left;
-                    vertical-alignment: top;
+                    for i in self.across * max(1, ceil(self.height / self.tile-h)): Image {
+                        x: mod(i, parent.across) * parent.tile-w;
+                        y: floor(i / parent.across) * parent.tile-h;
+                        width: parent.tile-w;
+                        height: parent.tile-h;
+                        source: root.wall-doodles;
+                    }
                 }
                 if root.wall-kind == 2: Image {
                     x: 0; y: 0;
@@ -843,6 +892,17 @@ export component ConversationWindow inherits Window {
                                         transcript.viewport-y = -max(0px, min(self.y - 60px, tl.preferred-height - transcript.visible-height));
                                     }
                                 }
+                                // a link card that comes late above what is on screen must not push it down
+                                property <length> was: 0;
+                                init => { self.was = self.height; }
+                                changed height => {
+                                    if (m.link.late && !transcript.follow && self.was > 0 && self.y + self.was < 24px - transcript.viewport-y) {
+                                        transcript.viewport-y -= self.height - self.was;
+                                    }
+                                    self.was = self.height;
+                                }
+                                view-height: root.height;
+                                link-near(u) => { root.link-near(u); }
                                 list-width: transcript.width - 24px;
                                 open-link(u) => { root.open-link(u); }
                                 menu(p) => {
@@ -914,7 +974,7 @@ export component ConversationWindow inherits Window {
                 padding-left: 10px;
                 padding-right: 10px;
                 padding-top: 8px;
-                padding-bottom: 10px;
+                padding-bottom: root.gate > 0 && !root.blocked ? 3px : 10px;
                 spacing: 7px;
                 if root.reply-line != "": HorizontalLayout {
                     spacing: 7px;
@@ -923,7 +983,7 @@ export component ConversationWindow inherits Window {
                     IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.cancel-reply(); } }
                 }
                 // the @ list: the group's people that fit what was typed after @ (Ember's ComposerExtras)
-                if root.mention-options.length > 0 && !root.blocked: Rectangle {
+                if root.mention-options.length > 0 && !root.blocked && root.gate == 0: Rectangle {
                     height: min(220px, root.mention-options.length * 44px + 8px);
                     border-radius: 12px;
                     background: H.surface;
@@ -955,6 +1015,7 @@ export component ConversationWindow inherits Window {
                         }
                     }
                 }
+                if root.gate > 0 && !root.blocked: EncryptionCard { waiting: root.gate == 2; check(create) => { root.gate-check(create); } }
                 if root.blocked: Text { text: "You blocked this contact."; color: H.text-soft; horizontal-alignment: center; }
                 Rectangle {
                     property <bool> typed: composer.text != "";
@@ -963,8 +1024,8 @@ export component ConversationWindow inherits Window {
                     property <bool> nudge-shown: !typed && !root.recording;
                     property <bool> nudge-resting: false;
                     nudge-rest := Timer { interval: 3s; running: parent.nudge-resting; triggered => { parent.nudge-resting = false; } }
-                    visible: !root.blocked;
-                    height: root.blocked ? 0 : max(54px, min(160px, composer.preferred-height + 22px));
+                    visible: !root.blocked && root.gate == 0;
+                    height: root.blocked || root.gate > 0 ? 0 : max(54px, min(160px, composer.preferred-height + 22px));
                     border-top-left-radius: 27px;
                     border-top-right-radius: 27px;
                     border-bottom-right-radius: 27px;
@@ -1045,7 +1106,7 @@ export component ConversationWindow inherits Window {
                                     if (e.text == Key.Escape) { root.mention-options = []; return accept; }
                                 }
                                 if (e.text == "v" && e.modifiers.control && !e.modifiers.alt) { box.paste(); return accept; }
-                                if (e.text == Key.Return && !e.modifiers.shift) {
+                                if (e.text == Key.Return && (root.enter-sends ? !e.modifiers.shift : e.modifiers.control)) {
                                     if (self.text != "") { root.send(self.text); }
                                     return accept;
                                 }
@@ -1356,7 +1417,7 @@ export component ConversationWindow inherits Window {
         HorizontalLayout {
             padding: 4px;
             spacing: 2px;
-            for e in ["👍", "❤️", "😂", "😮", "😢", "🙏"]: Rectangle {
+            for e in root.quick-reactions: Rectangle {
                 width: 28px;
                 height: 28px;
                 border-radius: 14px;
@@ -1383,20 +1444,45 @@ export component ConversationWindow inherits Window {
         MenuItem { text: "Forward"; clicked => { root.message-action(root.menu-index, "forward"); root.menu-index = -1; } }
         MenuItem { text: m.pinned ? "Unpin" : "Pin"; clicked => { root.message-action(root.menu-index, "pin"); root.menu-index = -1; } }
         if m.attachments.length > 0: MenuItem { text: "Save as"; clicked => { root.message-action(root.menu-index, "save"); root.menu-index = -1; } }
+        if root.menu-sticker != "": MenuItem { text: root.menu-sticker; clicked => { root.message-action(root.menu-index, "favourite"); root.menu-index = -1; } }
         if m.reply != "": MenuItem { text: "Show original"; clicked => { root.message-action(root.menu-index, "original"); root.menu-index = -1; } }
         MenuItem { text: "Message info"; clicked => { root.message-action(root.menu-index, "info"); root.menu-index = -1; } }
         if m.own && m.body != "" && !m.deleted: MenuItem { text: "Edit"; clicked => { root.message-action(root.menu-index, "edit"); root.menu-index = -1; composer.focus(); } }
         if m.own: MenuLine { }
         if m.own: MenuItem { text: "Delete"; danger: true; clicked => { root.message-action(root.menu-index, "delete"); root.menu-index = -1; } }
     }
-    if root.peer-menu-open: MenuCard {
+    if root.peer-menu-open && root.peer-menu-page == "mute": MenuCard {
+        x: root.width - self.width - 6px;
+        y: 30px;
+        width: 200px;
+        MenuItem { text: "1 hour"; clicked => { root.peer-menu-open = false; root.peer-action("mute:hour"); } }
+        MenuItem { text: "8 hours"; clicked => { root.peer-menu-open = false; root.peer-action("mute:8-hours"); } }
+        MenuItem { text: "1 week"; clicked => { root.peer-menu-open = false; root.peer-action("mute:week"); } }
+        MenuItem { text: "Until I turn it off"; clicked => { root.peer-menu-open = false; root.peer-action("mute:ever"); } }
+    }
+    if root.peer-menu-open && root.peer-menu-page == "notify": MenuCard {
+        x: root.width - self.width - 6px;
+        y: 30px;
+        width: 220px;
+        MenuItem { text: "Every message"; checked: root.notify-level == "all"; clicked => { root.peer-menu-open = false; root.peer-action("notify:all"); } }
+        MenuItem { text: "Only when someone names me"; checked: root.notify-level == "mentions"; clicked => { root.peer-menu-open = false; root.peer-action("notify:mentions"); } }
+        MenuItem { text: "Nothing at all"; checked: root.notify-level == "none"; clicked => { root.peer-menu-open = false; root.peer-action("notify:none"); } }
+    }
+    if root.peer-menu-open && root.peer-menu-page == "": MenuCard {
         x: root.width - self.width - 6px;
         y: 30px;
         width: 200px;
         if !root.is-group: MenuItem { text: "View profile"; clicked => { root.peer-menu-open = false; root.peer-action("profile"); } }
         if root.is-group: MenuItem { text: "Group settings"; clicked => { root.peer-menu-open = false; root.peer-action("settings"); } }
         MenuItem { text: "Shared media"; clicked => { root.peer-menu-open = false; root.shared(); } }
-        MenuItem { text: "Mute notifications"; clicked => { root.peer-menu-open = false; root.peer-action("mute"); } }
+        MenuItem {
+            text: root.muted ? "Unmute" : "Mute this chat";
+            clicked => {
+                if (root.muted) { root.peer-menu-open = false; root.peer-action("mute:off"); }
+                else { root.peer-menu-page = "mute"; }
+            }
+        }
+        MenuItem { text: "Notify me"; clicked => { root.peer-menu-page = "notify"; } }
         MenuItem { text: "Clear history on this device"; clicked => { root.peer-menu-open = false; root.peer-action("clear"); } }
         MenuLine { }
         if root.is-group: MenuItem { text: "Leave group"; danger: true; clicked => { root.peer-menu-open = false; root.peer-action("leave"); } }

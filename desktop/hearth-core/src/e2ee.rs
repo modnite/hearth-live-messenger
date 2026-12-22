@@ -122,6 +122,10 @@ pub trait E2eeKeyStore: Send + Sync {
     fn device_id(&self) -> String;
     fn secret(&self) -> Option<String>;
     fn set_secret(&self, secret: Option<&str>);
+    /// There is a saved key that cannot be read right now, so `secret` being `None` does not mean "make one".
+    fn locked(&self) -> bool {
+        false
+    }
 }
 
 /// A key store held in memory only (tests, or a session that must not touch the disk).
@@ -264,6 +268,9 @@ impl<A: E2eeApi> E2ee<A> {
         if let Some(saved) = self.store.secret().filter(|s| !s.is_empty()) {
             return unb64(&saved);
         }
+        if self.store.locked() {
+            return Err(Error::Crypto("Your keyring is locked, so encrypted messages can't be opened.".into()));
+        }
         let fresh = random_bytes(32);
         self.store.set_secret(Some(&b64(&fresh)));
         Ok(fresh)
@@ -389,6 +396,12 @@ impl<A: E2eeApi> E2ee<A> {
             let _ = self.changed.send(());
         }
         Ok(())
+    }
+
+    /// Lets in the devices that came since the last look, when this one has the key. The same devices as [`E2ee::init`] lets in.
+    pub async fn let_others_in(&self) {
+        let _gate = self.init_gate.lock().await;
+        self.approve_others().await;
     }
 
     /// Hand the key to any of this person's other devices that does not have it yet (a new device being let in).
@@ -670,6 +683,21 @@ mod tests {
         assert_eq!(desktop.decrypt_text("room1", &sealed).as_deref(), Some("see you at nine"));
         assert_eq!(phone.latest_key_id(), desktop.latest_key_id());
         assert_eq!(phone.media_key("room1"), desktop.media_key("room1"));
+    }
+
+    #[tokio::test]
+    async fn a_device_that_stays_on_lets_a_later_one_in() {
+        let server = Arc::new(FakeServer::default());
+        let phone = device(&server, "phone");
+        phone.init(true).await.unwrap();
+        let desktop = device(&server, "desktop");
+        desktop.init(false).await.unwrap();
+        desktop.let_others_in().await; // has no key itself: nothing to hand out
+        desktop.init(false).await.unwrap();
+        assert_eq!(desktop.status(), E2eeStatus::Waiting);
+        phone.let_others_in().await;
+        desktop.init(false).await.unwrap();
+        assert_eq!(desktop.status(), E2eeStatus::Ready);
     }
 
     #[tokio::test]
