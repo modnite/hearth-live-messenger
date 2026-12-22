@@ -1434,12 +1434,20 @@ impl App {
             }
             (RowRef::Contact(_), "rename") => {}
             (RowRef::Chat(id), "mute") => {
-                let muted = session.room(&id).map(|r| r.is_muted(chrono::Utc::now().timestamp_millis())).unwrap_or(false);
+                let room = session.room(&id).unwrap_or_default();
+                let (muted, silent) = (room.is_muted(chrono::Utc::now().timestamp_millis()), room.effective_notify_level() == "none");
                 tokio::spawn(async move {
-                    // 0 = muted for ever, as Android's Mute does
-                    let _ = session.api().set_room_muted(&id, if muted { None } else { Some(0) }).await;
-                    let _ = session.refresh_rooms().await;
-                    ui(|app| app.schedule_rebuild());
+                    let api = session.api().clone();
+                    // the bell (and "Unmute") also stands for a chat set to "Nothing at all"
+                    let r = if silent {
+                        match api.set_room_notify_level(&id, "all").await {
+                            Ok(_) if muted => api.set_room_muted(&id, None).await,
+                            r => r,
+                        }
+                    } else {
+                        api.set_room_muted(&id, if muted { None } else { Some(hearth_core::models::MUTED_FOREVER) }).await
+                    };
+                    crate::convo::room_changed(session, id, r.err()).await;
                 });
             }
             (RowRef::Chat(id), "archive") => {

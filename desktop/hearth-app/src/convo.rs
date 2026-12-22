@@ -437,6 +437,7 @@ impl Conv {
         self.win.set_is_group(group);
         self.win.set_e2ee(room.encrypted);
         self.win.set_notify_level(room.effective_notify_level().into());
+        self.win.set_muted(room.is_muted(chrono::Utc::now().timestamp_millis()));
         let title = room.title(&me);
         self.win.set_peer_name(title.clone().into());
         if group {
@@ -1526,12 +1527,15 @@ impl Conv {
                     }
                 }
             }
-            "mute" => {
+            // a mute may have run out since the menu was last open
+            "opened" => self.refresh_header(app),
+            "mute:off" | "mute:hour" | "mute:8-hours" | "mute:week" | "mute:ever" => {
                 if let Some(s) = app.session() {
                     let room = self.room_id.clone();
-                    let muted = self.room(app).map(|r| r.is_muted(chrono::Utc::now().timestamp_millis())).unwrap_or(false);
+                    let until = mute_until(&action["mute:".len()..], chrono::Utc::now().timestamp_millis());
                     tokio::spawn(async move {
-                        let _ = s.api().set_room_muted(&room, if muted { None } else { Some(i64::MAX / 2) }).await;
+                        let r = s.api().set_room_muted(&room, until).await;
+                        room_changed(s, room, r.err()).await;
                     });
                 }
             }
@@ -1688,6 +1692,18 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
             _ => crate::voice::player().failed(&key),
         }
     });
+}
+
+/// The end of a mute for one of the menu's choices, in the server's words (None: not muted).
+fn mute_until(choice: &str, now_ms: i64) -> Option<i64> {
+    const HOUR: i64 = 60 * 60_000;
+    match choice {
+        "hour" => Some(now_ms + HOUR),
+        "8-hours" => Some(now_ms + 8 * HOUR),
+        "week" => Some(now_ms + 7 * 24 * HOUR),
+        "ever" => Some(hearth_core::models::MUTED_FOREVER),
+        _ => None,
+    }
 }
 
 /// After changing how a chat reaches me: show the room as the server now has it, or say why it did not work.
@@ -1891,6 +1907,15 @@ fn rich(spans: &[hearth_core::format::Span], heading: bool, people: &[crate::men
 
 #[cfg(test)]
 mod link_tests {
+    #[test]
+    fn a_mute_ends_when_its_choice_says() {
+        assert_eq!(mute_until("hour", 10), Some(3_600_010));
+        assert_eq!(mute_until("8-hours", 0), Some(28_800_000));
+        assert_eq!(mute_until("week", 0), Some(604_800_000));
+        assert_eq!(mute_until("ever", 10), Some(-1));
+        assert_eq!(mute_until("off", 10), None);
+    }
+
     #[test]
     fn finds_links() {
         let t = "see https://example.com/a?b=1, and (www.test.org) not-a-link.com";
