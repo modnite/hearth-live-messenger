@@ -578,7 +578,10 @@ impl CallCtl {
 
 /// The Call button: join the call going on in this chat, or start one.
 pub fn start(app: &Rc<App>, room_id: &str) {
-    if let Some(c) = app.call.borrow().clone() {
+    // Not `if let ... = app.call.borrow().clone()`: that keeps the borrow for the whole block, and leaving the
+    // other call clears app.call, which then panicked and closed Hearth.
+    let current = app.call.borrow().clone();
+    if let Some(c) = current {
         if c.room_id == room_id {
             crate::front::raise(c.win.window());
             return;
@@ -609,7 +612,8 @@ pub fn join(app: &Rc<App>, room_id: &str, _answering: bool) {
 }
 
 pub fn incoming(app: &Rc<App>, room_id: &str, from: &str) {
-    if let Some(c) = app.call.borrow().clone() {
+    let current = app.call.borrow().clone();
+    if let Some(c) = current {
         if c.room_id == room_id {
             return;
         }
