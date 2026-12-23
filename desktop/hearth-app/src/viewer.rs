@@ -466,14 +466,16 @@ fn wire(v: &Rc<Viewer>) {
         p.send(Cmd::Size(s.width, s.height));
     });
     on!(on_doc_moved, |v, w, h, y| v.doc_moved(w, h, y));
-    on!(on_step, |v, by| {
-        let to = v.win.get_current() + by;
-        ui(move |app| {
-            if let Some(v) = current().filter(|_| to >= 0) {
+    on!(on_step, |_v, by| ui(move |app| {
+        if let Some(v) = current() {
+            // counted from what is shown by now, so quick turns of the wheel all count; it stops at either end
+            let now = v.win.get_current();
+            let to = (now + by).clamp(0, (v.line().len() as i32 - 1).max(0));
+            if to != now {
                 v.go(app, to as usize)
             }
-        })
-    });
+        }
+    }));
     v.win.on_pick(|to| {
         ui(move |app| {
             if let Some(v) = current() {

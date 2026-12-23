@@ -438,11 +438,39 @@ internal fun ViewerNote(text: String, action: String, onAction: () -> Unit) {
 private fun Strip(pages: List<RoomMediaItem>, current: Int, roomId: String, onPick: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
         val state = rememberLazyListState(current)
+        val at by rememberUpdatedState(current)
+        val last by rememberUpdatedState(pages.lastIndex)
+        val pick by rememberUpdatedState(onPick)
         LaunchedEffect(current, pages.size) {
             if (kotlin.math.abs(state.firstVisibleItemIndex - current) > 20) state.scrollToItem(current) else state.animateScrollToItem(current)
         }
         LazyRow(
-            state = state, modifier = Modifier.fillMaxWidth().height(StripBar),
+            state = state,
+            // A mouse wheel moves through them, one for each notch; a touchpad's small moves add up to one. The desktop viewer does the same.
+            modifier = Modifier.fillMaxWidth().height(StripBar).pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var turned = 0f
+                    var to = 0
+                    var asked = 0L
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        if (e.type != PointerEventType.Scroll) continue
+                        val c = e.changes.first()
+                        val by = if (kotlin.math.abs(c.scrollDelta.y) >= kotlin.math.abs(c.scrollDelta.x)) c.scrollDelta.y else c.scrollDelta.x
+                        c.consume()
+                        if (by * turned < 0) turned = 0f
+                        turned += by
+                        val steps = turned.toInt()
+                        if (steps == 0) continue
+                        turned = 0f
+                        // The pager is a moment behind quick turns: those count on from the one last asked for.
+                        val from = if (c.uptimeMillis - asked < 300) to else at
+                        to = (from + steps).coerceIn(0, last)
+                        asked = c.uptimeMillis
+                        if (to != from) pick(to)
+                    }
+                }
+            },
             contentPadding = PaddingValues(horizontal = ((maxWidth - 46.dp) / 2).coerceAtLeast(0.dp)),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
         ) {

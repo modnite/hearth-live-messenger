@@ -312,22 +312,34 @@ export component ViewerWindow inherits Window {
             background: #00000080;
             clip: true;
             opacity: root.over ? 1 : 0;
-            for c in root.strip: Rectangle {
-                x: parent.width / 2 - 23px + (c.item - root.current) * 50px;
-                y: 12px;
-                width: 46px;
-                height: 46px;
-                border-radius: 7px;
-                border-width: c.item == root.current ? 2px : 0px;
-                border-color: white;
-                MediaCell {
-                    x: c.item == root.current ? 3px : 0px;
-                    y: self.x;
-                    width: parent.width - 2 * self.x;
-                    height: self.width;
-                    opacity: c.item == root.current ? 1 : 0.6;
-                    c: { item: c.item, picture: c.picture, has: c.has, failed: c.failed, sealed: c.sealed, video: false, length: "" };
-                    clicked => { root.pick(c.item); keys.focus(); }
+            // The wheel moves through them, one for each notch; a touchpad's small moves add up to one.
+            TouchArea {
+                property <length> turned;
+                scroll-event(e) => {
+                    let by = abs(e.delta-y) >= abs(e.delta-x) ? e.delta-y : e.delta-x;
+                    if ((by > 0 && self.turned < 0) || (by < 0 && self.turned > 0)) { self.turned = 0; }
+                    self.turned += by;
+                    let steps = self.turned > 0 ? floor(self.turned / 50px) : ceil(self.turned / 50px);
+                    if (steps != 0) { self.turned = 0; root.step(-steps); }
+                    return accept;
+                }
+                for c in root.strip: Rectangle {
+                    x: parent.width / 2 - 23px + (c.item - root.current) * 50px;
+                    y: 12px;
+                    width: 46px;
+                    height: 46px;
+                    border-radius: 7px;
+                    border-width: c.item == root.current ? 2px : 0px;
+                    border-color: white;
+                    MediaCell {
+                        x: c.item == root.current ? 3px : 0px;
+                        y: self.x;
+                        width: parent.width - 2 * self.x;
+                        height: self.width;
+                        opacity: c.item == root.current ? 1 : 0.6;
+                        c: { item: c.item, picture: c.picture, has: c.has, failed: c.failed, sealed: c.sealed, video: false, length: "" };
+                        clicked => { root.pick(c.item); keys.focus(); }
+                    }
                 }
             }
         }
