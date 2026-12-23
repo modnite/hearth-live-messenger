@@ -3,6 +3,13 @@
 import { H, T } from "theme.slint";
 import { G, Glyph, FramedTile, HearthSpinner, HearthSwitch, ScaleRepaint } from "parts.slint";
 
+// a screen or window that can be shared
+export struct ShareItem {
+    name: string,
+    picture: image,
+    has-picture: bool,
+}
+
 export struct CallTile {
     id: string,
     name: string,
@@ -161,6 +168,14 @@ export component CallWindow inherits Window {
     in-out property <int> quality-index: 1;
     in-out property <string> quality-label: "Everyday";
     callback toggle-screen();
+    // the picker for what to share (not on Wayland, where the desktop has its own)
+    in-out property <bool> share-open: false;
+    in-out property <bool> share-windows: false;        // the Windows tab
+    in-out property <[ShareItem]> screens;
+    in-out property <[ShareItem]> windows;
+    callback share(bool, int);                          // a window, index
+    callback share-closed();
+    changed share-open => { if (!root.share-open) { root.share-closed(); } }
     callback pick-quality(int);
     in-out property <[string]> mics;
     in-out property <[string]> speakers;
@@ -202,6 +217,7 @@ export component CallWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if (e.text == Key.Escape && root.share-open) { root.share-open = false; return accept; }
             if (e.text == Key.Escape && root.settings-open) { root.settings-open = false; return accept; }
             if (e.text == Key.Escape && root.full) { root.toggle-full(); return accept; }
             if (e.text == "m" && e.modifiers.control) { root.toggle-mic(); return accept; }
@@ -327,9 +343,9 @@ export component CallWindow inherits Window {
             spacing: 8px;
             DockButton { glyph: root.camera-on ? G.camera : G.camera-off; on: root.camera-on; enabled: !root.camera-busy; clicked => { root.toggle-camera(); } }
             DockButton { glyph: root.mic-on ? G.mic : G.mic-off; on: root.mic-on; clicked => { root.toggle-mic(); } }
-            DockButton { glyph: G.share; on: root.sharing; enabled: root.connected || root.sharing; clicked => { root.toggle-screen(); } }
-            DockButton { glyph: G.group; on: root.people-open; clicked => { root.people-open = !root.people-open; root.settings-open = false; } }
-            DockButton { glyph: G.tune; on: root.settings-open; clicked => { root.settings-open = !root.settings-open; root.list-open = ""; root.people-open = false; } }
+            DockButton { glyph: G.share; on: root.sharing || root.share-open; enabled: root.connected || root.sharing; clicked => { root.people-open = false; root.settings-open = false; root.toggle-screen(); } }
+            DockButton { glyph: G.group; on: root.people-open; clicked => { root.people-open = !root.people-open; root.settings-open = false; root.share-open = false; } }
+            DockButton { glyph: G.tune; on: root.settings-open; clicked => { root.settings-open = !root.settings-open; root.list-open = ""; root.people-open = false; root.share-open = false; } }
             Rectangle { width: 1px; background: #2f4150; }
             Rectangle {
                 width: 118px;
@@ -348,8 +364,8 @@ export component CallWindow inherits Window {
     }
 
     // people panel
-    if root.people-open || root.settings-open || root.person-menu >= 0: TouchArea {
-        clicked => { root.people-open = false; root.settings-open = false; root.person-menu = -1; }
+    if root.people-open || root.settings-open || root.share-open || root.person-menu >= 0: TouchArea {
+        clicked => { root.people-open = false; root.share-open = false; root.settings-open = false; root.person-menu = -1; }
     }
     if root.people-open: Rectangle {
         x: (root.width - self.width) / 2;
@@ -408,6 +424,63 @@ export component CallWindow inherits Window {
                 background: s2.has-hover ? #ffffff14 : transparent;
                 Text { x: 10px; text: root.tiles[root.person-menu].muted-for-me ? "Unmute for me" : "Mute for me"; color: T.call-text; vertical-alignment: center; height: parent.height; }
                 s2 := TouchArea { clicked => { root.mute-for-me(root.person-menu); root.person-menu = -1; } }
+            }
+        }
+    }
+
+    // what to share
+    if root.share-open: Rectangle {
+        property <[ShareItem]> items: root.share-windows ? root.windows : root.screens;
+        property <length> item-width: (self.width - 28px - 24px) / 3;
+        property <length> item-height: self.item-width * 9 / 16 + 26px;
+        property <length> grid-height: max(1, ceil(self.items.length / 3)) * (self.item-height + 10px) - 10px;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 92px;
+        width: min(560px, root.width - 32px);
+        // many windows, or a small call window: it scrolls
+        height: min(root.height - 104px, min(3 * (self.item-height + 10px) - 10px, self.grid-height) + 62px);
+        border-radius: 12px;
+        background: #16242f;
+        border-width: 1px;
+        border-color: #2f4150;
+        clip: true;
+        TouchArea { }
+        HorizontalLayout {
+            y: 12px;
+            height: 26px;
+            alignment: center;
+            spacing: 2px;
+            Choice { text: "Screens"; on: !root.share-windows; clicked => { root.share-windows = false; } }
+            Choice { text: "Windows"; on: root.share-windows; clicked => { root.share-windows = true; } }
+        }
+        Flickable {
+            y: 48px;
+            height: parent.height - 48px;
+            viewport-width: self.width;
+            viewport-height: max(self.height, parent.grid-height + 14px);
+            for s[i] in items: Rectangle {
+                x: 14px + mod(i, 3) * (item-width + 12px);
+                y: floor(i / 3) * (item-height + 10px);
+                width: item-width;
+                height: item-height;
+                Rectangle {
+                    y: 0;
+                    height: parent.width * 9 / 16;
+                    border-radius: 7px;
+                    background: #0b1620;
+                    clip: true;
+                    if s.has-picture: Image { width: 100%; height: 100%; source: s.picture; image-fit: contain; }
+                    if !s.has-picture: Glyph { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; data: G.share; size: 24px; colour: #3a4d5d; }
+                }
+                Rectangle {
+                    y: 0;
+                    height: parent.width * 9 / 16;
+                    border-radius: 7px;
+                    border-width: sta.has-hover ? 2px : 1px;
+                    border-color: sta.has-hover ? #4aa8dc : #2f4150;
+                }
+                Text { y: parent.height - 20px; width: parent.width; height: 20px; text: s.name; color: sta.has-hover ? #d6eefa : T.call-text; font-size: T.body; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                sta := TouchArea { mouse-cursor: pointer; clicked => { root.share(root.share-windows, i); } }
             }
         }
     }

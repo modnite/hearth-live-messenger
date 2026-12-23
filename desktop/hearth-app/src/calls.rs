@@ -3,11 +3,13 @@
 use crate::app::{friendly, ui, App};
 use crate::pictures::{letter, name_colour};
 use crate::*;
-use hearth_call::{CallEngine, CallEvent, CallParticipant, Connection};
+use hearth_call::{CallEngine, CallEvent, CallParticipant, Connection, ShareKind, SharePick};
 use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub struct CallCtl {
@@ -32,6 +34,10 @@ pub struct CallCtl {
     failures: Cell<u32>,
     /// The layout from before a shared screen took the large place, put back when the sharing ends.
     before_share: RefCell<Option<(bool, String)>>,
+    /// The screens and windows the share picker shows, screens first.
+    choices: RefCell<Vec<SharePick>>,
+    /// Set once the share picker is closed: its thread stops taking small pictures.
+    choosing: RefCell<Arc<AtomicBool>>,
 }
 
 impl CallCtl {
@@ -85,6 +91,8 @@ impl CallCtl {
             attempt: Cell::new(0),
             failures: Cell::new(0),
             before_share: RefCell::new(None),
+            choices: RefCell::new(vec![]),
+            choosing: RefCell::new(Arc::new(AtomicBool::new(true))),
         });
         ctl.wire(app);
         ctl.listen();
@@ -150,9 +158,32 @@ impl CallCtl {
         on!(on_toggle_screen, |c, app| {
             let _ = &app;
             let on = !c.win.get_sharing();
+            if on && !hearth_call::share_picked_by_desktop() {
+                if c.win.get_share_open() {
+                    c.win.set_share_open(false);
+                } else {
+                    c.open_share();
+                }
+                return;
+            }
             c.win.set_sharing(on);
             let e = c.engine.clone();
             tokio::spawn(async move { e.set_screen(on).await });
+        });
+        on!(on_share, |c, app, window, i| {
+            let _ = &app;
+            let kind = if window { ShareKind::Window } else { ShareKind::Screen };
+            let pick = c.choices.borrow().iter().filter(|p| p.kind == kind).nth(i.max(0) as usize).copied();
+            c.win.set_share_open(false);
+            if let (Some(pick), false) = (pick, c.win.get_sharing()) {
+                c.win.set_sharing(true);
+                let e = c.engine.clone();
+                tokio::spawn(async move { e.share(Some(pick)).await });
+            }
+        });
+        on!(on_share_closed, |c, app| {
+            let _ = &app;
+            c.choosing.borrow().store(true, Ordering::SeqCst);
         });
         on!(on_pick_quality, |c, app, i| {
             let q = hearth_call::ShareQuality::ALL[(i.max(0) as usize).min(2)];
@@ -264,13 +295,7 @@ impl CallCtl {
             }
             CallEvent::Failed(msg) => {
                 self.win.set_camera_busy(false);
-                self.win.set_notice(msg.into());
-                let w = Rc::downgrade(self);
-                slint::Timer::single_shot(Duration::from_secs(6), move || {
-                    if let Some(c) = w.upgrade() {
-                        c.win.set_notice(SharedString::new());
-                    }
-                });
+                self.say(msg);
             }
             CallEvent::Local(m) => {
                 self.win.set_mic_on(m.mic);
@@ -292,6 +317,81 @@ impl CallCtl {
                 self.close_after(app, 2);
             }
             _ => {}
+        }
+    }
+
+    /// Shows a notice for a few seconds.
+    fn say(self: &Rc<Self>, msg: String) {
+        self.win.set_notice(msg.into());
+        let w = Rc::downgrade(self);
+        slint::Timer::single_shot(Duration::from_secs(6), move || {
+            if let Some(c) = w.upgrade() {
+                c.win.set_notice(SharedString::new());
+            }
+        });
+    }
+
+    /// Opens the picker with the screens and windows that can be shared. Their pictures follow.
+    fn open_share(self: &Rc<Self>) {
+        self.choosing.borrow().store(true, Ordering::SeqCst);
+        let stop = Arc::new(AtomicBool::new(false));
+        *self.choosing.borrow_mut() = stop.clone();
+        // Only for the picker this thread was started for, also when it was closed and opened again.
+        let to_picker = {
+            let stop = stop.clone();
+            move |f: Box<dyn FnOnce(&Rc<CallCtl>) + Send>| {
+                let stop = stop.clone();
+                ui(move |app| {
+                    if let Some(c) = app.call.borrow().as_ref().filter(|c| Arc::ptr_eq(&c.choosing.borrow(), &stop) && !stop.load(Ordering::SeqCst)) {
+                        f(c);
+                    }
+                });
+            }
+        };
+        let started = std::thread::Builder::new().name("share-picker".into()).spawn(move || {
+            let result = hearth_call::share_choices(
+                &stop,
+                |list| to_picker(Box::new(move |c| c.show_choices(list))),
+                |pick, t| to_picker(Box::new(move |c| c.show_choice_picture(pick, t))),
+            );
+            if let Err(why) = result {
+                to_picker(Box::new(move |c| {
+                    c.say(why);
+                }));
+            }
+        });
+        if let Err(e) = started {
+            log::warn!("share picker: {e}");
+        }
+    }
+
+    fn show_choices(&self, list: Vec<hearth_call::ShareChoice>) {
+        let rows = |kind: ShareKind| {
+            let items: Vec<ShareItem> = list
+                .iter()
+                .filter(|c| c.pick.kind == kind)
+                .enumerate()
+                .map(|(i, c)| ShareItem {
+                    name: if kind == ShareKind::Screen { format!("Screen {}", i + 1).into() } else { c.title.as_str().into() },
+                    ..Default::default()
+                })
+                .collect();
+            ModelRc::from(Rc::new(VecModel::from(items)))
+        };
+        self.win.set_screens(rows(ShareKind::Screen));
+        self.win.set_windows(rows(ShareKind::Window));
+        *self.choices.borrow_mut() = list.iter().map(|c| c.pick).collect();
+        self.win.set_share_windows(false);
+        self.win.set_share_open(true);
+    }
+
+    fn show_choice_picture(&self, pick: SharePick, t: hearth_call::Thumb) {
+        let Some(i) = self.choices.borrow().iter().filter(|p| p.kind == pick.kind).position(|p| *p == pick) else { return };
+        let rows = if pick.kind == ShareKind::Screen { self.win.get_screens() } else { self.win.get_windows() };
+        if let Some(mut row) = rows.row_data(i) {
+            row.picture = slint::Image::from_rgba8(SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&t.rgba, t.width, t.height));
+            row.has_picture = true;
+            rows.set_row_data(i, row);
         }
     }
 
@@ -619,6 +719,7 @@ impl CallCtl {
         if self.closed.replace(true) {
             return;
         }
+        self.choosing.borrow().store(true, Ordering::SeqCst);
         self.timers.borrow_mut().clear();
         drop(self.awake.borrow_mut().take());
         if self.joined.get() {

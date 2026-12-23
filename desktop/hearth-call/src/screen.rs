@@ -61,6 +61,150 @@ impl ShareQuality {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareKind {
+    Screen,
+    Window,
+}
+
+/// A screen or a window picked for sharing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharePick {
+    pub kind: ShareKind,
+    pub id: u64,
+}
+
+/// Something the picker offers. Screens have no title.
+#[derive(Clone, Debug)]
+pub struct ShareChoice {
+    pub pick: SharePick,
+    pub title: String,
+}
+
+/// A small picture of a choice, RGBA.
+pub struct Thumb {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+const THUMB_W: u32 = 356;
+const THUMB_H: u32 = 200;
+
+fn capturer(kind: DesktopCaptureSourceType, cursor: bool) -> Option<DesktopCapturer> {
+    #[cfg(windows)]
+    // SAFETY: once per capturing thread; calling it again there is harmless.
+    unsafe {
+        windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32);
+    }
+    let mut options = DesktopCapturerOptions::new(kind);
+    options.set_include_cursor(cursor);
+    DesktopCapturer::new(options)
+}
+
+fn source_type(kind: ShareKind) -> DesktopCaptureSourceType {
+    match kind {
+        ShareKind::Screen => DesktopCaptureSourceType::Screen,
+        ShareKind::Window => DesktopCaptureSourceType::Window,
+    }
+}
+
+/// Lists the screens and windows (`found`, once), then hands over a small picture of each as it
+/// comes. Blocks, so it needs a thread of its own; `stop` ends it early. Not for Wayland, where
+/// the desktop has its own picker.
+pub fn share_choices(stop: &AtomicBool, found: impl FnOnce(Vec<ShareChoice>), mut picture: impl FnMut(SharePick, Thumb)) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    linux::ready()?;
+    let mut choices = vec![];
+    for kind in [ShareKind::Screen, ShareKind::Window] {
+        let Some(c) = capturer(source_type(kind), false) else { continue };
+        for s in c.get_source_list() {
+            let title = s.title();
+            if kind == ShareKind::Window && title.trim().is_empty() {
+                continue;
+            }
+            choices.push(ShareChoice { pick: SharePick { kind, id: s.id() }, title });
+        }
+    }
+    if choices.is_empty() {
+        return Err("Screen sharing isn't available here.".into());
+    }
+    let picks: Vec<SharePick> = choices.iter().map(|c| c.pick).collect();
+    found(choices);
+    for pick in picks {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        if let Some(t) = thumb(pick, stop) {
+            picture(pick, t);
+        }
+    }
+    Ok(())
+}
+
+fn thumb(pick: SharePick, stop: &AtomicBool) -> Option<Thumb> {
+    let mut c = capturer(source_type(pick.kind), false)?;
+    let source = c.get_source_list().into_iter().find(|s| s.id() == pick.id)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.start_capture(Some(source), move |r| {
+        let _ = tx.send(match r {
+            Ok(f) => Ok(shrink(f.data(), f.stride() as usize, f.width().max(0) as usize, f.height().max(0) as usize)),
+            Err(CaptureError::Temporary) => Ok(None),
+            Err(CaptureError::Permanent) => Err(()),
+        });
+    });
+    // The first pictures can be missing or blank while the capture warms up.
+    let until = Instant::now() + Duration::from_millis(600);
+    let mut last = None;
+    while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+        c.capture_frame();
+        std::thread::sleep(Duration::from_millis(30));
+        while let Ok(r) = rx.try_recv() {
+            match r {
+                Ok(Some(t)) => {
+                    let blank = t.rgba.chunks_exact(4).all(|p| p == &t.rgba[..4]);
+                    last = Some(t);
+                    if !blank {
+                        return last;
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => return last,
+            }
+        }
+    }
+    last
+}
+
+/// A B,G,R,A picture made small enough for the picker, as R,G,B,A without see-through parts.
+fn shrink(data: &[u8], stride: usize, w: usize, h: usize) -> Option<Thumb> {
+    if w == 0 || h == 0 || data.len() < stride * (h - 1) + w * 4 {
+        return None;
+    }
+    let scale = (THUMB_W as f64 / w as f64).min(THUMB_H as f64 / h as f64).min(1.0);
+    let (tw, th) = (((w as f64 * scale) as usize).max(1), ((h as f64 * scale) as usize).max(1));
+    let mut rgba = Vec::with_capacity(tw * th * 4);
+    for y in 0..th {
+        let (y0, y1) = (y * h / th, ((y + 1) * h / th).max(y * h / th + 1));
+        for x in 0..tw {
+            let (x0, x1) = (x * w / tw, ((x + 1) * w / tw).max(x * w / tw + 1));
+            let (mut sum, mut n) = ([0u32; 3], 0u32);
+            // a few points of each block are enough for a picture this small
+            for sy in (y0..y1).step_by(((y1 - y0) / 4).max(1)) {
+                for sx in (x0..x1).step_by(((x1 - x0) / 4).max(1)) {
+                    let at = sy * stride + sx * 4;
+                    for (s, v) in sum.iter_mut().zip(&data[at..at + 3]) {
+                        *s += *v as u32;
+                    }
+                    n += 1;
+                }
+            }
+            rgba.extend([(sum[2] / n) as u8, (sum[1] / n) as u8, (sum[0] / n) as u8, 255]);
+        }
+    }
+    Some(Thumb { rgba, width: tw as u32, height: th as u32 })
+}
+
 /// Largest picture sent, as on Android (1920 x 1080); bigger screens are scaled down.
 const MAX_W: u32 = 1920;
 const MAX_H: u32 = 1080;
@@ -76,6 +220,7 @@ impl ScreenShare {
     pub fn start(
         source: NativeVideoSource,
         quality: ShareQuality,
+        pick: Option<SharePick>,
         showing: impl FnOnce() + Send + 'static,
         ended: impl FnOnce(Option<String>) + Send + 'static,
     ) -> ScreenShare {
@@ -83,7 +228,7 @@ impl ScreenShare {
         let flag = stop.clone();
         std::thread::Builder::new()
             .name("screen-share".into())
-            .spawn(move || run(source, quality, flag, showing, ended))
+            .spawn(move || run(source, quality, pick, flag, showing, ended))
             .expect("screen share thread");
         ScreenShare { stop }
     }
@@ -99,26 +244,29 @@ impl Drop for ScreenShare {
     }
 }
 
-fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, ended: impl FnOnce(Option<String>)) {
+fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePick>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, ended: impl FnOnce(Option<String>)) {
     #[cfg(target_os = "linux")]
     if let Err(why) = linux::ready() {
         log::warn!("screen share: {why}");
         ended(Some(why));
         return;
     }
-    // Wayland: the desktop portal's own picker (a screen or a window). Elsewhere: the whole screen.
+    // Wayland: the desktop portal's own picker (a screen or a window). Elsewhere: what was picked
+    // in the app, or else the first screen.
     let portal = wayland();
     #[cfg(target_os = "linux")]
-    let kind = if portal { DesktopCaptureSourceType::Generic } else { DesktopCaptureSourceType::Screen };
+    let kind = if portal { DesktopCaptureSourceType::Generic } else { source_type(picked.map_or(ShareKind::Screen, |p| p.kind)) };
     #[cfg(not(target_os = "linux"))]
-    let kind = DesktopCaptureSourceType::Screen;
-    let mut options = DesktopCapturerOptions::new(kind);
-    options.set_include_cursor(true);
-    let Some(mut capturer) = DesktopCapturer::new(options) else {
+    let kind = source_type(picked.map_or(ShareKind::Screen, |p| p.kind));
+    let Some(mut capturer) = capturer(kind, true) else {
         ended(Some("Screen sharing isn't available here.".into()));
         return;
     };
-    let pick = if portal { None } else { capturer.get_source_list().into_iter().next() };
+    let pick = if portal { None } else { capturer.get_source_list().into_iter().find(|s| picked.is_none_or(|p| p.id == s.id())) };
+    if pick.is_none() && picked.is_some() && !portal {
+        ended(Some("That window or screen isn't there any more.".into()));
+        return;
+    }
 
     let failed = Arc::new(AtomicBool::new(false));
     let fail = failed.clone();
@@ -165,7 +313,7 @@ fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, 
     let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         capturer.capture_frame();
-        if failed.load(Ordering::SeqCst) {
+        if failed.load(Ordering::SeqCst) || picked.is_some_and(closed) {
             log::warn!("screen share: capture ended");
             ended(None);
             return;
@@ -177,6 +325,19 @@ fn run(source: NativeVideoSource, quality: ShareQuality, stop: Arc<AtomicBool>, 
         } else {
             next = now;
         }
+    }
+}
+
+/// Whether a shared window is gone. Windows' capture keeps giving its last picture then, without
+/// an error; on X11 the capture itself reports it.
+fn closed(pick: SharePick) -> bool {
+    #[cfg(windows)]
+    // SAFETY: only asks whether the handle still belongs to a window; any value is allowed.
+    return pick.kind == ShareKind::Window && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(pick.id as usize as windows_sys::Win32::Foundation::HWND) } == 0;
+    #[cfg(not(windows))]
+    {
+        let _ = pick;
+        false
     }
 }
 
@@ -245,5 +406,29 @@ pub mod linux {
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()?;
         portal.get_property::<u32>("version").map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrink_keeps_shape_and_colours() {
+        // blue left half, red right half, with padding at the end of each row
+        let (w, h, stride) = (800usize, 400usize, 800 * 4 + 16);
+        let mut data = vec![0u8; stride * h];
+        for y in 0..h {
+            for x in 0..w {
+                let at = y * stride + x * 4;
+                data[at..at + 4].copy_from_slice(if x < w / 2 { &[255, 0, 0, 0] } else { &[0, 0, 255, 0] });
+            }
+        }
+        let t = shrink(&data, stride, w, h).unwrap();
+        assert_eq!((t.width, t.height), (356, 178));
+        assert_eq!(t.rgba[..4], [0, 0, 255, 255]);
+        assert_eq!(t.rgba[t.rgba.len() - 4..], [255, 0, 0, 255]);
+        assert_eq!(shrink(&[1, 2, 3, 0], 4, 1, 1).unwrap().rgba, [3, 2, 1, 255]);
+        assert!(shrink(&[], 0, 0, 0).is_none());
     }
 }
