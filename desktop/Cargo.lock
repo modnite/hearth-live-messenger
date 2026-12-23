@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-app"
-version = "2.3.1"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3090,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-call"
-version = "2.3.1"
+version = "2.4.0"
 dependencies = [
  "cpal",
  "futures",
@@ -3108,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-core"
-version = "2.3.1"
+version = "2.4.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -3153,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-launch"
-version = "2.3.1"
+version = "2.4.0"
 dependencies = [
  "directories",
  "image",
@@ -3165,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-setup"
-version = "2.3.1"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "dirs",
