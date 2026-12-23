@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use livekit::webrtc::desktop_capturer::{CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions};
 use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
+use livekit::webrtc::prelude::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 
 /// Android's three: (label, frames a second, bits a second).
@@ -116,7 +116,11 @@ pub fn share_choices(stop: &AtomicBool, found: impl FnOnce(Vec<ShareChoice>), mu
     #[cfg(target_os = "linux")]
     linux::ready()?;
     let mut choices = vec![];
-    for kind in [ShareKind::Screen, ShareKind::Window] {
+    #[cfg(windows)]
+    let kinds = [ShareKind::Screen];
+    #[cfg(not(windows))]
+    let kinds = [ShareKind::Screen, ShareKind::Window];
+    for kind in kinds {
         let Some(c) = capturer(source_type(kind), false) else { continue };
         for s in c.get_source_list() {
             let title = s.title();
@@ -126,6 +130,8 @@ pub fn share_choices(stop: &AtomicBool, found: impl FnOnce(Vec<ShareChoice>), mu
             choices.push(ShareChoice { pick: SharePick { kind, id: s.id() }, title });
         }
     }
+    #[cfg(windows)]
+    choices.extend(crate::win::list().into_iter().map(|(id, title)| ShareChoice { pick: SharePick { kind: ShareKind::Window, id }, title }));
     if choices.is_empty() {
         return Err("Screen sharing isn't available here.".into());
     }
@@ -135,11 +141,28 @@ pub fn share_choices(stop: &AtomicBool, found: impl FnOnce(Vec<ShareChoice>), mu
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        if let Some(t) = thumb(pick, stop) {
+        #[cfg(windows)]
+        let t = if pick.kind == ShareKind::Window { window_thumb(pick.id) } else { thumb(pick, stop) };
+        #[cfg(not(windows))]
+        let t = thumb(pick, stop);
+        if let Some(t) = t {
             picture(pick, t);
         }
     }
     Ok(())
+}
+
+/// A window's picture without Windows' yellow border flashing around it, or the program's icon
+/// when it is minimised or can't be drawn this way.
+#[cfg(windows)]
+fn window_thumb(id: u64) -> Option<Thumb> {
+    let mut grabber = crate::win::Grabber::new(id);
+    if let Some(shot) = grabber.grab(false).filter(|s| !s.black()) {
+        if let Some(t) = shrink(shot.data, shot.stride, shot.w, shot.h) {
+            return Some(t);
+        }
+    }
+    crate::win::icon(id, THUMB_W, THUMB_H).map(|rgba| Thumb { rgba, width: THUMB_W, height: THUMB_H })
 }
 
 fn thumb(pick: SharePick, stop: &AtomicBool) -> Option<Thumb> {
@@ -258,6 +281,31 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
     let kind = if portal { DesktopCaptureSourceType::Generic } else { source_type(picked.map_or(ShareKind::Screen, |p| p.kind)) };
     #[cfg(not(target_os = "linux"))]
     let kind = source_type(picked.map_or(ShareKind::Screen, |p| p.kind));
+    let sender = Arc::new(parking_lot::Mutex::new(Sender::new(source, showing)));
+    let period = Duration::from_micros(1_000_000 / quality.fps() as u64);
+    #[cfg(windows)]
+    if let Some(p) = picked.filter(|p| p.kind == ShareKind::Window) {
+        if crate::win::minimised(p.id) {
+            crate::win::restore(p.id);
+            let until = Instant::now() + Duration::from_secs(1);
+            while crate::win::minimised(p.id) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // it is drawn anew
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if !crate::win::borderless_capture() {
+            match grab_window(p.id, period, &stop, &sender) {
+                Grabbed::Stopped => return,
+                Grabbed::Closed => {
+                    log::warn!("screen share: capture ended");
+                    ended(None);
+                    return;
+                }
+                Grabbed::Unfit(why) => log::info!("screen share: using Windows' own capture, with its border: {why}"),
+            }
+        }
+    }
     let Some(mut capturer) = capturer(kind, true) else {
         ended(Some("Screen sharing isn't available here.".into()));
         return;
@@ -270,46 +318,15 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
 
     let failed = Arc::new(AtomicBool::new(false));
     let fail = failed.clone();
-    let started = Instant::now();
-    let mut showing = Some(showing);
+    let to = sender.clone();
     capturer.start_capture(pick, move |result| match result {
-        Ok(frame) => {
-            let (w, h) = (frame.width().max(0) as u32, frame.height().max(0) as u32);
-            if w < 2 || h < 2 {
-                return;
-            }
-            if let Some(showing) = showing.take() {
-                showing();
-                log::info!("screen share: first picture {w}x{h} after {} ms", started.elapsed().as_millis());
-            }
-            // even sizes for I420
-            let (w, h) = (w & !1, h & !1);
-            let mut buffer = I420Buffer::new(w, h);
-            let (sy, su, sv) = buffer.strides();
-            let (y, u, v) = buffer.data_mut();
-            // The desktop frame is 32-bit B,G,R,A in memory: libyuv's "ARGB".
-            yuv_helper::argb_to_i420(frame.data(), frame.stride(), y, sy, u, su, v, sv, w as i32, h as i32);
-            let scale = (MAX_W as f64 / w as f64).min(MAX_H as f64 / h as f64).min(1.0);
-            let buffer = if scale < 1.0 {
-                let sw = ((w as f64 * scale) as i32) & !1;
-                let sh = ((h as f64 * scale) as i32) & !1;
-                buffer.scale(sw.max(2), sh.max(2))
-            } else {
-                buffer
-            };
-            let frame = VideoFrame {
-                rotation: VideoRotation::VideoRotation0,
-                timestamp_us: started.elapsed().as_micros() as i64 + 1,
-                frame_metadata: None,
-                buffer,
-            };
-            source.capture_frame(&frame);
-        }
+        // Windows repeats the last picture of a minimised window
+        Ok(_) if picked.is_some_and(minimised) => {}
+        Ok(frame) => to.lock().send(frame.data(), frame.stride(), frame.width().max(0) as u32, frame.height().max(0) as u32),
         Err(CaptureError::Temporary) => {}
         Err(CaptureError::Permanent) => fail.store(true, Ordering::SeqCst),
     });
 
-    let period = Duration::from_micros(1_000_000 / quality.fps() as u64);
     let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         capturer.capture_frame();
@@ -317,6 +334,9 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
             log::warn!("screen share: capture ended");
             ended(None);
             return;
+        }
+        if picked.is_some_and(minimised) {
+            sender.lock().pause();
         }
         next += period;
         let now = Instant::now();
@@ -328,12 +348,174 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
     }
 }
 
+/// Turns captured pictures into the call's video.
+struct Sender<F: FnOnce()> {
+    source: NativeVideoSource,
+    showing: Option<F>,
+    started: Instant,
+    /// The last picture, sent dimmed while the window is minimised.
+    last: Option<VideoFrame<I420Buffer>>,
+    paused: Option<Instant>,
+}
+
+impl<F: FnOnce()> Sender<F> {
+    fn new(source: NativeVideoSource, showing: F) -> Self {
+        Sender { source, showing: Some(showing), started: Instant::now(), last: None, paused: None }
+    }
+
+    /// `data` is B,G,R,A.
+    fn send(&mut self, data: &[u8], stride: u32, w: u32, h: u32) {
+        if w < 2 || h < 2 {
+            return;
+        }
+        if let Some(showing) = self.showing.take() {
+            showing();
+            log::info!("screen share: first picture {w}x{h} after {} ms", self.started.elapsed().as_millis());
+        }
+        // even sizes for I420
+        let (w, h) = (w & !1, h & !1);
+        let mut buffer = I420Buffer::new(w, h);
+        let (sy, su, sv) = buffer.strides();
+        let (y, u, v) = buffer.data_mut();
+        // The desktop frame is 32-bit B,G,R,A in memory: libyuv's "ARGB".
+        yuv_helper::argb_to_i420(data, stride, y, sy, u, su, v, sv, w as i32, h as i32);
+        let scale = (MAX_W as f64 / w as f64).min(MAX_H as f64 / h as f64).min(1.0);
+        let buffer = if scale < 1.0 {
+            let sw = ((w as f64 * scale) as i32) & !1;
+            let sh = ((h as f64 * scale) as i32) & !1;
+            buffer.scale(sw.max(2), sh.max(2))
+        } else {
+            buffer
+        };
+        self.paused = None;
+        let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: self.time(), frame_metadata: None, buffer };
+        self.source.capture_frame(&frame);
+        self.last = Some(frame);
+    }
+
+    /// The window is minimised, so there is nothing to show: its last picture, dimmed, with a
+    /// pause sign. Repeated twice a second for people who join meanwhile.
+    fn pause(&mut self) {
+        if self.paused.is_some_and(|at| at.elapsed() < Duration::from_millis(500)) {
+            return;
+        }
+        let time = self.time();
+        let Some(frame) = self.last.as_mut() else { return };
+        if self.paused.is_none() {
+            dim(&mut frame.buffer);
+            log::info!("screen share: paused, the window is minimised");
+        }
+        self.paused = Some(Instant::now());
+        frame.timestamp_us = time;
+        self.source.capture_frame(frame);
+    }
+
+    fn time(&self) -> i64 {
+        self.started.elapsed().as_micros() as i64 + 1
+    }
+}
+
+/// Darkens a picture and draws two white bars on a dark disc in its middle.
+fn dim(buffer: &mut I420Buffer) {
+    let (w, h) = (buffer.width() as i32, buffer.height() as i32);
+    let (sy, su, sv) = buffer.strides();
+    let (y, u, v) = buffer.data_mut();
+    let radius = (w.min(h) / 7).max(4);
+    let (bar_in, bar_out, bar_h) = (radius * 2 / 15, radius * 6 / 15, radius * 7 / 15);
+    for (row, line) in y.chunks_mut(sy as usize).take(h as usize).enumerate() {
+        for (col, p) in line.iter_mut().take(w as usize).enumerate() {
+            let (dx, dy) = ((col as i32 - w / 2).abs(), (row as i32 - h / 2).abs());
+            *p = if dx >= bar_in && dx < bar_out && dy < bar_h {
+                235
+            } else if dx * dx + dy * dy < radius * radius {
+                28
+            } else {
+                16 + ((*p as i32 - 16).max(0) * 35 / 100) as u8
+            };
+        }
+    }
+    for (plane, stride) in [(u, su), (v, sv)] {
+        for (row, line) in plane.chunks_mut(stride as usize).take((h as usize).div_ceil(2)).enumerate() {
+            for (col, p) in line.iter_mut().take((w as usize).div_ceil(2)).enumerate() {
+                let (dx, dy) = (col as i32 * 2 - w / 2, row as i32 * 2 - h / 2);
+                *p = if dx * dx + dy * dy < radius * radius { 128 } else { (128 + (*p as i32 - 128) * 35 / 100) as u8 };
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+enum Grabbed {
+    Stopped,
+    Closed,
+    /// The window can't be shared well this way.
+    Unfit(&'static str),
+}
+
+/// Shares a window without the yellow border. Gives up on windows that stay black and on ones
+/// that take too long to draw.
+#[cfg(windows)]
+fn grab_window<F: FnOnce()>(id: u64, period: Duration, stop: &AtomicBool, sender: &parking_lot::Mutex<Sender<F>>) -> Grabbed {
+    let mut grabber = crate::win::Grabber::new(id);
+    let begun = Instant::now();
+    let mut good = false;
+    let (mut n, mut spent) = (0u32, Duration::ZERO);
+    let mut next = Instant::now();
+    while !stop.load(Ordering::SeqCst) {
+        if crate::win::closed(id) {
+            return Grabbed::Closed;
+        }
+        if crate::win::minimised(id) {
+            sender.lock().pause();
+        } else {
+            let at = Instant::now();
+            if let Some(shot) = grabber.grab(true) {
+                good = good || !shot.black();
+                if good {
+                    sender.lock().send(shot.data, shot.stride as u32, shot.w as u32, shot.h as u32);
+                    n += 1;
+                    spent += at.elapsed();
+                    if n == 60 {
+                        log::info!("screen share: {:.1} ms a picture", spent.as_secs_f64() * 1000.0 / 60.0);
+                        // still better than the border; a program that reads the screen
+                        // meanwhile (a recorder) can double the time
+                        if spent / 60 > Duration::from_millis(66) {
+                            return Grabbed::Unfit("too slow");
+                        }
+                    }
+                }
+            }
+            if !good && begun.elapsed() > Duration::from_millis(700) {
+                return Grabbed::Unfit("no picture");
+            }
+        }
+        next += period;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now;
+        }
+    }
+    Grabbed::Stopped
+}
+
 /// Whether a shared window is gone. Windows' capture keeps giving its last picture then, without
 /// an error; on X11 the capture itself reports it.
 fn closed(pick: SharePick) -> bool {
     #[cfg(windows)]
-    // SAFETY: only asks whether the handle still belongs to a window; any value is allowed.
-    return pick.kind == ShareKind::Window && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(pick.id as usize as windows_sys::Win32::Foundation::HWND) } == 0;
+    return pick.kind == ShareKind::Window && crate::win::closed(pick.id);
+    #[cfg(not(windows))]
+    {
+        let _ = pick;
+        false
+    }
+}
+
+/// Whether a shared window is minimised, so that Windows has no picture of it.
+fn minimised(pick: SharePick) -> bool {
+    #[cfg(windows)]
+    return pick.kind == ShareKind::Window && crate::win::minimised(pick.id);
     #[cfg(not(windows))]
     {
         let _ = pick;
@@ -430,5 +612,19 @@ mod tests {
         assert_eq!(t.rgba[t.rgba.len() - 4..], [255, 0, 0, 255]);
         assert_eq!(shrink(&[1, 2, 3, 0], 4, 1, 1).unwrap().rgba, [3, 2, 1, 255]);
         assert!(shrink(&[], 0, 0, 0).is_none());
+    }
+
+    #[test]
+    fn a_paused_picture_is_dark_with_a_pause_sign() {
+        let mut b = I420Buffer::new(640, 360);
+        let (sy, ..) = b.strides();
+        b.data_mut().0.fill(235);
+        dim(&mut b);
+        let y = b.data().0;
+        let at = |x: usize, row: usize| y[row * sy as usize + x];
+        assert_eq!(at(10, 10), 16 + 76);
+        assert_eq!(at(320, 180), 28); // between the bars
+        assert_eq!((at(320 - 13, 180), at(320 + 13, 180)), (235, 235));
+        assert_eq!(at(320, 180 - 45), 28);
     }
 }

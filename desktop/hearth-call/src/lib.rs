@@ -22,6 +22,8 @@ mod person;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
+#[cfg(windows)]
+mod win;
 #[cfg(target_os = "linux")]
 mod v4l2;
 
