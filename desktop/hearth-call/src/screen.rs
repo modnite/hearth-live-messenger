@@ -313,7 +313,7 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
     let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         capturer.capture_frame();
-        if failed.load(Ordering::SeqCst) {
+        if failed.load(Ordering::SeqCst) || picked.is_some_and(closed) {
             log::warn!("screen share: capture ended");
             ended(None);
             return;
@@ -325,6 +325,19 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
         } else {
             next = now;
         }
+    }
+}
+
+/// Whether a shared window is gone. Windows' capture keeps giving its last picture then, without
+/// an error; on X11 the capture itself reports it.
+fn closed(pick: SharePick) -> bool {
+    #[cfg(windows)]
+    // SAFETY: only asks whether the handle still belongs to a window; any value is allowed.
+    return pick.kind == ShareKind::Window && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(pick.id as usize as windows_sys::Win32::Foundation::HWND) } == 0;
+    #[cfg(not(windows))]
+    {
+        let _ = pick;
+        false
     }
 }
 
