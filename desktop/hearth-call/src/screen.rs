@@ -477,7 +477,9 @@ fn grab_window<F: FnOnce()>(id: u64, period: Duration, stop: &AtomicBool, sender
                     spent += at.elapsed();
                     if n == 60 {
                         log::info!("screen share: {:.1} ms a picture", spent.as_secs_f64() * 1000.0 / 60.0);
-                        if spent / 60 > period.max(Duration::from_millis(33)) {
+                        // still better than the border; a program that reads the screen
+                        // meanwhile (a recorder) can double the time
+                        if spent / 60 > Duration::from_millis(66) {
                             return Grabbed::Unfit("too slow");
                         }
                     }

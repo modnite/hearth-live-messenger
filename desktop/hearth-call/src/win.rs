@@ -78,14 +78,7 @@ unsafe fn shareable(h: HWND) -> Option<String> {
         if pid == GetCurrentProcessId() {
             return None;
         }
-        // on another virtual desktop, or an app Windows keeps asleep
-        let mut cloaked = 0u32;
-        if DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as *mut _, 4) == 0 && cloaked != 0 {
-            return None;
-        }
-        let mut class = [0u16; 64];
-        let n = GetClassNameW(h, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-        if ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&String::from_utf16_lossy(&class[..n]).as_str()) {
+        if cloaked(h) || ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&class(h).as_str()) {
             return None;
         }
         let mut text = [0u16; 256];
@@ -225,7 +218,7 @@ impl Grabber {
         unsafe {
             let mut c: CURSORINFO = std::mem::zeroed();
             c.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
-            if GetCursorInfo(&mut c) == 0 || c.flags != CURSOR_SHOWING || GetAncestor(WindowFromPoint(c.ptScreenPos), GA_ROOT) != self.h {
+            if GetCursorInfo(&mut c) == 0 || c.flags != CURSOR_SHOWING || top_window_at(c.ptScreenPos) != self.h {
                 return;
             }
             let mut i: ICONINFO = std::mem::zeroed();
@@ -241,6 +234,42 @@ impl Grabber {
             DrawIconEx(canvas.dc, at(c.ptScreenPos.x, window.left, i.xHotspot), at(c.ptScreenPos.y, window.top, i.yHotspot), c.hCursor, 0, 0, 0, null_mut(), DI_NORMAL);
         }
     }
+}
+
+/// The window a person sees at a point. Unlike WindowFromPoint it looks past the invisible
+/// layers Windows itself sometimes puts over the whole screen.
+unsafe fn top_window_at(p: POINT) -> HWND {
+    unsafe {
+        let mut h = GetTopWindow(null_mut());
+        // the order can change meanwhile, so this must not go on for ever
+        for _ in 0..2000 {
+            if h.is_null() {
+                break;
+            }
+            let mut r: RECT = std::mem::zeroed();
+            if IsWindowVisible(h) != 0 && IsIconic(h) == 0 && GetWindowRect(h, &mut r) != 0 && PtInRect(&r, p) != 0 && !see_through(h) {
+                return h;
+            }
+            h = GetWindow(h, GW_HWNDNEXT);
+        }
+        null_mut()
+    }
+}
+
+unsafe fn see_through(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 || cloaked(h) || class(h) == "Shell_LightDismissOverlay" }
+}
+
+/// On another virtual desktop, or an app Windows keeps asleep.
+unsafe fn cloaked(h: HWND) -> bool {
+    let mut v = 0u32;
+    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut v as *mut _ as *mut _, 4) == 0 && v != 0 }
+}
+
+unsafe fn class(h: HWND) -> String {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    String::from_utf16_lossy(&name[..n])
 }
 
 /// How wide the program itself draws its window.
