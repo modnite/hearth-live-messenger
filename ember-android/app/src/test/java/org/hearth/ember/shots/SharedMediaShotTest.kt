@@ -159,6 +159,27 @@ class SharedMediaShotTest {
         capture("shared-viewer-zoomed")
     }
 
+    /** With a mouse (DeX), the wheel over the strip goes one on for each notch and stops at the ends; over the picture it still zooms. */
+    @Test fun wheelOverTheStrip() = browse {
+        onNodeWithContentDescription("IMG_4.jpg").performClick()
+        settle()
+        fun wheel(notches: Int, up: Boolean, y: (Float) -> Float = { it - 40f }) {
+            onRoot().performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(width / 2f, y(height.toFloat()))); repeat(notches) { scroll(if (up) -1f else 1f) } }
+            settle()
+        }
+        fun shown(i: Int) = onNodeWithText(java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(at(i))), substring = true).assertExists()
+        shown(4)
+        wheel(3, up = false)
+        shown(7)
+        wheel(2, up = true)
+        shown(5)
+        wheel(9, up = true)
+        shown(0)
+        wheel(2, up = true) { it / 2 }
+        shown(0)
+        capture("shared-viewer-wheel-zoom")
+    }
+
     /** Opened from a message, the viewer has one picture until the list is here; it must stay on that one, and say which message it is in. */
     @Test fun openedFromAMessage() = runComposeUiTest {
         var asked = ""

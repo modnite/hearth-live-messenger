@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- With a mouse, the wheel over the strip of pictures in the media viewer moves through them.
+
 ## 1.22.0 (22 Dec)
 - Call settings are behind one button on the call screen. You can blur your background or replace it with a colour.
 - Video fills the call screen by default.
