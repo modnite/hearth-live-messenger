@@ -1,6 +1,8 @@
 //! Screen sharing end to end: B (CallEngine) shares its screen, A (plain LiveKit) watches and
 //! counts the pictures it gets each second.
 //! cargo run -p hearth-call --example screen_test -- <ws url> <token A> <token B> [seconds]
+//! PICK=<part of a window's title> shares that window as the picker does; PICK=screen the last
+//! screen. Every choice is listed, and THUMBS=<folder> keeps the small pictures as .ppm files.
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -61,10 +63,49 @@ async fn run() {
     if let Ok(q) = std::env::var("QUALITY") {
         engine.set_share_quality(hearth_call::ShareQuality::from_key(&q));
     }
-    engine.set_screen(true).await;
+    match std::env::var("PICK") {
+        Ok(want) => {
+            let pick = tokio::task::spawn_blocking(move || choose(&want)).await.unwrap();
+            engine.share(Some(pick.expect("nothing to share matches PICK"))).await;
+        }
+        Err(_) => engine.set_screen(true).await,
+    }
     tokio::time::sleep(Duration::from_secs(secs)).await;
     engine.set_screen(false).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     engine.leave().await;
     watcher.abort();
+}
+
+fn choose(want: &str) -> Option<hearth_call::SharePick> {
+    use hearth_call::ShareKind;
+    let mut all = vec![];
+    let start = Instant::now();
+    let folder = std::env::var_os("THUMBS").map(std::path::PathBuf::from);
+    let mut n = 0;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let result = hearth_call::share_choices(
+        &stop,
+        |list| {
+            println!("picker: {} choices after {} ms", list.len(), start.elapsed().as_millis());
+            for c in &list {
+                println!("picker: {:?} {:?}", c.pick, c.title);
+            }
+            all = list;
+        },
+        |pick, t| {
+            println!("picker: picture of {pick:?} {}x{} after {} ms", t.width, t.height, start.elapsed().as_millis());
+            if let Some(f) = &folder {
+                let mut out = format!("P6 {} {} 255\n", t.width, t.height).into_bytes();
+                out.extend(t.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+                let _ = std::fs::write(f.join(format!("{n}.ppm")), out);
+                n += 1;
+            }
+        },
+    );
+    if let Err(e) = result {
+        println!("picker: {e}");
+    }
+    let screen = want == "screen";
+    all.iter().rev().find(|c| if screen { c.pick.kind == ShareKind::Screen } else { c.pick.kind == ShareKind::Window && c.title.contains(want) }).map(|c| c.pick)
 }

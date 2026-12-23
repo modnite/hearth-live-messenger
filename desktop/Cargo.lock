@@ -3101,6 +3101,7 @@ dependencies = [
  "parking_lot",
  "tokio",
  "v4l",
+ "windows-sys 0.61.2",
  "zbus 5.19.0",
  "zune-jpeg 0.4.21",
 ]

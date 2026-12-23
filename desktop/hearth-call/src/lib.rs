@@ -29,7 +29,7 @@ mod v4l2;
 pub use audio::{MicRecording, RATE};
 #[cfg(target_os = "linux")]
 pub use screen::linux::prepare_session;
-pub use screen::ShareQuality;
+pub use screen::{share_choices, wayland as share_picked_by_desktop, ShareChoice, ShareKind, SharePick, ShareQuality, Thumb};
 
 pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
 
@@ -950,13 +950,18 @@ impl CallEngine {
         self.inner.state.lock().share_quality = Some(q);
     }
 
-    /// Starts or stops sharing the screen (the whole screen on Windows; on Linux the desktop's
-    /// own picker asks for a screen or a window).
+    /// Starts or stops sharing the screen (the first whole screen; on Wayland the desktop's own
+    /// picker asks for a screen or a window).
     pub async fn set_screen(&self, on: bool) {
-        if !on {
+        if on {
+            self.share(None).await;
+        } else {
             self.stop_screen().await;
-            return;
         }
+    }
+
+    /// Shares what was picked from `share_choices`.
+    pub async fn share(&self, pick: Option<SharePick>) {
         let (room, q) = {
             let mut s = self.inner.state.lock();
             if s.screen.is_some() || s.screen_starting {
@@ -989,7 +994,7 @@ impl CallEngine {
         }
         let me = self.clone();
         let rt = self.inner.rt.clone();
-        let share = screen::ScreenShare::start(source, q, || {}, move |why| {
+        let share = screen::ScreenShare::start(source, q, pick, || {}, move |why| {
             rt.spawn(async move {
                 me.stop_screen().await;
                 if let Some(msg) = why {
@@ -1020,6 +1025,7 @@ impl CallEngine {
             s.screen = Some(screen::ScreenShare::start(
                 source,
                 q,
+                None,
                 move || {
                     let _ = tx.send(());
                 },

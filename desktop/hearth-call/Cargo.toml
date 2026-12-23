@@ -22,3 +22,7 @@ livekit = { version = "0.14", features = ["rustls-tls-native-roots", "glib-main-
 libloading = "0.8"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }  # is there a screen cast portal
 v4l = "0.14"  # what nokhwa uses too; it can't tell infrared cameras or read planar pictures
+
+# Windows' own screen capture needs COM on the thread that uses it.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Com"] }
