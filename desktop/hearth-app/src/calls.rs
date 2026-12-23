@@ -30,6 +30,8 @@ pub struct CallCtl {
     attempt: Cell<u32>,
     /// Attempts that failed since the call was last connected.
     failures: Cell<u32>,
+    /// The layout from before a shared screen took the large place, put back when the sharing ends.
+    before_share: RefCell<Option<(bool, String)>>,
 }
 
 impl CallCtl {
@@ -82,6 +84,7 @@ impl CallCtl {
             awake: RefCell::new(None),
             attempt: Cell::new(0),
             failures: Cell::new(0),
+            before_share: RefCell::new(None),
         });
         ctl.wire(app);
         ctl.listen();
@@ -339,10 +342,10 @@ impl CallCtl {
             })
             .collect();
         drop(parts);
-        // A screen share that just started is shown large, like on Android (a tile picked by hand
-        // stays picked until then).
         let before: Vec<String> = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).map(|t| t.id.to_string()).collect();
-        let new_share = tiles.iter().position(|t| t.id.starts_with(hearth_call::SCREEN) && !before.iter().any(|b| b == t.id.as_str()));
+        let after: Vec<String> = tiles.iter().map(|t| t.id.to_string()).collect();
+        let now = (self.win.get_focus_layout(), self.win.get_focus_index().max(0) as usize);
+        let (large, index) = large_tile(&before, &after, now, &mut self.before_share.borrow_mut());
         if tiles.len() == self.tiles.row_count() {
             for (i, t) in tiles.into_iter().enumerate() {
                 self.tiles.set_row_data(i, t);
@@ -350,12 +353,8 @@ impl CallCtl {
         } else {
             self.tiles.set_vec(tiles);
         }
-        if let Some(i) = new_share {
-            self.win.set_focus_index(i as i32);
-            self.win.set_focus_layout(true);
-        } else if self.win.get_focus_index() as usize >= self.tiles.row_count() {
-            self.win.set_focus_index(0);
-        }
+        self.win.set_focus_index(index as i32);
+        self.win.set_focus_layout(large);
         self.tick(app);
     }
 
@@ -754,6 +753,35 @@ fn mirror<P>(pixels: &mut [P], width: u32) {
     pixels.chunks_exact_mut((width as usize).max(1)).for_each(|row| row.reverse());
 }
 
+/// Whether one tile is shown large and which, after the tiles changed from `before` to `after`
+/// (tile ids). A screen share that just started is shown large, like on Android. When it ends,
+/// the layout from before it comes back. Otherwise the large tile stays the same person's.
+fn large_tile(before: &[String], after: &[String], (large, index): (bool, usize), saved: &mut Option<(bool, String)>) -> (bool, usize) {
+    let share = |id: &String| id.starts_with(hearth_call::SCREEN);
+    let place = |id: &String| after.iter().position(|a| a == id);
+    let was = before.get(index);
+    if let Some(i) = after.iter().position(|a| share(a) && !before.contains(a)) {
+        if !before.iter().any(share) {
+            *saved = Some((large, was.cloned().unwrap_or_default()));
+        }
+        return (true, i);
+    }
+    let result = match was {
+        Some(id) if place(id).is_some() => (large, place(id).unwrap_or(0)),
+        // someone else is still sharing
+        Some(id) if share(id) && after.iter().any(share) => (large, after.iter().position(share).unwrap_or(0)),
+        Some(id) if share(id) => match saved.as_ref().and_then(|(l, id)| place(id).map(|i| (*l, i))) {
+            Some((l, i)) => (large && l, i),
+            None => (false, 0),
+        },
+        _ => (large, 0),
+    };
+    if !after.iter().any(share) {
+        *saved = None;
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -762,5 +790,62 @@ mod tests {
         let mut l = *b"#..#..##.";
         super::mirror(&mut l, 3);
         assert_eq!(&l, b"..#..#.##");
+    }
+}
+
+#[cfg(test)]
+mod large_tile_tests {
+    use super::large_tile;
+
+    fn ids(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.strip_prefix('*').map(|s| format!("{}{s}", hearth_call::SCREEN)).unwrap_or(n.to_string())).collect()
+    }
+
+    #[test]
+    fn grid_comes_back_after_a_share() {
+        let mut saved = None;
+        let (plain, sharing) = (ids(&["me", "mira"]), ids(&["me", "mira", "*mira"]));
+        let now = large_tile(&plain, &sharing, (false, 0), &mut saved);
+        assert_eq!(now, (true, 2));
+        assert_eq!(large_tile(&sharing, &plain, now, &mut saved), (false, 0));
+        assert_eq!(saved, None);
+    }
+
+    #[test]
+    fn a_person_picked_before_the_share_comes_back() {
+        let mut saved = None;
+        let (plain, sharing) = (ids(&["me", "mira", "sam"]), ids(&["me", "mira", "*mira", "sam"]));
+        let now = large_tile(&plain, &sharing, (true, 2), &mut saved);
+        assert_eq!(now, (true, 2));
+        assert_eq!(large_tile(&sharing, &plain, now, &mut saved), (true, 2));
+    }
+
+    #[test]
+    fn a_choice_made_during_the_share_stays() {
+        let (plain, sharing) = (ids(&["me", "mira", "sam"]), ids(&["me", "mira", "*mira", "sam"]));
+        // another tile picked
+        let mut saved = Some((false, "me".to_string()));
+        assert_eq!(large_tile(&sharing, &plain, (true, 3), &mut saved), (true, 2));
+        // back to the grid
+        let mut saved = Some((true, "sam".to_string()));
+        assert!(!large_tile(&sharing, &plain, (false, 2), &mut saved).0);
+    }
+
+    #[test]
+    fn a_second_share_takes_over_and_then_the_grid() {
+        let mut saved = None;
+        let (none, one, two) = (ids(&["me", "a", "b"]), ids(&["me", "a", "*a", "b"]), ids(&["me", "a", "*a", "b", "*b"]));
+        let now = large_tile(&none, &one, (false, 0), &mut saved);
+        let now = large_tile(&one, &two, now, &mut saved);
+        assert_eq!(now, (true, 4));
+        let now = large_tile(&two, &one, now, &mut saved);
+        assert_eq!(now, (true, 2));
+        assert_eq!(large_tile(&one, &none, now, &mut saved), (false, 0));
+    }
+
+    #[test]
+    fn someone_leaving_keeps_the_large_person() {
+        assert_eq!(large_tile(&ids(&["me", "a", "b"]), &ids(&["me", "b"]), (true, 2), &mut None), (true, 1));
+        assert_eq!(large_tile(&ids(&["me", "a"]), &ids(&["me"]), (true, 1), &mut None), (true, 0));
     }
 }
