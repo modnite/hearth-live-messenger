@@ -2,7 +2,7 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.22.1 (23 Dec)
 - With a mouse, the wheel over the strip of pictures in the media viewer moves through them.
 
 ## 1.22.0 (22 Dec)

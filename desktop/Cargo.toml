@@ -3,7 +3,7 @@ resolver = "2"
 members = ["hearth-core", "hearth-call", "hearth-ui", "hearth-app", "hearth-setup", "hearth-launch"]
 
 [workspace.package]
-version = "2.3.1"
+version = "2.4.0"
 edition = "2021"
 license = "UNLICENSED"
 
