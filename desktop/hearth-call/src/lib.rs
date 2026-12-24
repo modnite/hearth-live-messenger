@@ -17,8 +17,13 @@
 mod audio;
 mod background;
 mod camera;
+#[cfg(windows)]
+mod dshow;
+#[cfg(windows)]
+mod mf;
 mod model;
 mod person;
+mod pixels;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
@@ -44,7 +49,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::{TrackPublishOptions, VideoCodec};
+use livekit::options::{compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::stats::RtcStats;
@@ -132,7 +137,8 @@ struct State {
     camera: Option<Camera>,
     cam_source: Option<NativeVideoSource>,
     cam_track: Option<LocalVideoTrack>,
-    cam_size: (u32, u32),
+    /// Width, height and pictures per second.
+    cam_size: (u32, u32, u32),
     cam_publishing: bool,
     video_readers: HashMap<String, JoinHandle<()>>,
     events_task: Option<JoinHandle<()>>,
@@ -209,6 +215,12 @@ impl CallEngine {
 
     pub fn speakers(&self) -> Vec<MediaDevice> {
         audio::speakers()
+    }
+
+    /// Whether a call should start with the camera on: with a real camera, or a virtual one that was picked.
+    /// OBS's is there on every computer that has OBS, and shows a test card until it is started.
+    pub fn camera_ready(picked: Option<&str>) -> bool {
+        Camera::list().iter().any(|d| !d.id.starts_with("ds:") || picked == Some(d.id.as_str()))
     }
 
     pub fn cameras() -> Vec<MediaDevice> {
@@ -589,7 +601,7 @@ impl CallEngine {
         self.inner.background_broke.store(false, Ordering::SeqCst);
         let device = self.inner.state.lock().camera_device.clone();
         let me = self.clone();
-        let sink: camera::PictureSink = Arc::new(move |p: Picture| me.on_camera_picture(p));
+        let sink: camera::PictureSink = Arc::new(move |p: Picture, rate: u32| me.on_camera_picture(p, rate));
         let result = tokio::task::spawn_blocking(move || Camera::start(device.as_deref(), sink)).await;
         let result = match result {
             Ok(r) => r,
@@ -636,9 +648,9 @@ impl CallEngine {
         what == Background::Off && self.inner.background_broke.swap(false, Ordering::SeqCst)
     }
 
-    /// Runs on the camera's own thread, so a slow computer sends fewer pictures and nothing else waits.
+    /// Runs on a thread of the camera's, so a slow computer sends fewer pictures and nothing else waits.
     /// False: the background is on but could not be made, so the picture still shows the room.
-    fn change_background(&self, picture: &mut Picture) -> bool {
+    fn change_background(&self, picture: &mut Picture, rate: u32) -> bool {
         let what = *self.inner.background.lock();
         let mut filter = self.inner.filter.lock();
         if what == Background::Off {
@@ -647,7 +659,7 @@ impl CallEngine {
         }
         let (w, h) = (picture.width as usize, picture.height as usize);
         let rgba = Arc::make_mut(&mut picture.rgba).as_mut_slice();
-        let changed = catch_unwind(AssertUnwindSafe(|| filter.get_or_insert_with(BackgroundFilter::new).apply(rgba, w, h, what))).unwrap_or(false);
+        let changed = catch_unwind(AssertUnwindSafe(|| filter.get_or_insert_with(BackgroundFilter::new).keeping_up(rate).apply(rgba, w, h, what))).unwrap_or(false);
         if !changed {
             *filter = None;
         }
@@ -670,8 +682,8 @@ impl CallEngine {
         });
     }
 
-    fn on_camera_picture(&self, mut picture: Picture) {
-        if !self.change_background(&mut picture) {
+    fn on_camera_picture(&self, mut picture: Picture, rate: u32) {
+        if !self.change_background(&mut picture, rate) {
             self.background_failed();
             return;
         }
@@ -680,7 +692,7 @@ impl CallEngine {
             if !s.cam_on {
                 return;
             }
-            let size = (picture.width, picture.height);
+            let size = (picture.width, picture.height, rate);
             let room_up = s.room.is_some();
             if s.cam_size != size {
                 s.cam_size = size;
@@ -714,7 +726,7 @@ impl CallEngine {
         let mut s = self.inner.state.lock();
         // The next picture publishes it.
         s.cam_source = None;
-        s.cam_size = (0, 0);
+        s.cam_size = (0, 0, 0);
         s.cam_publishing = false;
     }
 
@@ -730,7 +742,7 @@ impl CallEngine {
         self.unpublish_camera(&room).await;
         let source = NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false);
         let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
-        let options = TrackPublishOptions { source: TrackSource::Camera, video_codec: VideoCodec::VP8, simulcast: true, ..Default::default() };
+        let options = camera_options(size.0, size.1, size.2);
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
         let kept = {
             let mut s = self.inner.state.lock();
@@ -791,7 +803,7 @@ impl CallEngine {
             if let Some(room) = room {
                 self.unpublish_camera(&room).await;
             }
-            self.inner.state.lock().cam_size = (0, 0);
+            self.inner.state.lock().cam_size = (0, 0, 0);
         }
         self.report_local();
         self.report_participants();
@@ -920,7 +932,7 @@ impl CallEngine {
             s.cam_source = None;
             s.cam_track = None;
             s.cam_publishing = false;
-            s.cam_size = (0, 0);
+            s.cam_size = (0, 0, 0);
             s.mic_track = None;
             s.screen = None;
             s.screen_track = None;
@@ -1108,6 +1120,29 @@ fn picture_key(identity: &str, source: TrackSource) -> String {
     }
 }
 
+/// How the camera is sent. LiveKit's own settings send no more than 30 pictures a second, and only 15
+/// or 20 in the small versions a receiver with less room gets. Here every version has the camera's rate.
+fn camera_options(width: u32, height: u32, rate: u32) -> TrackPublishOptions {
+    // a cap at exactly the camera's rate would drop pictures that come a little early
+    let cap = rate as f64 * 1.25;
+    // twice the pictures need less than twice the data: they differ less
+    let at_full_rate = |e: &VideoEncoding| VideoEncoding {
+        max_bitrate: (e.max_bitrate as f64 * (rate as f64 / e.max_framerate).max(1.0).sqrt()) as u64,
+        max_framerate: cap,
+    };
+    let usual = compute_appropriate_encoding(false, width, height, VideoCodec::VP8);
+    let full = VideoPreset { width, height, encoding: at_full_rate(&usual) };
+    let small = compute_default_simulcast_presets(false, &full).into_iter().map(|p| VideoPreset { encoding: at_full_rate(&p.encoding), ..p }).collect();
+    TrackPublishOptions {
+        source: TrackSource::Camera,
+        video_codec: VideoCodec::VP8,
+        simulcast: true,
+        video_encoding: Some(full.encoding),
+        simulcast_layers: Some(small),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1122,7 +1157,7 @@ mod tests {
         let call = CallEngine::new();
         call.set_background(Background::Blur);
         let plain = striped(640, 360);
-        call.on_camera_picture(plain.clone());
+        call.on_camera_picture(plain.clone(), 30);
         assert!(call.picture(LOCAL).expect("a picture").rgba[..] != plain.rgba[..]);
         assert!(call.camera_on());
     }
@@ -1133,10 +1168,10 @@ mod tests {
         let call = CallEngine::new();
         let mut events = call.subscribe();
         call.set_background(Background::Blur);
-        call.on_camera_picture(striped(640, 360));
+        call.on_camera_picture(striped(640, 360), 30);
         // too small for the finder: from here on the background can't be made
         for _ in 0..3 {
-            call.on_camera_picture(striped(8, 8));
+            call.on_camera_picture(striped(8, 8), 30);
             assert!(call.picture(LOCAL).map_or(true, |p| p.width == 640));
         }
         let mut told = 0;
@@ -1149,6 +1184,17 @@ mod tests {
         assert!(!call.camera_comes_back(Background::Colour([0, 0, 0])));
         assert!(call.camera_comes_back(Background::Off));
         assert!(!call.camera_comes_back(Background::Off));
+    }
+
+    #[test]
+    fn every_version_has_the_cameras_rate() {
+        for (rate, most) in [(30, 3_000_000), (60, 4_242_640)] {
+            let o = camera_options(1280, 720, rate);
+            assert_eq!(o.video_encoding.as_ref().unwrap().max_bitrate, most);
+            let encodings = livekit::options::compute_video_encodings(1280, 720, &o);
+            assert_eq!(encodings.len(), 3);
+            assert!(encodings.iter().all(|e| e.max_framerate.unwrap() > rate as f64), "{encodings:?}");
+        }
     }
 
     #[test]
@@ -1194,5 +1240,43 @@ mod tests {
         // would fail to connect if it tried
         assert_eq!(e.join("ws://127.0.0.1:9", "t", true, true, None).await, Ok(()));
         assert!(e.inner.state.lock().audio.is_none(), "no microphone was opened");
+    }
+
+    /// How many pictures a second reach the other side: LK_URL, TOKEN_A (identity "a"), TOKEN_B and RATE in the
+    /// environment, a `livekit-server --dev` running.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a LiveKit server"]
+    async fn sent_rate() {
+        let env = |k: &str| std::env::var(k).unwrap();
+        let rate: u32 = env("RATE").parse().unwrap();
+        let (a, b) = (CallEngine::new(), CallEngine::new());
+        a.join(&env("LK_URL"), &env("TOKEN_A"), false, false, None).await.unwrap();
+        b.join(&env("LK_URL"), &env("TOKEN_B"), false, false, None).await.unwrap();
+        a.inner.state.lock().cam_on = true;
+        let feeder = a.clone();
+        std::thread::spawn(move || {
+            let wide: Vec<u8> = (0..1400u32 * 720).flat_map(|i| { let (x, y) = (i % 1400, i / 1400); [(x ^ y) as u8, (x / 3) as u8, (y / 3 + x / 7) as u8, 255] }).collect();
+            let start = Instant::now();
+            for n in 0..rate * 25 {
+                let shift = (n % 100) as usize;
+                let rgba: Vec<u8> = (0..720).flat_map(|y| { let at = (y * 1400 + shift) * 4; &wide[at..at + 1280 * 4] }).copied().collect();
+                feeder.on_camera_picture(Picture::new(1280, 720, rgba), rate);
+                std::thread::sleep((start + Duration::from_secs_f64((n + 1) as f64 / rate as f64)).saturating_duration_since(Instant::now()));
+            }
+        });
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        let (mut last, mut n, mut size) = (0, 0, (0, 0));
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(10) {
+            if let Some(p) = b.picture("a") {
+                if p.serial != last {
+                    (last, n, size) = (p.serial, n + 1, (p.width, p.height));
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        println!("sent {rate}, got {:.1} a second at {size:?}", n as f64 / 10.0);
+        a.leave().await;
+        b.leave().await;
     }
 }

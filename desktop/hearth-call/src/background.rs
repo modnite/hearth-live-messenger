@@ -16,6 +16,8 @@ pub enum Background {
 
 /// Above this per picture (milliseconds) the person is looked for in every second picture only.
 const SLOW_MS: f32 = 18.0;
+/// The same, as a share of the time from one picture to the next, for fast cameras.
+const SLOW_SHARE: f32 = 0.7;
 
 pub struct BackgroundFilter {
     finder: PersonFinder,
@@ -26,6 +28,7 @@ pub struct BackgroundFilter {
     small: Vec<[f32; 4]>,
     spare: Vec<[f32; 4]>,
     average_ms: f32,
+    slow_ms: f32,
     skipped: bool,
 }
 
@@ -37,7 +40,13 @@ impl Default for BackgroundFilter {
 
 impl BackgroundFilter {
     pub fn new() -> Self {
-        BackgroundFilter { finder: PersonFinder::new(), mask: Vec::new(), size: (0, 0), small: Vec::new(), spare: Vec::new(), average_ms: 0.0, skipped: false }
+        BackgroundFilter { finder: PersonFinder::new(), mask: Vec::new(), size: (0, 0), small: Vec::new(), spare: Vec::new(), average_ms: 0.0, slow_ms: SLOW_MS, skipped: false }
+    }
+
+    /// For a camera with this many pictures a second.
+    pub fn keeping_up(&mut self, rate: u32) -> &mut Self {
+        self.slow_ms = (1000.0 * SLOW_SHARE / rate.max(1) as f32).min(SLOW_MS);
+        self
     }
 
     /// Changes the picture (RGBA, no padding) in place. False: it could not, and the picture still shows the room,
@@ -76,7 +85,7 @@ impl BackgroundFilter {
         let f = (h / 180).max(1);
         let (sw, sh) = (w / f, h / f);
         self.shrink(rgba, w, f, sw, sh);
-        let reuse = self.average_ms > SLOW_MS && !self.skipped && !self.mask.is_empty();
+        let reuse = self.average_ms > self.slow_ms && !self.skipped && !self.mask.is_empty();
         self.skipped = reuse;
         if !reuse {
             self.find(sw, sh);
