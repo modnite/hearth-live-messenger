@@ -1,4 +1,4 @@
-// Copied from ember-android ui/chat/DoodleShapes.kt (made by tools/doodles/gen_doodles.py). Keep the two the same.
+// Copied from hearth-android ui/chat/DoodleShapes.kt (made by tools/doodles/gen_doodles.py). Keep the two the same.
 pub const BIG: &[&str] = &[
     "M-0.9 -0.4L-0.5 -0.4L-0.35 -0.75L0.35 -0.75L0.5 -0.4L0.9 -0.4L0.9 0.75L-0.9 0.75ZM0.36 0.18C0.36 0.379 0.199 0.54 0 0.54C-0.199 0.54 -0.36 0.379 -0.36 0.18C-0.36 -0.019 -0.199 -0.18 0 -0.18C0.199 -0.18 0.36 -0.019 0.36 0.18Z",
     "M0 0.85C-1.2 0 -0.95 -0.85 -0.5 -0.85C-0.2 -0.85 0 -0.6 0 -0.4C0 -0.6 0.2 -0.85 0.5 -0.85C0.95 -0.85 1.2 0 0 0.85Z",

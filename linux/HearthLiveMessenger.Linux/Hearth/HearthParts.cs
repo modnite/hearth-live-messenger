@@ -12,7 +12,7 @@ namespace HearthLiveMessenger.App.Hearth
 {
     /// <summary>
     /// Hearth parts built in code (rows, tiles, presence squares), the same parts and sizes as
-    /// Ember Android's HearthKit. Colours always come from the live "H.*" resources.
+    /// Hearth Live Messenger for Android's HearthKit. Colours always come from the live "H.*" resources.
     /// </summary>
     public static class HearthParts
     {

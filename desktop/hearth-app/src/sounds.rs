@@ -1,4 +1,4 @@
-//! Hearth's sounds, the same set and rules as Ember Android (notify/SoundPlayer.kt, Notifier.kt,
+//! Hearth's sounds, the same set and rules as Hearth Live Messenger for Android (notify/SoundPlayer.kt, Notifier.kt,
 //! HeadsetRinger.kt):
 //! - in a chat: a message arriving, one sent, someone starting to type (once, not again until they paused for 10 s);
 //!   silent while you are in a call ("Sounds in chats" switch)
@@ -29,8 +29,8 @@ const IN: &[u8] = include_bytes!("../res/sounds/chat_in.wav");
 const OUT: &[u8] = include_bytes!("../res/sounds/chat_out.wav");
 const TYPING: &[u8] = include_bytes!("../res/sounds/chat_typing.wav");
 const CALL_END: &[u8] = include_bytes!("../res/sounds/call_end.wav");
-const NOTIFY: &[u8] = include_bytes!("../res/sounds/ember_notify.wav");
-const RING: &[u8] = include_bytes!("../res/sounds/ember_ring.wav");
+const NOTIFY: &[u8] = include_bytes!("../res/sounds/hearth_notify.wav");
+const RING: &[u8] = include_bytes!("../res/sounds/hearth_ring.wav");
 
 enum Cmd {
     Play(Kind),

@@ -121,7 +121,7 @@ namespace HearthLiveMessenger.Core
     /// <summary>
     /// Backing up what lives only on this computer: the encryption key that opens the encrypted chats (without it a lost computer means those chats
     /// cannot be read again) and the settings, with a readable copy of the chats and their files if asked. Everything is sealed with the account's key
-    /// before it leaves, so none of the places can read it. The same file format and names as Ember.
+    /// before it leaves, so none of the places can read it. The same file format and names as Hearth Live Messenger for Android.
     /// </summary>
     public sealed class BackupService
     {
@@ -292,11 +292,11 @@ namespace HearthLiveMessenger.Core
                     try { await target.DeleteAsync(old, ct).ConfigureAwait(false); } catch (Exception) { }
         }
 
-        /// <summary>The backups found in a place, newest first. Ember's own backups in a shared folder are listed too.</summary>
+        /// <summary>The backups found in a place, newest first. Hearth Live Messenger for Android's own backups in a shared folder are listed too.</summary>
         public async Task<List<RemoteEntry>> BackupsInAsync(Destination d, CancellationToken ct = default(CancellationToken))
         {
             var all = await TargetFor(d).ListAsync(ct).ConfigureAwait(false);
-            return all.Where(e => BackupNames.IsCore(e.Name) || BackupNames.IsEmberCore(e.Name)).OrderByDescending(e => e.Modified).ToList();
+            return all.Where(e => BackupNames.IsCore(e.Name) || BackupNames.IsSynced(e.Name)).OrderByDescending(e => e.Modified).ToList();
         }
 
         public async Task<string> RestoreFromAsync(Destination d, string name, string passphrase, string password, CancellationToken ct = default(CancellationToken))
@@ -332,7 +332,7 @@ namespace HearthLiveMessenger.Core
     /// <summary>
     /// A copy of your conversations to keep: every chat's messages as readable text and, if asked, the pictures and files in them, in one zip.
     /// Each file inside is sealed with the account's key (AES-256-GCM, a fresh nonce each, nonce first), so an archive of encrypted chats is never readable
-    /// without it. The layout is Ember's: archive.json, README.txt, chats.json and media/.
+    /// without it. The layout is Hearth Live Messenger for Android's: archive.json, README.txt, chats.json and media/.
     /// </summary>
     public sealed class HistoryArchive
     {

@@ -1,0 +1,15 @@
+keystore.properties
+*.jks
+*.keystore
+local.properties
+build/
+.gradle/
+*.apk
+sound-samples/
+.idea/
+*.iml
+tools/backup-reader/build/
+tools/backup-reader/.gradle/
+
+Hearth-Backup-Reader-*.zip
+.kotlin/

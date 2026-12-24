@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds hearthmedia, the small video library the clients play and thumbnail videos with: hearthmedia.c on top of FFmpeg (decoders
 # only, LGPL 2.1 or later) and dav1d (AV1, BSD). One file per system, nothing else to install.
-# Usage: build.sh linux|windows|android [work dir]     Result: prebuilt/<target>/, for android ember-android's jniLibs
+# Usage: build.sh linux|windows|android [work dir]     Result: prebuilt/<target>/, for android hearth-android's jniLibs
 # (ABI=x86_64 builds android for an emulator; that one is not shipped).
 # Needs: gcc, nasm, meson, ninja, curl; for windows also gcc-mingw-w64-x86-64; for android ANDROID_NDK pointing at an NDK.
 set -euo pipefail
@@ -59,7 +59,7 @@ if [ ! -f "$P/lib/libavcodec.a" ]; then
   make -j"$(nproc)" install >"$W/$T/make.log" 2>&1 || { grep -m5 -i error "$W/$T/make.log"; exit 1; }
 fi
 D="$HERE/prebuilt/$T"
-[[ $T = android* ]] && D="$HERE/../../ember-android/app/src/main/jniLibs/$ABI"
+[[ $T = android* ]] && D="$HERE/../../hearth-android/app/src/main/jniLibs/$ABI"
 mkdir -p "$D"
 SRC=("$HERE/hearthmedia.c")
 [[ $T = android* ]] && SRC+=("$HERE/android.c")

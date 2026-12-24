@@ -1,4 +1,4 @@
-//! The backup file format (port of the format half of Backup.cs). The same bytes Ember writes and reads.
+//! The backup file format (port of the format half of Backup.cs). The same bytes Hearth Live Messenger for Android writes and reads.
 //!
 //! * Version 2 (what this client writes): a compact JSON document
 //!   `{"ember_backup":2,"encrypted":true,"keyed":true,"keyId":..,"gzip":true,"nonce":..,"data":..}` where `data` is
@@ -130,7 +130,7 @@ pub fn gunzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The backup key held under the account password (Argon2id), the scheme Ember uses.
+/// The backup key held under the account password (Argon2id), the scheme Hearth Live Messenger for Android uses.
 pub mod password_wrap {
     use super::*;
 
@@ -147,7 +147,7 @@ pub mod password_wrap {
         v.unwrap_or(0).clamp(lo, hi) as u32
     }
 
-    /// Seal a backup key under a password (the `pw` envelope), with Ember's default cost.
+    /// Seal a backup key under a password (the `pw` envelope), with Hearth Live Messenger for Android's default cost.
     pub fn wrap(key: &[u8], password: &str, memory_kib: u32, passes: u32, lanes: u32) -> BackupResult<Value> {
         let salt = crate::e2ee::primitives::random_bytes(16);
         let nonce = crate::e2ee::primitives::random_bytes(12);
@@ -299,9 +299,9 @@ pub mod names {
     pub const CORE_SUFFIX: &str = ".hbkup";
     pub const ARCHIVE_PREFIX: &str = "hearth-archive-";
     pub const ARCHIVE_SUFFIX: &str = ".zip";
-    // Ember's own names are recognised too, so a folder shared by both apps is read by both.
-    const EMBER_CORE_PREFIX: &str = "ember-backup-";
-    const EMBER_CORE_SUFFIX: &str = ".embkup";
+    // Hearth Live Messenger for Android's own names are recognised too, so a folder shared by both apps is read by both.
+    const SYNCED_PREFIX: &str = "ember-backup-";
+    const SYNCED_SUFFIX: &str = ".embkup";
 
     /// `yyyyMMdd-HHmmss` (local time, as the C# client used `DateTime.Now`).
     pub fn stamp<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
@@ -325,15 +325,15 @@ pub mod names {
     pub fn is_core(name: &str) -> bool {
         name.starts_with(CORE_PREFIX) && name.ends_with(CORE_SUFFIX)
     }
-    /// Ember's name, which every released client recognises: what a synced backup is called whichever client makes it.
+    /// Hearth Live Messenger for Android's name, which every released client recognises: what a synced backup is called whichever client makes it.
     pub fn shared_core<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
     where
         Tz::Offset: std::fmt::Display,
     {
-        format!("{EMBER_CORE_PREFIX}{}{EMBER_CORE_SUFFIX}", stamp(when))
+        format!("{SYNCED_PREFIX}{}{SYNCED_SUFFIX}", stamp(when))
     }
-    pub fn is_ember_core(name: &str) -> bool {
-        name.starts_with(EMBER_CORE_PREFIX) && name.ends_with(EMBER_CORE_SUFFIX)
+    pub fn is_synced(name: &str) -> bool {
+        name.starts_with(SYNCED_PREFIX) && name.ends_with(SYNCED_SUFFIX)
     }
     pub fn is_archive(name: &str) -> bool {
         name.starts_with(ARCHIVE_PREFIX) && name.ends_with(ARCHIVE_SUFFIX)
@@ -367,10 +367,10 @@ mod tests {
     }
 
     #[test]
-    fn a_file_made_by_ember_opens() {
-        // Written with Python's AES-GCM and gzip, the way Ember's BackupFormat.sealKeyed does it.
-        let ember = r#"{"ember_backup":2,"encrypted":true,"keyed":true,"keyId":"630dcd29","gzip":true,"nonce":"AAECAwQFBgcICQoL","data":"WIneG8XlwhuPSzzd+8cyIK+fyj0/V5YsijW199AkSp9Twv+s5fRY1XnqeiceB6yrY5vSHykVr05Vlui6fkHH7vA8aAYfQhD8Sph0g5E7yRmVxA=="}"#;
-        let text = format::open(ember.as_bytes(), None, Some(&key32()), Some("630dcd29"), None).unwrap();
+    fn a_file_made_on_a_phone_opens() {
+        // Written with Python's AES-GCM and gzip, the way Hearth Live Messenger for Android's BackupFormat.sealKeyed does it.
+        let made = r#"{"ember_backup":2,"encrypted":true,"keyed":true,"keyId":"630dcd29","gzip":true,"nonce":"AAECAwQFBgcICQoL","data":"WIneG8XlwhuPSzzd+8cyIK+fyj0/V5YsijW199AkSp9Twv+s5fRY1XnqeiceB6yrY5vSHykVr05Vlui6fkHH7vA8aAYfQhD8Sph0g5E7yRmVxA=="}"#;
+        let text = format::open(made.as_bytes(), None, Some(&key32()), Some("630dcd29"), None).unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["e2eeSecret"], "c2VjcmV0");
     }
@@ -413,13 +413,13 @@ mod tests {
         stale.sort();
         assert_eq!(stale, vec![names[0].to_string(), names[2].to_string()]);
         assert!(names::is_core(names[0]));
-        assert!(names::is_ember_core("ember-backup-20261201-030000.embkup"));
+        assert!(names::is_synced("ember-backup-20261201-030000.embkup"));
         assert!(names::is_archive("hearth-archive-20261201-030000.zip"));
         assert_eq!(names::stale(&names, 0).len(), 3, "at least one is always kept");
     }
 
     #[test]
-    fn the_password_envelope_from_ember_opens() {
+    fn the_password_envelope_from_a_phone_opens() {
         let salt: Vec<u8> = (0..16u8).collect();
         let derived = password_wrap::derive("correct horse", &salt, 8, 1, 1).unwrap();
         assert_eq!(derived.len(), 32);

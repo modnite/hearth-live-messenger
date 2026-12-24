@@ -1,4 +1,4 @@
-//! The chat wallpaper, as on Android (ember-android ui/chat/Wallpaper.kt): the sky wash or a light wash of the accent, the doodles over
+//! The chat wallpaper, as on Android (hearth-android ui/chat/Wallpaper.kt): the sky wash or a light wash of the accent, the doodles over
 //! it, or a photo of your own, and dimming. The doodles are drawn once into one tile (the same hash, spacing and shapes as Android and
 //! the web app, so all clients show the same picture) and the chat windows repeat that tile, so a chat costs nothing extra per frame.
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};

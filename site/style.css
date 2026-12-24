@@ -1,7 +1,7 @@
 @font-face{font-family:Selawik;src:url(assets/selawik-400.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:Selawik;src:url(assets/selawik-600.woff2) format("woff2");font-weight:600;font-display:swap}
 
-/* The app's own colours (ember-android HearthPalette.kt). site.js turns their hue when an accent is picked. */
+/* The app's own colours (hearth-android HearthPalette.kt). site.js turns their hue when an accent is picked. */
 :root{--text:#333;--soft:#5b6b78;--section:#355a88;--caption:#1b3c5a;--sky:#8fd0ee;--sky3:#e8f5fb;--bar1:#49a9d6;--bar2:#2f93c4;--accent:#2f93c4;--line:#cfe3ef;--chip:#dbeef7;--wall:#eaf5fb;--on:#bfe4f5;--ontext:#0a4a6b;--surface:#fff;--link:#0066cc;--button:#207ba8;--shadow:rgba(20,60,90,.28)}
 [data-theme=dark]{--text:#e4ecf2;--soft:#93a8b8;--section:#8cc6ec;--caption:#d2e6f4;--sky:#1e5677;--sky3:#15303f;--bar1:#3592c6;--bar2:#226f9e;--accent:#4aaee0;--line:#2a4354;--chip:#1e3b4e;--wall:#102029;--on:#1f4b65;--ontext:#d6eefa;--surface:#15232d;--link:#6fbaf2;--button:#226f9e;--shadow:rgba(0,0,0,.5)}
 [data-theme=black]{--text:#e4ecf2;--soft:#93a8b8;--section:#8cc6ec;--caption:#d2e6f4;--sky:#123a52;--sky3:#071722;--bar1:#3592c6;--bar2:#226f9e;--accent:#4aaee0;--line:#1e3240;--chip:#13293a;--wall:#0a1318;--on:#1f4b65;--ontext:#d6eefa;--surface:#000;--link:#6fbaf2;--button:#226f9e;--shadow:rgba(0,0,0,.7)}

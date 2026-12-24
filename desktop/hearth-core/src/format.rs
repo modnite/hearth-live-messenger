@@ -1,5 +1,5 @@
 //! Message formatting: *bold* or **bold** (stars like WhatsApp, che's pick), _italic_, ~struck~, `code`, headings, lists, quotes and named links. The rules are the same as
-//! Ember's (Formatting.kt); docs/formatting/cases.json is tested against both, so change them together.
+//! Hearth Live Messenger for Android's (Formatting.kt); docs/formatting/cases.json is tested against both, so change them together.
 
 /// A stretch of words in one style.
 #[derive(Clone, Debug, Default, PartialEq)]

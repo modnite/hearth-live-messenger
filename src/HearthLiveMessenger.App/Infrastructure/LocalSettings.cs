@@ -114,7 +114,7 @@ namespace HearthLiveMessenger.App.Infrastructure
         public bool FullSizePhotos { get { return _state.FullSizePhotos; } set { _state.FullSizePhotos = value; Save(); } }
         public bool CrashReports { get { return _state.CrashReports; } set { _state.CrashReports = value; Save(); } }
         public bool CameraOffInCalls { get { return _state.CameraOffInCalls; } set { _state.CameraOffInCalls = value; Save(); } }
-        /// <summary>Appearance, as Ember's: "light", "dark" or "black".</summary>
+        /// <summary>Appearance, as Hearth Live Messenger for Android's: "light", "dark" or "black".</summary>
         public string Theme { get { return string.IsNullOrEmpty(_state.Theme) ? "light" : _state.Theme; } set { _state.Theme = value; Save(); } }
         /// <summary>Accent colour as #RRGGBB, or null for Hearth blue.</summary>
         public string Accent { get { return _state.Accent; } set { _state.Accent = value; Save(); } }

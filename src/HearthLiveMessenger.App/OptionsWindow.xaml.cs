@@ -13,7 +13,7 @@ using HearthLiveMessenger.Core;
 namespace HearthLiveMessenger.App
 {
     /// <summary>
-    /// Options, laid out like Ember's settings and the Linux client: a searchable page list on the left and
+    /// Options, laid out like Hearth Live Messenger for Android's settings and the Linux client: a searchable page list on the left and
     /// cards of rows on the right. Switches apply at once; fields and the profile are saved when the window closes.
     /// Things the server owns (password, two-step, blocks, backups) act at once.
     /// </summary>

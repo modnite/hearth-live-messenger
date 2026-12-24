@@ -58,7 +58,7 @@ namespace HearthLiveMessenger.App
         private CancellationTokenSource _searchCts;
         private DispatcherTimer _debounce;
 
-        /// <summary>The one drawer behind the emoji button: Emoji, GIFs and Stickers (as on Ember Android).</summary>
+        /// <summary>The one drawer behind the emoji button: Emoji, GIFs and Stickers (as on Hearth Live Messenger for Android).</summary>
         public StickerPicker(StickerService stickers, Action<Sticker> onSticker, Action<GifItem> onGif, FrameworkElement emoji = null)
         {
             _emoji = emoji;

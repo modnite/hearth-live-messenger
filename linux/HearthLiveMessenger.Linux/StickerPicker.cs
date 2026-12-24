@@ -53,7 +53,7 @@ namespace HearthLiveMessenger.App
         private DispatcherTimer _debounce;
         private List<StickerPack> _allPacks;
 
-        /// <summary>The one drawer behind the emoji button: Emoji, GIFs and Stickers (as on Ember Android).</summary>
+        /// <summary>The one drawer behind the emoji button: Emoji, GIFs and Stickers (as on Hearth Live Messenger for Android).</summary>
         public StickerPicker(StickerService stickers, Action<Sticker> onSticker, Action<GifItem> onGif, Control emoji = null)
         {
             _emoji = emoji;

@@ -2,7 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:h="clr-namespace:HearthLiveMessenger.App.Hearth">
   <!--
-    Hearth parts for the Windows client: the same component set as Ember Android and the
+    Hearth parts for the Windows client: the same component set as Hearth Live Messenger for Android and the
     Linux client (project files design/hearth-parts.md), drawn with the palette in
     HearthResources ("H.*" brushes). Every button is a pill, every search a pill, every
     field a 5 px box. Variants are keyed styles: H.Primary, H.Danger, H.Word, H.Link,

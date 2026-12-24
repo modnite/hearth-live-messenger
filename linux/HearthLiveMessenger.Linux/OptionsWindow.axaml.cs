@@ -16,7 +16,7 @@ using HearthLiveMessenger.Core;
 namespace HearthLiveMessenger.App
 {
     /// <summary>
-    /// Options, laid out like Ember's settings: the same pages and names, as a searchable page list on
+    /// Options, laid out like Hearth Live Messenger for Android's settings: the same pages and names, as a searchable page list on
     /// the left and cards of rows on the right. Local switches apply at once; the profile text is sent
     /// to the server when the window closes.
     /// </summary>

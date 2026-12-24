@@ -1,4 +1,4 @@
-// Generated from Ember Android's HearthPalette.kt (ui/hearth): the same palettes, value for value,
+// Generated from Hearth Live Messenger for Android's HearthPalette.kt (ui/hearth): the same palettes, value for value,
 // so every Hearth client draws with one set of colours. Platform-neutral (ARGB uints); each
 // client turns them into its own brushes (Hearth/HearthResources.cs). Regenerate rather than edit.
 using System;
@@ -100,7 +100,7 @@ namespace HearthLiveMessenger.App.Hearth
         /// <summary>Hearth's own blue sits at this hue; an accent turns every blue by its distance from here.</summary>
         public const float HearthHue = 199f;
 
-        /// <summary>The palette for a theme and an accent colour (ARGB, null = Hearth blue), as Ember's HearthLook.paletteFor.</summary>
+        /// <summary>The palette for a theme and an accent colour (ARGB, null = Hearth blue), as Hearth Live Messenger for Android's HearthLook.paletteFor.</summary>
         public static HearthPalette For(bool dark, bool black, uint? accent)
         {
             var basePalette = !dark ? LightTheme : black ? BlackTheme : DarkTheme;

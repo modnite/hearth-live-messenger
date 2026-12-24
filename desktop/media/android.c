@@ -1,4 +1,4 @@
-/* hearthmedia for Android: the functions of org.hearth.ember.media.Native. */
+/* hearthmedia for Android: the functions of org.hearth.messenger.media.Native. */
 #include "hearthmedia.h"
 #include <jni.h>
 #include <stdlib.h>
@@ -52,7 +52,7 @@ static int64_t on_seek(void *p, int64_t to) {
     return at;
 }
 
-#define FN(type, name) JNIEXPORT type JNICALL Java_org_hearth_ember_media_Native_##name
+#define FN(type, name) JNIEXPORT type JNICALL Java_org_hearth_messenger_media_Native_##name
 #define OPEN ((Open *)(intptr_t)at)
 
 static void shut(JNIEnv *e, Open *o) {
