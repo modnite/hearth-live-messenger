@@ -75,10 +75,19 @@ pub struct Picture {
     pub captured_us: i64,
 }
 
+/// Microseconds on a clock that only goes forward.
+pub fn now_us() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as i64 + 1
+}
+
 impl Picture {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let captured_us = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as i64 + 1;
+        Self::captured(width, height, rgba, now_us())
+    }
+
+    /// A picture taken at `captured_us`, a moment from `now_us`.
+    pub fn captured(width: u32, height: u32, rgba: Vec<u8>, captured_us: i64) -> Self {
         Picture { width, height, rgba: Arc::new(rgba), serial: SERIAL.fetch_add(1, Ordering::Relaxed), captured_us }
     }
 }

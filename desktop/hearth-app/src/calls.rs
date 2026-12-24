@@ -99,10 +99,11 @@ impl CallCtl {
         step("listing devices");
         ctl.fill_devices(app);
         step("showing the call window");
-        // pictures ~30 times a second, the clock and the 10 s state report once a second
+        // new pictures, the clock and the 10 s state report once a second
         let w = Rc::downgrade(&ctl);
         let frames = slint::Timer::default();
-        frames.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+        // often enough for a 60 fps camera; without news it only looks
+        frames.start(slint::TimerMode::Repeated, Duration::from_millis(15), move || {
             if let Some(c) = w.upgrade() {
                 c.pull_pictures();
             }
@@ -785,7 +786,7 @@ fn enter(app: &Rc<App>, room_id: &str, ring: bool) {
         .map(|s| s.active_calls().iter().any(|c| c.room_id.as_deref() == Some(room_id) && c.participants.as_ref().map(|p| !p.is_empty()).unwrap_or(false)))
         .unwrap_or(false);
     let Ok(ctl) = CallCtl::new(app, room_id) else { return };
-    ctl.win.set_camera_on(!CallEngine::cameras().is_empty());
+    ctl.win.set_camera_on(CallEngine::camera_ready(app.prefs.borrow().camera.as_deref()));
     if ring && !live {
         if let Some(s) = app.session() {
             let room = room_id.to_string();

@@ -12,7 +12,6 @@ parking_lot = { workspace = true }
 log = { workspace = true }
 futures = { workspace = true }
 cpal = "0.15"
-nokhwa = { version = "0.10", default-features = false, features = ["input-native", "output-threaded"] }
 zune-jpeg = "0.4"
 
 # Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.
@@ -21,7 +20,15 @@ livekit = { version = "0.14", features = ["rustls-tls-native-roots", "glib-main-
 # libpulse is loaded at run time (src/pulse.rs), so nothing breaks where it is missing.
 libloading = "0.8"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }  # is there a screen cast portal
-v4l = "0.14"  # what nokhwa uses too; it can't tell infrared cameras or read planar pictures
+v4l = "0.14"
+
+# Webcams: Media Foundation (src/mf.rs) and DirectShow (src/dshow.rs).
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media", "Win32_Media_DirectShow", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"]
+
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.61"  # its macros for our own COM interfaces name this crate
 
 # Windows' own screen capture needs COM on the thread that uses it; src/win.rs lists and draws windows.
 [target.'cfg(windows)'.dependencies]
