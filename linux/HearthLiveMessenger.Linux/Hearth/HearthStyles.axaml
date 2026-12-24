@@ -1,7 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!--
-    Hearth parts for the Linux client: the same component set as Ember Android
+    Hearth parts for the Linux client: the same component set as Hearth Live Messenger for Android
     (docs/HEARTH_PARTS.md there; project files design/hearth-parts.md), drawn with
     the palette in HearthResources ("H.*" brushes). No stock-looking widget is left
     on screen: every button is a pill, every search a pill, every field a 5 px box.

@@ -554,7 +554,7 @@ export component ConversationWindow inherits Window {
 
     callback send(string);
     callback typing();
-    // @mentions (Ember's): the people offered for the @ being typed, and the one picked
+    // @mentions (Hearth Live Messenger for Android's): the people offered for the @ being typed, and the one picked
     in-out property <[Member]> mention-options;
     in-out property <int> mention-index: 0;
     callback composer-edited(string, int);
@@ -982,7 +982,7 @@ export component ConversationWindow inherits Window {
                     Text { text: (root.editing ? "Editing " : "Replying to ") + root.reply-line; font-size: T.small; color: H.reply-text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                     IconButton { width: 22px; height: 22px; glyph: G.close; size: 9px; colour: H.text-soft; clicked => { root.cancel-reply(); } }
                 }
-                // the @ list: the group's people that fit what was typed after @ (Ember's ComposerExtras)
+                // the @ list: the group's people that fit what was typed after @ (Hearth Live Messenger for Android's ComposerExtras)
                 if root.mention-options.length > 0 && !root.blocked && root.gate == 0: Rectangle {
                     height: min(220px, root.mention-options.length * 44px + 8px);
                     border-radius: 12px;

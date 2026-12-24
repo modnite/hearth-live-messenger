@@ -1,4 +1,4 @@
-//! Built-in updates, as Ember Android does them: the newest `desktop-v…` release on GitHub is checked at start and
+//! Built-in updates, as Hearth Live Messenger for Android does them: the newest `desktop-v…` release on GitHub is checked at start and
 //! every hour; a newer one is offered in a popup (or a notification while Hearth sits in the tray), downloaded with
 //! a progress bar and installed: Windows runs the Hearth installer quietly (`--update`), an AppImage replaces
 //! itself, the Arch package goes through `pkexec pacman -U`. Hearth then starts again. Anything else (a build run

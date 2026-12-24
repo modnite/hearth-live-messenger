@@ -14,7 +14,7 @@ using HearthLiveMessenger.Core;
 
 namespace HearthLiveMessenger.App
 {
-    /// <summary>Everything shared in one chat: photos as a tile wall, files as a list. Matches Ember's Shared screen.</summary>
+    /// <summary>Everything shared in one chat: photos as a tile wall, files as a list. Matches Hearth Live Messenger for Android's Shared screen.</summary>
     public sealed class SharedMediaWindow : Window
     {
         private readonly HearthAccount _account;

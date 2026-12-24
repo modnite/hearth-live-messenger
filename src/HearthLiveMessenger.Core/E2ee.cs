@@ -103,7 +103,7 @@ namespace HearthLiveMessenger.Core
     }
 
     /// <summary>
-    /// Hearth's end-to-end encryption, version 2, byte for byte the scheme Ember and the web app use: every device has its own X25519 key, one random
+    /// Hearth's end-to-end encryption, version 2, byte for byte the scheme Hearth Live Messenger for Android and the web app use: every device has its own X25519 key, one random
     /// group key is handed to each device wrapped to that device's public key, and messages, files and call media are sealed with XChaCha20-Poly1305
     /// under keys derived from it with HKDF-SHA256. The server only ever sees ciphertext.
     /// </summary>

@@ -1,4 +1,4 @@
-//! @mentions, ported from Ember (ui/chat/Mentions.kt and data/Notify.kt): typing @ in a group offers its members, a name after @
+//! @mentions, ported from Hearth Live Messenger for Android (ui/chat/Mentions.kt and data/Notify.kt): typing @ in a group offers its members, a name after @
 //! in a message stands out, and a chat set to "mentions" only notifies when a message names me. Offsets are byte offsets, as
 //! Slint's TextInput gives the caret.
 
@@ -141,7 +141,7 @@ pub fn split(text: &str, people: &[Person]) -> Vec<Piece> {
     out
 }
 
-/// Does this text name me: handle or display name, whatever the case, ignoring one-letter names (Ember's mentionsMe).
+/// Does this text name me: handle or display name, whatever the case, ignoring one-letter names (Hearth Live Messenger for Android's mentionsMe).
 pub fn mentions_me(body: &str, username: &str, display: &str) -> bool {
     let text = body.to_lowercase();
     [username, display].iter().map(|n| n.trim()).filter(|n| n.chars().count() > 1).any(|n| text.contains(&n.to_lowercase()))

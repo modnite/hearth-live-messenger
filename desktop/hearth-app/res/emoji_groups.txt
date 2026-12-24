@@ -1,4 +1,4 @@
-# From Ember's res/raw/emoji_groups.txt (Unicode emoji-test), kept to what the bundled Noto Color Emoji draws
+# From Hearth Live Messenger for Android's res/raw/emoji_groups.txt (Unicode emoji-test), kept to what the bundled Noto Color Emoji draws
 @Smileys & Emotion
 😀	grinning face
 😃	grinning face with big eyes

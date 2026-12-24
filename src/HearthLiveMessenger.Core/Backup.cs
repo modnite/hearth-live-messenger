@@ -46,7 +46,7 @@ namespace HearthLiveMessenger.Core
         public string Text { get { return Convert.ToBase64String(Bytes).TrimEnd('='); } }
     }
 
-    /// <summary>The backup key held under the account password (Argon2id), the scheme Ember uses, so a backup made on one opens on the other.</summary>
+    /// <summary>The backup key held under the account password (Argon2id), the scheme Hearth Live Messenger for Android uses, so a backup made on one opens on the other.</summary>
     public static class PasswordWrap
     {
         public static byte[] Derive(string password, byte[] salt, int memoryKib, int passes, int lanes)
@@ -77,7 +77,7 @@ namespace HearthLiveMessenger.Core
 
     /// <summary>
     /// The backup file: a small JSON document sealed with AES-256-GCM under the key that belongs to the account (version 2), or under the account password
-    /// (version 3, the key wrapped inside). Older passphrase files (version 1) still open. The same bytes Ember writes and reads.
+    /// (version 3, the key wrapped inside). Older passphrase files (version 1) still open. The same bytes Hearth Live Messenger for Android writes and reads.
     /// </summary>
     public static class BackupFormat
     {
@@ -185,14 +185,14 @@ namespace HearthLiveMessenger.Core
     {
         public const string CorePrefix = "hearth-backup-", CoreSuffix = ".hbkup";
         public const string ArchivePrefix = "hearth-archive-", ArchiveSuffix = ".zip";
-        // Ember's own names are recognised too, so a folder shared by both apps is read by both.
-        private const string EmberCorePrefix = "ember-backup-", EmberCoreSuffix = ".embkup";
+        // Hearth Live Messenger for Android's own names are recognised too, so a folder shared by both apps is read by both.
+        private const string SyncedPrefix = "ember-backup-", SyncedSuffix = ".embkup";
 
         public static string Stamp(DateTime when) { return when.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture); }
         public static string Core(DateTime when) { return CorePrefix + Stamp(when) + CoreSuffix; }
         public static string Archive(DateTime when) { return ArchivePrefix + Stamp(when) + ArchiveSuffix; }
         public static bool IsCore(string name) { return name.StartsWith(CorePrefix, StringComparison.Ordinal) && name.EndsWith(CoreSuffix, StringComparison.Ordinal); }
-        public static bool IsEmberCore(string name) { return name.StartsWith(EmberCorePrefix, StringComparison.Ordinal) && name.EndsWith(EmberCoreSuffix, StringComparison.Ordinal); }
+        public static bool IsSynced(string name) { return name.StartsWith(SyncedPrefix, StringComparison.Ordinal) && name.EndsWith(SyncedSuffix, StringComparison.Ordinal); }
         public static bool IsArchive(string name) { return name.StartsWith(ArchivePrefix, StringComparison.Ordinal) && name.EndsWith(ArchiveSuffix, StringComparison.Ordinal); }
 
         /// <summary>Of these names (all of one kind) the ones to delete so that only the newest few stay.</summary>

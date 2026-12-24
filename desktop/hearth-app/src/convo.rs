@@ -417,7 +417,7 @@ impl Conv {
         }
     }
 
-    /// Typing @ in a group: offer the people whose names fit (Ember's ComposerExtras).
+    /// Typing @ in a group: offer the people whose names fit (Hearth Live Messenger for Android's ComposerExtras).
     fn composer_edited(&self, app: &App, text: &str, caret: usize) {
         let people = self.people.borrow();
         let found = if people.is_empty() { None } else { crate::mentions::trigger(text, caret) };
@@ -997,7 +997,7 @@ impl Conv {
         self.win.set_typing_line(line.into());
     }
 
-    /// Adds a nudge line, Ember's rule (NudgeNotes.kt): someone nudging again within a minute of their last nudge turns
+    /// Adds a nudge line, Hearth Live Messenger for Android's rule (NudgeNotes.kt): someone nudging again within a minute of their last nudge turns
     /// their line into "Name sent a nudge ×N", moved down to now, also when others nudged in between.
     fn note_nudge(&self, app: &App, from: &str) {
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };

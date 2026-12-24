@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Every emoji in its Unicode group with its name for search: Ember Android's list (res/raw/emoji_groups.txt),
+/// Every emoji in its Unicode group with its name for search: Hearth Live Messenger for Android's list (res/raw/emoji_groups.txt),
 /// kept to what Noto Color Emoji draws (emoji_font.rs).
 const GROUPS: &str = include_str!("../res/emoji_groups.txt");
 

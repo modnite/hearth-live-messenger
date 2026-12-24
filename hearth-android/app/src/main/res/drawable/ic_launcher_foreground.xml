@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Hearth: a navy fireplace arch on its hearthstone with a flat orange flame, on pale sky (che's pick, Dec 20; orange flame Dec 20). Same flat style and scale as the Hearth Live Messenger bubble before it. -->
+    <group android:scaleX="2.6" android:scaleY="2.6" android:translateX="22.8" android:translateY="20.6">
+        <path android:fillColor="#FF1F4F6E" android:fillType="evenOdd" android:pathData="M5,19 V11.5 A7,7 0 0 1 19,11.5 V19 Z M12,10.3 C12,10.3 9.3,12.8 9.3,15.1 C9.3,16.6 10.5,17.7 12,17.7 C13.5,17.7 14.7,16.6 14.7,15.1 C14.7,13.9 14.1,13 13.4,12.3 C13.4,13.3 12.9,13.8 12.4,13.8 C12.7,12.7 12.4,11.4 12,10.3 Z" />
+        <path android:fillColor="#FF1F4F6E" android:pathData="M4,20.2 H20 A1,1 0 0 1 21,21.2 A1,1 0 0 1 20,22.2 H4 A1,1 0 0 1 3,21.2 A1,1 0 0 1 4,20.2 Z" />
+        <path android:fillColor="#FFF2781E" android:pathData="M12,10.3 C12,10.3 9.3,12.8 9.3,15.1 C9.3,16.6 10.5,17.7 12,17.7 C13.5,17.7 14.7,16.6 14.7,15.1 C14.7,13.9 14.1,13 13.4,12.3 C13.4,13.3 12.9,13.8 12.4,13.8 C12.7,12.7 12.4,11.4 12,10.3 Z" />
+    </group>
+</vector>

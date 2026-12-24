@@ -37,7 +37,7 @@
      (ended, or muted by the OS) is republished automatically: the
      "mute and unmute to be heard" dance, done for the person.
    - A remote voice that stops arriving while that person is speaking gets
-     its subscription renewed (the receive-stall repair from Ember).
+     its subscription renewed (the receive-stall repair from Hearth Live Messenger for Android).
    - A connection LiveKit could not resume is joined again, first with the
      same token, then with a fresh one from the host; the call only ends when
      the person leaves or the server ends it. */
@@ -581,7 +581,7 @@
         postLocal();
         timers.push(setInterval(function () { micWatch(r); }, 4000));
         timers.push(setInterval(function () { checkReceive(r); }, 3000));
-        // Late checks, as Ember does: some voices only show up as unsubscribed a few seconds in.
+        // Late checks, as Hearth Live Messenger for Android does: some voices only show up as unsubscribed a few seconds in.
         [2000, 4000, 8000].forEach(function (ms) { setTimeout(function () { if (current(r)) { reconcileAudio(); reassertMic(r, 'settle'); } }, ms); });
         post({ type: 'joined', identity: r.localParticipant.identity, rejoined: !!rejoined });
         post({ type: 'connection', state: 'connected' });

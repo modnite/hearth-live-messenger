@@ -21,11 +21,11 @@ namespace HearthLiveMessenger.Tests
         }
 
         [TestMethod]
-        public void AFileMadeByEmberOpens()
+        public void AFileMadeOnAPhoneOpens()
         {
-            // Written with Python's AES-GCM and gzip, the way Ember's BackupFormat.sealKeyed does it.
-            var ember = "{\"ember_backup\":2,\"encrypted\":true,\"keyed\":true,\"keyId\":\"630dcd29\",\"gzip\":true,\"nonce\":\"AAECAwQFBgcICQoL\",\"data\":\"WIneG8XlwhuPSzzd+8cyIK+fyj0/V5YsijW199AkSp9Twv+s5fRY1XnqeiceB6yrY5vSHykVr05Vlui6fkHH7vA8aAYfQhD8Sph0g5E7yRmVxA==\"}";
-            var text = BackupFormat.Open(Encoding.UTF8.GetBytes(ember), null, Key, "630dcd29");
+            // Written with Python's AES-GCM and gzip, the way Hearth Live Messenger for Android's BackupFormat.sealKeyed does it.
+            var made = "{\"ember_backup\":2,\"encrypted\":true,\"keyed\":true,\"keyId\":\"630dcd29\",\"gzip\":true,\"nonce\":\"AAECAwQFBgcICQoL\",\"data\":\"WIneG8XlwhuPSzzd+8cyIK+fyj0/V5YsijW199AkSp9Twv+s5fRY1XnqeiceB6yrY5vSHykVr05Vlui6fkHH7vA8aAYfQhD8Sph0g5E7yRmVxA==\"}";
+            var text = BackupFormat.Open(Encoding.UTF8.GetBytes(made), null, Key, "630dcd29");
             Assert.AreEqual("c2VjcmV0", (string)Newtonsoft.Json.Linq.JObject.Parse(text)["e2eeSecret"]);
         }
 
@@ -54,7 +54,7 @@ namespace HearthLiveMessenger.Tests
             var stale = BackupNames.Stale(names, 2);
             CollectionAssert.AreEquivalent(new[] { names[0], names[2] }, stale);
             Assert.IsTrue(BackupNames.IsCore(names[0]));
-            Assert.IsTrue(BackupNames.IsEmberCore("ember-backup-20261201-030000.embkup"));
+            Assert.IsTrue(BackupNames.IsSynced("ember-backup-20261201-030000.embkup"));
             Assert.IsTrue(BackupNames.IsArchive("hearth-archive-20261201-030000.zip"));
         }
 
@@ -71,7 +71,7 @@ namespace HearthLiveMessenger.Tests
         }
 
         [TestMethod]
-        public void ThePasswordEnvelopeFromEmberOpens()
+        public void ThePasswordEnvelopeFromAPhoneOpens()
         {
             // An envelope made with Argon2id (m=8 KiB, t=1, p=1 to keep the test fast) and the scheme's AES-GCM, by reference code in Python.
             var salt = Enumerable.Range(0, 16).Select(i => (byte)i).ToArray();

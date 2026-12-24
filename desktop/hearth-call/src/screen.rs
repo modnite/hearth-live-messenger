@@ -1,6 +1,6 @@
 //! Sharing the screen: WebRTC's own desktop capturer (Windows Graphics Capture / DirectX on
 //! Windows, the desktop portal and PipeWire on Wayland, X11 otherwise), fed into a screencast
-//! video source at the frame rate of the chosen quality. The same qualities as Ember Android.
+//! video source at the frame rate of the chosen quality. The same qualities as Hearth Live Messenger for Android.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

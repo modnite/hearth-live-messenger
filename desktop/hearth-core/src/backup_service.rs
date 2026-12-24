@@ -1,6 +1,6 @@
 //! Backups of what lives only on this computer (port of BackupService.cs): the settings ([`BackupSettings`]), the service that
 //! seals and sends them ([`BackupService`]) and the readable copy of the chats ([`HistoryArchive`]). Same file names and formats as
-//! the C# client and Ember, so either can restore what the other wrote.
+//! the C# client and Hearth Live Messenger for Android, so either can restore what the other wrote.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -322,7 +322,7 @@ pub type RestoreSettings = Arc<dyn Fn(Map<String, Value>) + Send + Sync>;
 
 /// Backing up what lives only on this computer: the encryption key that opens the encrypted chats (without it a lost computer means
 /// those chats cannot be read again) and the settings, with a readable copy of the chats and their files if asked. Everything is sealed
-/// with the account's key before it leaves, so none of the places can read it. The same file format and names as Ember.
+/// with the account's key before it leaves, so none of the places can read it. The same file format and names as Hearth Live Messenger for Android.
 #[derive(Clone)]
 pub struct BackupService {
     inner: Arc<Inner>,
@@ -551,14 +551,14 @@ impl BackupService {
         }
     }
 
-    /// The backups found in a place, newest first. Ember's own backups in a shared folder are listed too.
+    /// The backups found in a place, newest first. Hearth Live Messenger for Android's own backups in a shared folder are listed too.
     pub async fn backups_in(&self, d: &Destination) -> Result<Vec<RemoteEntry>> {
         let mut all: Vec<RemoteEntry> = self
             .target_for(d)
             .list()
             .await?
             .into_iter()
-            .filter(|e| names::is_core(&e.name) || names::is_ember_core(&e.name))
+            .filter(|e| names::is_core(&e.name) || names::is_synced(&e.name))
             .collect();
         all.sort_by(|a, b| b.modified.cmp(&a.modified));
         Ok(all)
@@ -630,7 +630,7 @@ pub fn stamp_of(rooms: &[Room], include_media: bool, now_s: i64) -> String {
 
 /// A copy of your conversations to keep: every chat's messages as readable text and, if asked, the pictures and files in them, in one
 /// zip. Each file inside is sealed with the account's key (AES-256-GCM, a fresh nonce each, nonce first), so an archive of encrypted
-/// chats is never readable without it. The layout is Ember's: archive.json, README.txt, chats.json and media/.
+/// chats is never readable without it. The layout is Hearth Live Messenger for Android's: archive.json, README.txt, chats.json and media/.
 pub struct HistoryArchive {
     session: Session,
 }

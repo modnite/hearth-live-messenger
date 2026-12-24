@@ -10,7 +10,7 @@ namespace HearthLiveMessenger.App.Hearth
     /// Puts the current Hearth palette into the application's resources: "H.Name" brushes and
     /// "H.Name.Color" colours for every palette entry, plus the design's gradients. Views read them
     /// with DynamicResource / SetResourceReference, so a change in Options repaints every open
-    /// window at once. Same keys and values as the Linux client and Ember.
+    /// window at once. Same keys and values as the Linux client and Hearth Live Messenger for Android.
     /// </summary>
     public static class HearthResources
     {

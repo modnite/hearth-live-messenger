@@ -1,4 +1,4 @@
-//! Options window: Ember's pages, one card of rows each.
+//! Options window: Hearth Live Messenger for Android's pages, one card of rows each.
 use crate::app::{friendly, ui, App};
 use crate::pictures::{letter, name_colour};
 use crate::*;

@@ -5,7 +5,7 @@
         Title="Call" Style="{StaticResource H.Window}"
         Width="760" Height="540" MinWidth="460" MinHeight="340"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource H.CallBack}">
-  <!-- The dark call window shared with Linux and Ember: header, media tiles, round glass dock. -->
+  <!-- The dark call window shared with Linux and Hearth Live Messenger for Android: header, media tiles, round glass dock. -->
   <Window.Resources>
     <!-- Round 46px dock button with a white glyph; Tag="on" fills it with the accent. -->
     <Style x:Key="Round" TargetType="Button">

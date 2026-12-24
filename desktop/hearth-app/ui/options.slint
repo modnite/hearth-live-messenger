@@ -1,4 +1,4 @@
-// Options: page list on the left (Ember's page names), one card of rows on the right.
+// Options: page list on the left (Hearth Live Messenger for Android's page names), one card of rows on the right.
 import { H, T } from "theme.slint";
 import { G, Glyph, PillButton, PillKind, WordButton, Row, SearchPill, HearthField, HearthSwitch, FramedTile, HScroll,
          HearthSpinner, HearthProgress, HearthSlider, DialogCard, ScaleRepaint } from "parts.slint";
@@ -496,7 +496,7 @@ export component OptionsWindow inherits Window {
 }
 
 export global SwatchColour {
-    // accent swatches, the same set as Ember
+    // accent swatches, the same set as Hearth Live Messenger for Android
     public pure function of(name: string) -> color {
         name == "blue" ? #2f93c4 : name == "royal" ? #3b6fe0 : name == "teal" ? #15998a : name == "green" ? #2e9e4a
         : name == "amber" ? #e0a00e : name == "red" ? #d93636 : name == "pink" ? #d83a78 : name == "violet" ? #7a47e0

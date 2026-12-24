@@ -2,14 +2,14 @@
 //! encrypted chats, files and voice notes, and on a new install the look of the app. Messages and attachments themselves live on the
 //! server, so with the keys in hand every client shows the same content.
 //!
-//! The file is Ember's version 3 backup, kept on the Hearth server. It is sealed under a random key that only the account password opens
+//! The file is Hearth Live Messenger for Android's version 3 backup, kept on the Hearth server. It is sealed under a random key that only the account password opens
 //! (Argon2id), so the server cannot read it. Each client changes only its own part and passes the rest on untouched:
 //!
 //! | field | owner |
 //! |---|---|
 //! | `e2eeKeys` | everyone: group keys by id, added to and never removed |
 //! | `e2eeSecret` | the device that wrote the file (older clients read it) |
-//! | `settings`, `stickers`, `gifs` | Ember on Android |
+//! | `settings`, `stickers`, `gifs` | Hearth Live Messenger for Android |
 //! | `desktopSettings` | the Windows and Linux client |
 
 use std::collections::BTreeMap;
@@ -27,7 +27,7 @@ use crate::models::ServerBackupFile;
 use crate::session::Session;
 use crate::store::Protector;
 
-/// Ember's Argon2id cost.
+/// Hearth Live Messenger for Android's Argon2id cost.
 const MEMORY_KIB: u32 = 65_536;
 const PASSES: u32 = 3;
 const LANES: u32 = 1;
@@ -248,7 +248,7 @@ impl BackupSync {
             slow(move || format::open(&file, password.as_deref(), key.as_ref().map(|k| k.bytes.as_slice()), key.as_ref().map(|k| k.id.as_str()), None)).await??
         };
         let mut content: Map<String, Value> = serde_json::from_str(&text)?;
-        // The old Windows client kept its own settings under the name that is Ember's in a shared backup.
+        // The old Windows client kept its own settings under the name that is Hearth Live Messenger for Android's in a shared backup.
         if envelope.is_none() && content.get("createdWith").and_then(Value::as_str) == Some("Hearth Live Messenger") {
             content.remove("settings");
         }
@@ -446,7 +446,7 @@ fn cores(files: &[ServerBackupFile]) -> Vec<(i64, String)> {
     let mut all: Vec<(i64, String)> = files
         .iter()
         .filter_map(|f| Some((f.modified_at, f.name.clone()?)))
-        .filter(|(_, n)| names::is_core(n) || names::is_ember_core(n))
+        .filter(|(_, n)| names::is_core(n) || names::is_synced(n))
         .collect();
     // By the server's clock: the names carry each device's own local time.
     all.sort_by(|a, b| b.cmp(a));
@@ -531,10 +531,10 @@ mod tests {
         assert_eq!(d.sync.restore_with(&second, "something else", true).await.unwrap(), SignInRestore::Restored);
     }
 
-    /// One half of a check across clients; Ember's BackupSyncServerTest is the other. `HEARTH_TEST_STEP=leave` signs in as the first
-    /// device and writes a message only it can read to `HEARTH_TEST_FILE`; `=check` signs in as a new one after Ember saved.
+    /// One half of a check across clients; Hearth Live Messenger for Android's BackupSyncServerTest is the other. `HEARTH_TEST_STEP=leave` signs in as the first
+    /// device and writes a message only it can read to `HEARTH_TEST_FILE`; `=check` signs in as a new one after Hearth Live Messenger for Android saved.
     #[tokio::test]
-    async fn ember_and_the_desktop_share_one_backup() {
+    async fn the_phone_and_the_desktop_share_one_backup() {
         let var = |k: &str| std::env::var(k).ok();
         let (Some(step), Some(file), Some(server), Some(user), Some(password)) =
             (var("HEARTH_TEST_STEP"), var("HEARTH_TEST_FILE"), var("HEARTH_TEST_SERVER"), var("HEARTH_TEST_USER"), var("HEARTH_TEST_PASSWORD"))
@@ -550,7 +550,7 @@ mod tests {
         } else {
             let b = device(&server, &user, &password, "pc-b", 0).await;
             assert_eq!(b.sync.signed_in(&password, true).await.unwrap(), SignInRestore::Restored);
-            assert_eq!(b.looks.lock()["theme"], 2, "Ember passed the desktop's part on");
+            assert_eq!(b.looks.lock()["theme"], 2, "Hearth Live Messenger for Android passed the desktop's part on");
             let e = b.sync.inner.session.e2ee().unwrap();
             assert_eq!(e.decrypt_text("r", &std::fs::read_to_string(file).unwrap()).as_deref(), Some("hello from the desktop"));
             let newest = b.sync.newest().await.unwrap().unwrap();

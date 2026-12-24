@@ -1085,7 +1085,7 @@ impl App {
         self.session().and_then(|s| s.room(room_id)).is_some_and(|r| r.archived)
     }
 
-    /// Whether a message in this chat should raise a notice or a sound (Ember's Room.reachesMe): never while muted, archived or set to
+    /// Whether a message in this chat should raise a notice or a sound (Hearth Live Messenger for Android's Room.reachesMe): never while muted, archived or set to
     /// "none"; set to "mentions", only when the text names me (an encrypted body that can't be read counts as naming me).
     pub fn reaches_me(&self, room_id: &str, body: Option<&str>) -> bool {
         let Some(room) = self.session().and_then(|s| s.room(room_id)) else { return true };
@@ -1450,7 +1450,7 @@ impl App {
         self.show_rows(rows, refs);
     }
 
-    /// The grey line under a chat's name, worded as Ember Android words it.
+    /// The grey line under a chat's name, worded as Hearth Live Messenger for Android words it.
     fn preview_of(&self, session: &hearth_core::session::Session, r: &Room, me: &str, typers: &[String], live: bool) -> (String, &'static str) {
         if !typers.is_empty() {
             let first = self.user_name(&typers[0]);
@@ -2041,7 +2041,7 @@ const AUTO_RETRY: [u64; 5] = [3, 5, 10, 20, 30];
 
 const REMEMBERED: &str = "\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}";
 
-/// "Hearth 1.2.4 · calls, backups, two-step on", as Ember shows under the server field.
+/// "Hearth 1.2.4 · calls, backups, two-step on", as Hearth Live Messenger for Android shows under the server field.
 pub fn server_line(info: &hearth_core::models::ServerInfo) -> String {
     let mut s = format!("{} {}", info.name.clone().or(info.software.clone()).unwrap_or_else(|| "Hearth".into()), info.version.clone().unwrap_or_default());
     let mut on = vec![];
@@ -2058,7 +2058,7 @@ pub fn server_line(info: &hearth_core::models::ServerInfo) -> String {
     s.trim().to_string()
 }
 
-/// The time beside a chat in the list (Ember listTime): the clock today, "Yesterday", a weekday this week, else the date.
+/// The time beside a chat in the list (Hearth Live Messenger for Android listTime): the clock today, "Yesterday", a weekday this week, else the date.
 pub fn list_time(ms: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
     let Some(t) = Local.timestamp_millis_opt(ms).single() else { return String::new() };
@@ -2078,7 +2078,7 @@ pub fn list_time(ms: i64) -> String {
     }
 }
 
-/// The accent swatch's tint for the palette, as Ember's HearthLook.paletteFor: (hue turn from Hearth blue in degrees,
+/// The accent swatch's tint for the palette, as Hearth Live Messenger for Android's HearthLook.paletteFor: (hue turn from Hearth blue in degrees,
 /// saturation scale). Hearth blue itself is no tint.
 pub fn accent_tint(index: i32, custom: &str) -> (f32, f32) {
     // the same colours as the swatches in Options (SwatchColour in options.slint); 9 is "your colour"

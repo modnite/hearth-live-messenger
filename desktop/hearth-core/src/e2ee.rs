@@ -1,4 +1,4 @@
-//! Hearth's end-to-end encryption, version 2 (port of E2ee.cs), byte for byte the scheme Ember, the web app and
+//! Hearth's end-to-end encryption, version 2 (port of E2ee.cs), byte for byte the scheme Hearth Live Messenger for Android, the web app and
 //! the Android client use:
 //!
 //! * every device has its own X25519 key (the private key is 32 random bytes, kept base64 by an [`E2eeKeyStore`]);
