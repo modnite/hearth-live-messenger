@@ -271,6 +271,8 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
             it("title", "", "Updates"),
             SettingItem { value: "Install 2.1.3".into(), ..it("action", "update", "Update available") },
             SettingItem { on: true, ..it("switch", "update-notify", "Tell me about updates") },
+            it("title", "", "Problems"),
+            SettingItem { on: true, ..it("switch", "crash-reports", "Send crash reports to your Hearth server") },
         ]
     } else if page.starts_with("accent") {
         // --demo-options=accent (picker open) / accent-row (just the swatches)

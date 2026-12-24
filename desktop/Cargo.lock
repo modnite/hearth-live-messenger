@@ -2928,6 +2928,7 @@ dependencies = [
  "hearth-ui",
  "hound",
  "image",
+ "libc",
  "libloading",
  "log",
  "mime_guess",

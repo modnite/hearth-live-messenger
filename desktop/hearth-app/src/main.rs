@@ -8,6 +8,7 @@ mod backup;
 mod calls;
 mod clipboard;
 mod convo;
+mod crash;
 mod demo;
 mod demo_site;
 mod emoji;
@@ -68,10 +69,12 @@ fn main() -> anyhow::Result<()> {
         logger.target(env_logger::Target::Pipe(Box::new(f)));
     }
     logger.format_timestamp_millis().init();
-    // a panic closes the app without a Windows crash report, so its place goes into hearth.log
+    crash::install(&log_file.with_extension("previous.log"));
+    // a panic closes the app without a Windows crash report, so its place goes into hearth.log and a report for the server
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("panic: {info}");
+        crash::panicked(info);
         default_hook(info);
     }));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
@@ -80,7 +83,9 @@ fn main() -> anyhow::Result<()> {
     emoji_font::load();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
-    if args.iter().any(|a| a.starts_with("--demo-site=")) {
+    if let Some(kind) = args.iter().find_map(|a| a.strip_prefix("--demo-crash=")) {
+        crash::demo(kind);
+    } else if args.iter().any(|a| a.starts_with("--demo-site=")) {
         demo_site::run()?;
     } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
