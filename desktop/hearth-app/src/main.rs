@@ -77,15 +77,17 @@ fn main() -> anyhow::Result<()> {
         crash::panicked(info);
         default_hook(info);
     }));
+    // before the window system is asked for: this one also runs without a screen
+    if let Some(kind) = std::env::args().find_map(|a| a.strip_prefix("--demo-crash=").map(str::to_string)) {
+        crash::demo(&kind);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
     select_backend();
     emoji_font::load();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
-    if let Some(kind) = args.iter().find_map(|a| a.strip_prefix("--demo-crash=")) {
-        crash::demo(kind);
-    } else if args.iter().any(|a| a.starts_with("--demo-site=")) {
+    if args.iter().any(|a| a.starts_with("--demo-site=")) {
         demo_site::run()?;
     } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
