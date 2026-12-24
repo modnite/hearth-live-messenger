@@ -596,6 +596,7 @@ impl App {
         let mut rx = session.subscribe();
         crate::group::signed_in();
         crate::packs::follow(&session);
+        tokio::spawn(crate::crash::send_waiting(session.api().clone(), self.prefs.borrow().crash_reports));
         // a key that arrives late opens what could not be opened before
         if let Some(mut keys) = session.e2ee().map(|e| e.subscribe_changed()) {
             tokio::spawn(async move {

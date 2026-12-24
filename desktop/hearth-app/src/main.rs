@@ -8,6 +8,7 @@ mod backup;
 mod calls;
 mod clipboard;
 mod convo;
+mod crash;
 mod demo;
 mod demo_site;
 mod emoji;
@@ -68,12 +69,18 @@ fn main() -> anyhow::Result<()> {
         logger.target(env_logger::Target::Pipe(Box::new(f)));
     }
     logger.format_timestamp_millis().init();
-    // a panic closes the app without a Windows crash report, so its place goes into hearth.log
+    crash::install(&log_file.with_extension("previous.log"));
+    // a panic closes the app without a Windows crash report, so its place goes into hearth.log and a report for the server
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("panic: {info}");
+        crash::panicked(info);
         default_hook(info);
     }));
+    // before the window system is asked for: this one also runs without a screen
+    if let Some(kind) = std::env::args().find_map(|a| a.strip_prefix("--demo-crash=").map(str::to_string)) {
+        crash::demo(&kind);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
     let _guard = rt.enter();
     select_backend();

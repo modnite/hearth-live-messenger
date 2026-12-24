@@ -245,6 +245,8 @@ impl Options {
                     None => action("update-check", &crate::updater::status(), "Check", false),
                 },
                 switch("update-notify", "Tell me about updates", p.update_notify),
+                item("title", "", "Problems"),
+                switch("crash-reports", "Send crash reports to your Hearth server", p.crash_reports),
             ],
         };
         self.fields.borrow_mut().clear();
@@ -298,6 +300,7 @@ impl Options {
                 "sounds" => p.sounds = v,
                 "chat-sounds" => p.chat_sounds = v,
                 "update-notify" => p.update_notify = v,
+                "crash-reports" => p.crash_reports = v,
                 "tiles" => p.tiles = v,
                 "footer" => p.footer = v,
                 "doodles" => p.doodles = v,
