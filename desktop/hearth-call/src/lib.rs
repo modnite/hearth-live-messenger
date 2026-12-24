@@ -218,7 +218,7 @@ impl CallEngine {
     }
 
     /// Whether a call should start with the camera on: with a real camera, or a virtual one that was picked.
-    /// OBS's is there on every computer that has OBS, and shows a test card until it is started.
+    /// OBS's is there on every computer that has OBS, whether or not it is started.
     pub fn camera_ready(picked: Option<&str>) -> bool {
         Camera::list().iter().any(|d| !d.id.starts_with("ds:") || picked == Some(d.id.as_str()))
     }

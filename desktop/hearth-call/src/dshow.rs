@@ -211,6 +211,18 @@ fn choose(pin: &IPin) {
     }
 }
 
+/// Whether the camera knows what it would send. OBS's doesn't until it is started in OBS, and its
+/// code crashes, and Hearth with it, when it is connected anyway.
+fn has_format(pin: &IPin) -> bool {
+    // no way to ask: an ordinary filter then says no by itself when it is connected
+    let Ok(config) = pin.cast::<IAMStreamConfig>() else { return true };
+    // SAFETY: the type is ours to free, which Kind does.
+    unsafe {
+        let Ok(kind) = config.GetFormat().map(Kind) else { return false };
+        kind.0.as_ref().is_some_and(|k| k.cbFormat > 0 && !k.pbFormat.is_null())
+    }
+}
+
 struct Graph {
     control: IMediaControl,
     grabber: ISampleGrabber,
@@ -245,6 +257,9 @@ fn build(name: &str) -> Result<Graph> {
             .FindPin(&camera, PINDIR_OUTPUT, Some(&PIN_CATEGORY_CAPTURE), None, true, 0)
             .or_else(|_| builder.FindPin(&camera, PINDIR_OUTPUT, None, None, true, 0))?;
         choose(&from);
+        if !has_format(&from) {
+            return Err(MF_E_NOT_AVAILABLE.into());
+        }
 
         let grabber: ISampleGrabber = sink.cast()?;
         let into = builder.FindPin(&sink, PINDIR_INPUT, None, None, true, 0)?;
@@ -310,7 +325,11 @@ pub fn run(name: &str, stop: &AtomicBool, ready: impl FnOnce(std::result::Result
         Ok(g) => g,
         Err(e) => {
             log::warn!("camera: {name}: {e}");
-            return say(Err(message(if e.code() == MF_E_NOT_FOUND { "not found".into() } else { e.to_string() }.as_str())));
+            return say(Err(match e.code() {
+                MF_E_NOT_FOUND => message("not found"),
+                MF_E_NOT_AVAILABLE => format!("{name} isn't sending a picture. Start it in its own app first."),
+                _ => message(&e.to_string()),
+            }));
         }
     };
     while !stop.load(Ordering::Relaxed) {
