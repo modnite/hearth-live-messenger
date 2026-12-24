@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 /** The app without the manifest's startup providers, which Robolectric does not run. */
 class ServerTestApp : HearthApp() {
     override fun onCreate() {
-        androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build())
+        if (!androidx.work.WorkManager.isInitialized()) androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build())
         super.onCreate()
     }
 }

@@ -9,7 +9,6 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
-import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -97,7 +96,7 @@ object BackupScheduler {
 
     /** Start a scheduled-style backup in the foreground service. Allowed from an exact alarm and from a tap on a notification. */
     fun startScheduledService(context: Context) {
-        runCatching { ContextCompat.startForegroundService(context, Intent(context, BackupKeepAliveService::class.java).setAction(BackupKeepAliveService.ACTION_SCHEDULED)) }
+        runCatching { BackupKeepAlive.start(context, Intent(context, BackupKeepAliveService::class.java).setAction(BackupKeepAliveService.ACTION_SCHEDULED)) }
             .onFailure { waitForNetwork(context, context.hearth.backup.settings.wifiOnly) }
     }
 

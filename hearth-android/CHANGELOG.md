@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Fixed a crash when the app is left while a backup runs and the backup ends, or you come back, in the same moment.
+
 ## 1.22.1 (23 Dec)
 - With a mouse, the wheel over the strip of pictures in the media viewer moves through them.
 

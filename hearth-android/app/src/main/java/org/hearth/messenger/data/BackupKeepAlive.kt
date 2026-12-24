@@ -33,14 +33,19 @@ class BackupKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = applicationContext.hearth
-        if (intent?.action == ACTION_CANCEL) { app.backup.cancel(); stopSelf(); return START_NOT_STICKY }
-        if (intent?.action == ACTION_SCHEDULED) { runScheduled(); return START_NOT_STICKY }
+        latestStart = startId
+        if (intent?.action == ACTION_CANCEL) { app.backup.cancel(); stopSelf(startId); return START_NOT_STICKY }
+        // Android ends the app when a service it was asked to start in the foreground stops before it got there, so that comes first,
+        // even when the backup is already over or the app is back in front.
+        val back = BackupKeepAlive.arrived()
+        if (intent?.action == ACTION_SCHEDULED) { runScheduled(); if (back) leave(); return START_NOT_STICKY }
         val now = app.backup.activity.value
-        if (now == null) { stopSelf(); return START_NOT_STICKY }
-        startAs(notification(now))
-        scope.launch {
+        startAs(notification(now ?: BackupActivity(false, "Finishing\u2026", false)))
+        if (now == null || back) { leave(); return START_NOT_STICKY }
+        watching?.cancel()
+        watching = scope.launch {
             app.backup.activity.collect { a ->
-                if (a == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+                if (a == null) leave()
                 else getSystemService(NotificationManager::class.java).notify(ID, notification(a))
             }
         }
@@ -48,6 +53,12 @@ class BackupKeepAliveService : Service() {
     }
 
     override fun onDestroy() { scope.cancel(); runCatching { if (lock?.isHeld == true) lock?.release() } }
+
+    @Volatile private var latestStart = 0
+    private var watching: kotlinx.coroutines.Job? = null
+
+    /** Stops, unless Android has another start waiting: that one has to reach the foreground first, and stops by itself if there is nothing to do. */
+    private fun leave() { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(latestStart) }
 
     private var lock: android.os.PowerManager.WakeLock? = null
     private var scheduled: kotlinx.coroutines.Job? = null
@@ -66,7 +77,7 @@ class BackupKeepAliveService : Service() {
             try { BackupScheduler.runScheduled(applicationContext) } finally {
                 watch.cancel()
                 runCatching { if (lock?.isHeld == true) lock?.release() }
-                stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
+                leave()
             }
         }
     }
@@ -130,15 +141,36 @@ object BackupNotice {
 }
 
 object BackupKeepAlive {
+    // Starts Android has not delivered yet, and whether the app came back to the front meanwhile. Stopping the service before such a start
+    // is delivered makes Android end the app, so the service is left to stop itself once it has arrived.
+    private var waiting = 0
+    private var stopOnArrival = false
+
+    /** Asks for the service in the foreground. Throws when Android refuses. */
+    @Synchronized fun start(context: Context, intent: Intent) {
+        ContextCompat.startForegroundService(context, intent)
+        waiting++
+        stopOnArrival = false
+    }
+
+    /** A start reached the service. True when the app is back in front and the service should go again. */
+    @Synchronized internal fun arrived(): Boolean {
+        if (waiting > 0) waiting--
+        if (waiting > 0 || !stopOnArrival) return false
+        stopOnArrival = false
+        return true
+    }
+
     /** The app was left while a backup runs: keep it going with a notification. (Android may refuse a start from the background; the backup then simply goes on while the process lives.) */
     fun onLeft(context: Context) {
         if (context.hearth.backup.activity.value?.restore == false) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, BackupKeepAliveService::class.java)) }
+            runCatching { start(context, Intent(context, BackupKeepAliveService::class.java)) }
         }
     }
 
     /** The app is back in front: the strip shows the backup again and the notification goes. */
-    fun onReturned(context: Context) {
+    @Synchronized fun onReturned(context: Context) {
+        if (waiting > 0) { stopOnArrival = true; return }
         runCatching { context.stopService(Intent(context, BackupKeepAliveService::class.java)) }
     }
 }
