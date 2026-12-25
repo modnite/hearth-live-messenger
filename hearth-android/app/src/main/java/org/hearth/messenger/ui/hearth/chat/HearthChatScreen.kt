@@ -289,7 +289,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     LaunchedEffect(roomId) {
         app.repo.nudges.collect { (r, _) ->
             if (r != roomId) return@collect
-            buzz(context)
+            nudgeBuzz(context)
             app.sounds.nudge()
             for (step in listOf(14f, -14f, 11f, -11f, 7f, -7f, 3f, 0f)) shake.animateTo(step, tween(55))
         }
@@ -297,9 +297,10 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val sendNudge: () -> Unit = {
         app.realtime.nudge(roomId)
         app.repo.noteNudge(roomId, app.repo.me.value?.id ?: "")
-        buzz(context)
+        nudgeBuzz(context)
         app.sounds.nudge()
-        scope.launch { for (step in listOf(10f, -10f, 6f, -6f, 0f)) shake.animateTo(step, tween(50)) }
+        // Tapping faster than it shakes: the shake going on is finished first, so the chat never sits still halfway.
+        if (!shake.isRunning) scope.launch { for (step in listOf(10f, -10f, 6f, -6f, 0f)) shake.animateTo(step, tween(50)) }
     }
 
     // Read incoming messages aloud, in order.
@@ -342,7 +343,10 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     }
 
     // The transcript, oldest first: messages, nudge lines among them by time, and a note where the day changes.
-    val nudgeNotes by app.repo.nudgeNotes.collectAsState()
+    // In a flood of nudges the count is redrawn a few times a second, not for every nudge (each redraw goes over the whole transcript).
+    val nudgeNotes by remember {
+        kotlinx.coroutines.flow.flow { app.repo.nudgeNotes.collect { emit(it); delay(200) } }
+    }.collectAsState(app.repo.nudgeNotes.value)
     val roomNotes = nudgeNotes[roomId].orEmpty()
     val byId = remember(messages) { messages.associateBy { it.id } }
     val pinnedIds = room?.pinned.orEmpty().map { it.id }.toSet()
@@ -1347,6 +1351,16 @@ private fun buzz(context: Context) {
     val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
     if (android.os.Build.VERSION.SDK_INT >= 26) vibrator.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 90, 60, 90, 60, 160), -1))
     else @Suppress("DEPRECATION") vibrator.vibrate(longArrayOf(0, 90, 60, 90, 60, 160), -1)
+}
+
+private var lastNudgeBuzz = 0L
+
+/** The buzz of a nudge. In a flood of them it buzzes once a second: started anew for each one it would never get past its first beat. */
+private fun nudgeBuzz(context: Context) {
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastNudgeBuzz < 1000) return
+    lastNudgeBuzz = now
+    buzz(context)
 }
 
 /** What each server last said about calls, kept for the life of the process so a chat opens with the right header straight away. */

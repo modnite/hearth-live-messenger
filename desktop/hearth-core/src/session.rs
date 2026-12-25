@@ -50,7 +50,9 @@ pub enum SessionEvent {
     ContactsChanged,
     PresenceChanged(HearthUser),
     TypingChanged { room_id: String, user_id: String, typing: bool },
-    Nudged { room_id: String, from_user_id: String },
+    Nudged { room_id: String, from_user_id: String, count: u32 },
+    /// The server has something to say after a long run of nudges sent from here.
+    NudgeSurprise { text: String },
     PinsChanged { room_id: String, pinned: Vec<Message> },
     /// My pinned history changed: the chat's banner may have closed (an empty `room_id` = every chat).
     PinHistoryChanged { room_id: String },
@@ -684,6 +686,16 @@ impl Session {
         self.require_realtime()?.set_typing(room_id, typing).await
     }
 
+    /// Over the open channel, so any number a second costs next to nothing; the ordinary request only while the channel is down.
+    pub async fn nudge(&self, room_id: &str) -> Result<()> {
+        if let Some(rt) = self.realtime() {
+            if rt.send_nudge(room_id).await.is_ok() {
+                return Ok(());
+            }
+        }
+        self.api().nudge(room_id).await
+    }
+
     fn require_realtime(&self) -> Result<Realtime> {
         self.realtime().ok_or_else(|| Error::InvalidOperation("realtime channel is not started".into()))
     }
@@ -863,7 +875,12 @@ impl Session {
             RealtimeEvent::Typing { room_id, user_id, typing } => {
                 self.emit(SessionEvent::TypingChanged { room_id: opt(&room_id), user_id: opt(&user_id), typing: typing.unwrap_or(false) })
             }
-            RealtimeEvent::Nudge { room_id, user_id } => self.emit(SessionEvent::Nudged { room_id: opt(&room_id), from_user_id: opt(&user_id) }),
+            RealtimeEvent::Nudge { room_id, user_id, count } => self.emit(SessionEvent::Nudged { room_id: opt(&room_id), from_user_id: opt(&user_id), count }),
+            RealtimeEvent::NudgeSurprise { text } => {
+                if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+                    self.emit(SessionEvent::NudgeSurprise { text: text.chars().take(300).collect() });
+                }
+            }
             RealtimeEvent::RoomUpdated(Some(room)) => {
                 {
                     let mut st = self.inner.state.lock();

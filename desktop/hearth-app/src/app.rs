@@ -76,6 +76,8 @@ pub struct App {
     news: RefCell<crate::news::News>,
     pub call: RefCell<Option<Rc<CallCtl>>>,
     pub rings: RefCell<Vec<Rc<crate::ring::Ring>>>,
+    /// When each chat was last nudged by someone else.
+    nudged_at: RefCell<HashMap<String, std::time::Instant>>,
     pub options: RefCell<Option<Rc<crate::options::Options>>>,
     pub pictures: Pictures,
     pub prefs: RefCell<Prefs>,
@@ -114,6 +116,7 @@ pub fn run() -> anyhow::Result<()> {
         news: Default::default(),
         call: RefCell::new(None),
         rings: RefCell::new(vec![]),
+        nudged_at: RefCell::new(HashMap::new()),
         options: RefCell::new(None),
         pictures: Pictures::default(),
         prefs: RefCell::new(prefs),
@@ -900,19 +903,23 @@ impl App {
                 }
             }
             // My own, sent from another device, or in an archived chat: noted if the chat is open, but it doesn't open it.
-            Nudged { room_id, from_user_id } if from_user_id == self.me_id() || self.archived(&room_id) => {
+            Nudged { room_id, from_user_id, count } if from_user_id == self.me_id() || self.archived(&room_id) => {
                 let c = self.convs.borrow().get(&room_id).cloned();
                 if let Some(c) = c {
-                    c.nudged(self, &from_user_id);
+                    c.nudged(self, &from_user_id, count);
                 }
             }
-            Nudged { room_id, from_user_id } => {
-                {
-                    crate::sounds::nudge(Some(self.main.global::<MainState>().get_server().to_string()));
-                }
-                let c = self.open_room(&room_id);
+            NudgeSurprise { text } => crate::alarm::show(&text),
+            Nudged { room_id, from_user_id, count } => {
+                crate::sounds::nudge(Some(self.main.global::<MainState>().get_server().to_string()));
+                // The first nudge brings the chat forward. The rest of a run leaves the windows alone, or nothing else could be used meanwhile.
+                let now = std::time::Instant::now();
+                let last = self.nudged_at.borrow_mut().insert(room_id.clone(), now);
+                let going = last.is_some_and(|at| now - at < std::time::Duration::from_secs(5));
+                let open = self.convs.borrow().get(&room_id).cloned();
+                let c = if going && open.is_some() { open } else { self.open_room(&room_id) };
                 if let Some(c) = c {
-                    c.nudged(self, &from_user_id);
+                    c.nudged(self, &from_user_id, count);
                 }
             }
             PinHistoryChanged { room_id } => {

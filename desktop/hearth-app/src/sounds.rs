@@ -30,12 +30,14 @@ const OUT: &[u8] = include_bytes!("../res/sounds/chat_out.wav");
 const TYPING: &[u8] = include_bytes!("../res/sounds/chat_typing.wav");
 const CALL_END: &[u8] = include_bytes!("../res/sounds/call_end.wav");
 const NOTIFY: &[u8] = include_bytes!("../res/sounds/hearth_notify.wav");
+const ALARM: &[u8] = include_bytes!("../res/sounds/alarm.wav");
 const RING: &[u8] = include_bytes!("../res/sounds/hearth_ring.wav");
 
 enum Cmd {
     Play(Kind),
     Nudge(Vec<u8>),
     Ring(bool),
+    Alarm(bool),
 }
 
 static TX: OnceLock<mpsc::Sender<Cmd>> = OnceLock::new();
@@ -59,6 +61,7 @@ fn player(rx: mpsc::Receiver<Cmd>) {
     use rodio::Source;
     use crate::out::Playing;
     let mut ring: Option<Playing> = None;
+    let mut alarm: Option<Playing> = None;
     let mut nudges: Vec<(Playing, Instant)> = Vec::new();
     let mut effects: Vec<Playing> = Vec::new();
     while let Ok(cmd) = rx.recv() {
@@ -83,6 +86,14 @@ fn player(rx: mpsc::Receiver<Cmd>) {
                 }
                 if let Some(p) = rodio::Decoder::new(Cursor::new(bytes)).ok().and_then(|d| crate::out::play(d, 1.0, 1.0)) {
                     nudges.push((p, Instant::now()));
+                }
+            }
+            Cmd::Alarm(on) => {
+                if let Some(s) = alarm.take() {
+                    s.stop();
+                }
+                if on {
+                    alarm = rodio::Decoder::new(Cursor::new(ALARM)).ok().and_then(|d| crate::out::play(d.repeat_infinite(), 1.0, 1.0));
                 }
             }
             Cmd::Ring(on) => {
@@ -149,6 +160,11 @@ pub fn ring(on: bool) {
     let _ = tx().send(Cmd::Ring(on));
 }
 
+/// The siren of the alarm window (alarm.rs), over and over until it is turned off. As loud as the computer is set to.
+pub fn alarm(on: bool) {
+    let _ = tx().send(Cmd::Alarm(on));
+}
+
 fn nudge_file() -> std::path::PathBuf {
     hearth_core::store::data_dir().join("nudge-v2.mp3")
 }
@@ -189,6 +205,10 @@ pub fn fetch_nudge(server: Option<String>) {
             Ok(r) => log::warn!("sounds: nudge sound {url} -> {}", r.status()),
             Err(e) => log::warn!("sounds: nudge sound {url}: {e}"),
         }
+        if !nudge_file().exists() {
+            // every nudge asks again while there is no sound: once a minute is enough
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         FETCHING.store(false, Ordering::Relaxed);
     });
 }
@@ -199,7 +219,7 @@ mod tests {
 
     #[test]
     fn every_sound_decodes() {
-        for (name, b) in [("in", IN), ("out", OUT), ("typing", TYPING), ("end", CALL_END), ("notify", NOTIFY), ("ring", RING)] {
+        for (name, b) in [("in", IN), ("out", OUT), ("typing", TYPING), ("end", CALL_END), ("notify", NOTIFY), ("ring", RING), ("alarm", ALARM)] {
             assert!(rodio::Decoder::new(Cursor::new(b)).is_ok(), "{name}");
         }
     }

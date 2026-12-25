@@ -4,19 +4,28 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const OFFSETS: [(i32, i32); 8] = [(-8, 0), (8, 3), (-6, -3), (6, 2), (-4, 0), (4, -2), (-2, 1), (0, 0)];
+/// A new shake starts at most this often.
+const EVERY: Duration = Duration::from_millis(1000);
 
 thread_local! {
     /// The shake going on now, if any; a nudge in the middle of one doesn't start a second.
     static RUNNING: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub fn shake(w: &ConversationWindow) {
     if RUNNING.with(|r| r.borrow().as_ref().map(|t| t.running()).unwrap_or(false)) {
         return;
     }
+    // Nudges one after another shake it once a second. In between the window sits where it belongs, so it can't creep across the screen and can still
+    // be moved and used.
+    if LAST.get().is_some_and(|at| at.elapsed() < EVERY) {
+        return;
+    }
+    LAST.set(Some(Instant::now()));
     let weak = w.as_weak();
     // a chat the nudge just opened has no place on the screen yet: give the desktop a moment to put it there
     let wait = Cell::new(if w.window().is_visible() && w.window().position() != PhysicalPosition::default() { 0 } else { 6 });

@@ -17,14 +17,14 @@ struct NudgeLine {
     text: String,
 }
 
-fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeLine>, from: &str, name: &str, now: i64) {
+fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeLine>, from: &str, name: &str, now: i64, n: u32) {
     const MERGE_MS: i64 = 60_000;
     let count = match nudges.get(from) {
-        Some(n) if now - n.at < MERGE_MS => {
-            lines.retain(|(at, text)| !(*at == n.at && *text == n.text));
-            n.count + 1
+        Some(last) if now - last.at < MERGE_MS => {
+            lines.retain(|(at, text)| !(*at == last.at && *text == last.text));
+            last.count.saturating_add(n)
         }
-        _ => 1,
+        _ => n,
     };
     let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
     lines.push((now, text.clone()));
@@ -45,6 +45,8 @@ pub struct Conv {
     extra_lines: RefCell<Vec<(i64, String)>>,
     /// Everyone's newest nudge line, as on Android (NudgeNotes.kt).
     nudges: RefCell<HashMap<String, NudgeLine>>,
+    /// The transcript is about to be redrawn for nudges that came in (a flood is redrawn a few times a second, not once per nudge).
+    nudge_redraw: Cell<bool>,
     /// When someone was last seen typing here, for the typing sound.
     typing_heard: Cell<Option<Instant>>,
     reply_to: RefCell<Option<String>>,
@@ -157,6 +159,7 @@ impl Conv {
             messages: RefCell::new(vec![]),
             extra_lines: RefCell::new(vec![]),
             nudges: RefCell::new(HashMap::new()),
+            nudge_redraw: Cell::new(false),
             typing_heard: Cell::new(None),
             reply_to: RefCell::new(None),
             editing: RefCell::new(None),
@@ -322,7 +325,7 @@ impl Conv {
             if let Some(s) = c.session(&app) {
                 let room = c.room_id.clone();
                 tokio::spawn(async move {
-                    let _ = s.api().nudge(&room).await;
+                    let _ = s.nudge(&room).await;
                 });
             }
             // The line is added when the server sends the nudge back to us (see `nudged`), so each one is counted once.
@@ -999,18 +1002,29 @@ impl Conv {
 
     /// Adds a nudge line, Hearth Live Messenger for Android's rule (NudgeNotes.kt): someone nudging again within a minute of their last nudge turns
     /// their line into "Name sent a nudge ×N", moved down to now, also when others nudged in between.
-    fn note_nudge(&self, app: &App, from: &str) {
+    fn note_nudge(self: &Rc<Self>, app: &App, from: &str, count: u32) {
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
-        add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis());
-        self.rebuild(app);
+        add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis(), count);
+        if !self.nudge_redraw.replace(true) {
+            let room = self.room_id.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(120), move || {
+                ui(move |app| {
+                    let c = app.convs.borrow().get(&room).cloned();
+                    if let Some(c) = c {
+                        c.nudge_redraw.set(false);
+                        c.rebuild(app);
+                    }
+                })
+            });
+        }
     }
 
     pub fn stop_timers(&self) {
         self.timers.borrow().iter().for_each(|t| t.stop());
     }
 
-    pub fn nudged(&self, app: &App, from: &str) {
-        self.note_nudge(app, from);
+    pub fn nudged(self: &Rc<Self>, app: &App, from: &str, count: u32) {
+        self.note_nudge(app, from, count);
         // Our own nudge already shook the window when the button was pressed.
         if from != app.me_id() && app.prefs.borrow().shake_on_nudge {
             crate::shake::shake(&self.win);
@@ -2087,7 +2101,7 @@ mod nudge_tests {
     fn run(seq: &[(&str, i64)]) -> Vec<String> {
         let (mut lines, mut nudges) = (vec![], HashMap::new());
         for (who, at) in seq {
-            add_nudge(&mut lines, &mut nudges, who, who, *at);
+            add_nudge(&mut lines, &mut nudges, who, who, *at, 1);
         }
         lines.into_iter().map(|(_, t)| t).collect()
     }
@@ -2096,6 +2110,14 @@ mod nudge_tests {
     fn back_and_forth_keeps_one_line_each() {
         assert_eq!(run(&[("B", 0), ("You", 1_000), ("B", 2_000)]), ["You sent a nudge", "B sent a nudge \u{00D7}2"]);
         assert_eq!(run(&[("B", 0), ("You", 1_000), ("B", 2_000), ("You", 3_000)]), ["B sent a nudge \u{00D7}2", "You sent a nudge \u{00D7}2"]);
+    }
+
+    #[test]
+    fn nudges_that_came_together_all_count() {
+        let (mut lines, mut nudges) = (vec![], HashMap::new());
+        add_nudge(&mut lines, &mut nudges, "B", "B", 0, 3);
+        add_nudge(&mut lines, &mut nudges, "B", "B", 50, 4);
+        assert_eq!(lines, [(50, "B sent a nudge \u{00D7}7".to_string())]);
     }
 
     #[test]

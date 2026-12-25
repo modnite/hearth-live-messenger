@@ -19,6 +19,12 @@ class NudgeNotesTest {
         assertEquals(listOf("B sent a nudge ×17"), l.map { it.text })
     }
 
+    @Test fun nudgesThatCameTogetherAllCount() {
+        var l = NudgeNotes.add(emptyList(), "b", "B", 0, ::id, 3)
+        l = NudgeNotes.add(l, "b", "B", 50, ::id, 4)
+        assertEquals(listOf("B sent a nudge ×7"), l.map { it.text })
+    }
+
     @Test fun aPauseOverAMinuteStartsANewLine() {
         var l = NudgeNotes.add(emptyList(), "b", "B", 0, ::id)
         l = NudgeNotes.add(l, "b", "B", 30_000, ::id)
