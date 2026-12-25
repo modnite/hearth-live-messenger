@@ -1,5 +1,6 @@
 //! Voice notes, as on Android: record in the message box (saved as 16 kHz mono WAV, which every Hearth client plays),
 //! and play them in the chat with a seek bar and a speed button. Only one plays at a time.
+use crate::blob::Blob;
 #[cfg(not(target_os = "linux"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Cursor;
@@ -23,7 +24,7 @@ pub struct PlayState {
 
 enum Cmd {
     /// the bytes, and whether it is a sound file rather than a voice note
-    Load(String, Vec<u8>, bool),
+    Load(String, Blob, bool),
     Toggle,
     Seek(f32),
     Speed(f32),
@@ -68,7 +69,7 @@ impl Player {
             s.failed = true;
         }
     }
-    pub fn load(&self, id: &str, bytes: Vec<u8>, file: bool) {
+    pub fn load(&self, id: &str, bytes: Blob, file: bool) {
         self.send(Cmd::Load(id.to_string(), bytes, file));
     }
     pub fn toggle(&self) {
@@ -92,20 +93,23 @@ enum Track {
     /// A voice note, decoded whole.
     Clip { samples: Vec<i16>, channels: u16, rate: u32 },
     /// A sound file, decoded as it plays; it can be any format and an hour long.
-    File(Arc<Vec<u8>>),
+    File(Blob),
 }
 
 impl Track {
     /// And how long it is in seconds.
-    fn clip(bytes: &Arc<Vec<u8>>) -> Option<(Track, f32)> {
+    fn clip(bytes: &Blob) -> Option<(Track, f32)> {
         use rodio::Source;
+        if bytes.len() > 100 << 20 {
+            return None; // it would fill the memory
+        }
         let d = rodio::Decoder::new(Cursor::new(bytes.to_vec())).ok()?;
         let (channels, rate) = (d.channels().max(1), d.sample_rate());
         let samples: Vec<i16> = d.collect();
         let dur = samples.len() as f32 / channels as f32 / rate.max(1) as f32;
         (!samples.is_empty() && rate > 0).then_some((Track::Clip { samples, channels, rate }, dur))
     }
-    fn file(bytes: &Arc<Vec<u8>>) -> Option<(Track, f32)> {
+    fn file(bytes: &Blob) -> Option<(Track, f32)> {
         let (_, dur) = crate::video::sound(bytes.clone(), 0.0).map_err(|e| log::warn!("sound file: {e}")).ok()?;
         Some((Track::File(bytes.clone()), dur as f32))
     }
@@ -132,7 +136,6 @@ fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
                 if let Some(s) = sink.take() {
                     s.stop();
                 }
-                let bytes = Arc::new(bytes);
                 let decoded = if file { Track::file(&bytes).or_else(|| Track::clip(&bytes)) } else { Track::clip(&bytes).or_else(|| Track::file(&bytes)) };
                 let mut st = state.lock().unwrap();
                 if st.id != id {
@@ -396,7 +399,7 @@ mod tests {
         let mut seen = 0;
         for f in std::fs::read_dir(dir).unwrap().flatten() {
             let name = f.file_name().to_string_lossy().to_string();
-            let bytes = std::sync::Arc::new(std::fs::read(f.path()).unwrap());
+            let bytes = crate::blob::Blob::read(&f.path()).unwrap();
             let (s, length) = crate::video::sound(bytes.clone(), 0.0).unwrap_or_else(|e| panic!("{name}: {e}"));
             let all: Vec<i16> = s.collect();
             let secs = all.len() as f64 / 96_000.0;

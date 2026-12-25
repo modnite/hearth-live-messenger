@@ -1786,7 +1786,7 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
     p.loading(&key);
     let room = room.to_string();
     tokio::spawn(async move {
-        match s.download_attachment(&room, &a).await {
+        match crate::blob::fetch(&s, &room, &a, |_, _| {}).await {
             Ok(Some(bytes)) => crate::voice::player().load(&key, bytes, !a.is_voice()),
             _ => crate::voice::player().failed(&key),
         }

@@ -153,9 +153,9 @@ pub struct Sound {
 }
 
 /// A sound file from `at` seconds on, decoded as it plays (an album side would fill the memory), and how long the whole of it is.
-pub fn sound(bytes: Arc<Vec<u8>>, at: f64) -> anyhow::Result<(Sound, f64)> {
+pub fn sound(bytes: Blob, at: f64) -> anyhow::Result<(Sound, f64)> {
     let len = bytes.len() as u64;
-    let mut file = File::open(Cursor::new(Shared(bytes)), len, SOUND, 1)?;
+    let mut file = File::open(Cursor::new(bytes), len, SOUND, 1)?;
     let length = file.length();
     if at > 0.0 {
         file.seek(at);
