@@ -183,18 +183,18 @@ impl Options {
             }
             "Chats and calls" => {
                 let mut items = vec![
-                switch("enter-sends", "Enter sends", p.enter_sends),
-                switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
-                switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
-                switch("send-hd", "Send photos and videos in HD", p.send_hd),
-                switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
-                // Bulk purge of my pinned history; the first click asks, the second clears.
-                if self.fields.borrow().contains_key("clear-pins:armed") {
-                    action("clear-pins", "Clear pinned history in every chat?", "Clear", true)
-                } else {
-                    action("clear-pins", "Pinned history", "Clear", true)
-                },
-            ];
+                    switch("enter-sends", "Enter sends", p.enter_sends),
+                    switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
+                    switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
+                    switch("send-hd", "Send photos and videos in HD", p.send_hd),
+                    switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
+                    // Bulk purge of my pinned history; the first click asks, the second clears.
+                    if self.fields.borrow().contains_key("clear-pins:armed") {
+                        action("clear-pins", "Clear pinned history in every chat?", "Clear", true)
+                    } else {
+                        action("clear-pins", "Pinned history", "Clear", true)
+                    },
+                ];
                 // Kept by the server, for every device; one too old to know about it has no switch.
                 let me = app.me();
                 if me.voice_notes_off_since.is_some() {
