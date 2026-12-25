@@ -29,6 +29,7 @@ mod route;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
+mod sharefit;
 mod uplink;
 #[cfg(windows)]
 mod win;
@@ -57,10 +58,9 @@ use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::video_frame::native::VideoFrameBufferExt as _;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
-    I420Buffer, RtcVideoSource, VideoFormatType, VideoFrame, VideoResolution, VideoRotation,
+    I420Buffer, RtcVideoSource, VideoBuffer, VideoFrame, VideoResolution, VideoRotation,
 };
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
@@ -73,6 +73,7 @@ pub use background::Background;
 use background::BackgroundFilter;
 use camera::Camera;
 use line::{own_address, Line, Moves, Traffic};
+use sharefit::ShareFit;
 use uplink::{Sending, Uplink};
 use livekit::webrtc::audio_source::RtcAudioSource;
 use model::user_of;
@@ -129,6 +130,7 @@ struct Inner {
     pictures: Mutex<HashMap<String, Picture>>,
     /// How big each picture is shown, in screen pixels, and whether it fills that space.
     shown: Mutex<HashMap<String, ((u32, u32), bool)>>,
+    share_flow: Arc<sharefit::Flow>,
     /// What happens to the room behind me, and the filter doing it (kept only while it is wanted).
     background: Mutex<Background>,
     filter: Mutex<Option<BackgroundFilter>>,
@@ -153,6 +155,7 @@ impl CallEngine {
                 state: Mutex::new(State { mic_on: true, cam_on: true, ..Default::default() }),
                 pictures: Mutex::new(HashMap::new()),
                 shown: Mutex::new(HashMap::new()),
+                share_flow: Default::default(),
                 background: Mutex::new(Background::Off),
                 filter: Mutex::new(None),
                 background_broke: AtomicBool::new(false),
@@ -181,6 +184,11 @@ impl CallEngine {
         if shown.get(id) != Some(&(size, fill)) {
             shown.insert(id.to_string(), (size, fill));
         }
+    }
+
+    /// The size to make a picture of `id` in.
+    fn size_for(&self, id: &str, full: (u32, u32)) -> (u32, u32) {
+        self.inner.shown.lock().get(id).and_then(|(space, fill)| shown_size(full, *space, *fill)).unwrap_or(full)
     }
 
     pub fn mic_on(&self) -> bool {
@@ -410,6 +418,7 @@ impl CallEngine {
         let mut moves = Moves::new(own_address());
         let mut moved_at: Option<Instant> = None;
         let mut uplink = Uplink::new(Instant::now());
+        let mut share_fit = ShareFit::default();
         let mut cam_was_on = false;
         let mut lost = false;
         loop {
@@ -444,6 +453,7 @@ impl CallEngine {
                 moved_at = Some(now);
                 log::info!("call: {}, moving the call over", if moved { "another network" } else { "nothing arrives" });
                 uplink.new_line(now);
+                share_fit = ShareFit::default();
                 let room = room.clone();
                 self.inner.rt.spawn(async move {
                     // A new connection, not a repair of the old one: after a repair the server goes on believing the
@@ -456,7 +466,34 @@ impl CallEngine {
             }
             if let (Some(stats), true, false) = (&stats, connected, lost) {
                 self.fit_camera_to_line(&room, &stats.publisher_stats, &mut uplink, &mut cam_was_on, now);
+                self.fit_share_to_line(&stats.publisher_stats, &mut share_fit);
             }
+        }
+    }
+
+    /// Makes a shared screen that moves smaller when its pictures don't get through.
+    fn fit_share_to_line(&self, stats: &[RtcStats], fit: &mut ShareFit) {
+        let track = {
+            let s = self.inner.state.lock();
+            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q)| *q == ShareQuality::Everyday)).map(|t| t.rtc_track().id())
+        };
+        let source = track.and_then(|id| {
+            stats.iter().find_map(|s| match s {
+                RtcStats::MediaSource(m) if m.source.track_identifier == id => Some(&m.rtc.id),
+                _ => None,
+            })
+        });
+        let Some(source) = source else {
+            *fit = ShareFit::default();
+            self.inner.share_flow.whole();
+            return;
+        };
+        let sent = stats.iter().find_map(|s| match s {
+            RtcStats::OutboundRtp(o) if o.outbound.media_source_id == *source => Some(o.outbound.frames_per_second),
+            _ => None,
+        });
+        if let Some(sent) = sent {
+            fit.look(&self.inner.share_flow, sent);
         }
     }
 
@@ -598,7 +635,27 @@ impl CallEngine {
             let mut stream = NativeVideoStream::new(track.rtc_track());
             let subscribed = std::time::Instant::now();
             let mut first = true;
-            while let Some(frame) = stream.next().await {
+            // the last picture as it came, for when the space it is shown in changes and no new one comes
+            let mut last: Option<(I420Buffer, (u32, u32))> = None;
+            loop {
+                let frame = match tokio::time::timeout(RESIZED, stream.next()).await {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => break,
+                    Err(_) => {
+                        if me.inner.state.lock().generation != generation {
+                            break;
+                        }
+                        if let Some((full, made)) = last.as_mut() {
+                            let size = me.size_for(&id, (full.width(), full.height()));
+                            if size != *made {
+                                *made = size;
+                                let picture = screen::picture_in(full, size);
+                                me.inner.pictures.lock().insert(id.clone(), picture);
+                            }
+                        }
+                        continue;
+                    }
+                };
                 if first {
                     first = false;
                     log::info!("call: first picture from {id} {} ms after subscribing", subscribed.elapsed().as_millis());
@@ -610,16 +667,11 @@ impl CallEngine {
                 if w == 0 || h == 0 {
                     continue;
                 }
-                let size = me.inner.shown.lock().get(&id).and_then(|(space, fill)| shown_size((w, h), *space, *fill));
-                let (tw, th) = size.unwrap_or((w, h));
-                let mut rgba = vec![0u8; (tw * th * 4) as usize];
-                // libyuv's "ABGR" is R,G,B,A in memory: exactly RGBA bytes.
-                match size {
-                    Some(_) => frame.buffer.to_i420().scale(tw as i32, th as i32).to_argb(VideoFormatType::ABGR, &mut rgba, tw * 4, tw as i32, th as i32),
-                    None => frame.buffer.to_argb(VideoFormatType::ABGR, &mut rgba, w * 4, w as i32, h as i32),
-                }
-                let (w, h) = (tw, th);
-                me.inner.pictures.lock().insert(id.clone(), Picture::new(w, h, rgba));
+                let size = me.size_for(&id, (w, h));
+                let mut full = frame.buffer.to_i420();
+                let picture = screen::picture_in(&mut full, size);
+                me.inner.pictures.lock().insert(id.clone(), picture);
+                last = Some((full, size));
             }
         });
         if let Some(old) = self.inner.state.lock().video_readers.insert(sid, handle) {
@@ -1085,13 +1137,15 @@ impl CallEngine {
             (room, s.share_quality.unwrap_or(ShareQuality::Everyday))
         };
         self.report_local();
-        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
+        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, q.page());
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec: VideoCodec::VP8,
             simulcast: false,
-            video_encoding: Some(livekit::options::VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 }),
+            // a cap at exactly the share's rate would drop pictures that come a little early
+            video_encoding: Some(VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 * 1.25 }),
+            degradation_preference: Some(q.gives_up()),
             ..Default::default()
         };
         if screen::wayland() {
@@ -1165,15 +1219,22 @@ impl CallEngine {
     }
 
     /// Keeps the pictures of my own share, so I see it in the call like the others do.
-    fn own_screen(&self, room: &Room) -> impl FnMut(Picture, &AtomicBool) + Send + 'static {
+    fn own_screen(&self, room: &Room) -> screen::Preview {
         let key = picture_key(&room.local_participant().identity().to_string(), TrackSource::Screenshare);
-        let me = self.clone();
-        move |picture, stopped| {
-            let mut pictures = me.inner.pictures.lock();
-            // `stop_screen` sets this before it removes the last picture, so none can come after
-            if !stopped.load(Ordering::SeqCst) {
-                pictures.insert(key.clone(), picture);
-            }
+        let (me, id) = (self.clone(), key.clone());
+        screen::Preview {
+            flow: self.inner.share_flow.clone(),
+            size: Box::new(move |full| me.size_for(&id, full)),
+            show: {
+                let me = self.clone();
+                Box::new(move |picture, stopped| {
+                    let mut pictures = me.inner.pictures.lock();
+                    // `stop_screen` sets this before it removes the last picture, so none can come after
+                    if !stopped.load(Ordering::SeqCst) {
+                        pictures.insert(key.clone(), picture);
+                    }
+                })
+            },
         }
     }
 
@@ -1264,6 +1325,9 @@ impl Default for CallEngine {
         Self::new()
     }
 }
+
+/// How soon a picture is made anew when the space it is shown in changes and no new one comes.
+const RESIZED: Duration = Duration::from_millis(150);
 
 /// Pictures of a shared screen are kept under this prefix plus the sharer's identity.
 pub const SCREEN: &str = "screen:";

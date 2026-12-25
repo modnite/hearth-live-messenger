@@ -1,0 +1,88 @@
+package org.hearth.messenger.call
+
+import android.util.Log
+import java.util.concurrent.atomic.AtomicInteger
+import livekit.org.webrtc.VideoFrame
+import livekit.org.webrtc.VideoProcessor
+import livekit.org.webrtc.VideoSink
+
+/**
+ * How big my shared screen goes out. WebRTC never makes a shared screen smaller, so on a slow line a video or a game came out as a few
+ * pictures a second. Here a screen that moves gets smaller until its pictures get through, and one that stands still goes out whole, so that
+ * text stays readable. "Sharp text" doesn't use this. The same rule and numbers are in the desktop app (sharefit.rs).
+ */
+class ShareFit : VideoProcessor {
+    private val taken = AtomicInteger()
+    @Volatile private var size = SIZES[0]
+    @Volatile private var sink: VideoSink? = null
+
+    private var level = 0
+    private var choppy = 0
+    private var good = 0
+    private var patience = PATIENCE
+    private var sinceTry: Int? = null
+    private var busy = 0
+    private var moving = false
+    private var lastAt = 0L
+    private var lastSent = 0L
+
+    override fun setSink(sink: VideoSink?) { this.sink = sink }
+    override fun onCapturerStarted(success: Boolean) = Unit
+    override fun onCapturerStopped() = Unit
+
+    override fun onFrameCaptured(frame: VideoFrame) {
+        taken.incrementAndGet()
+        val to = sink ?: return
+        val part = size
+        if (part == 1.0) { to.onFrame(frame); return }
+        val b = frame.buffer
+        val small = b.cropAndScale(0, 0, b.width, b.height, even(b.width * part), even(b.height * part))
+        val out = VideoFrame(small, frame.rotation, frame.timestampNs)
+        try { to.onFrame(out) } finally { out.release() }
+    }
+
+    private fun even(n: Double) = (n.toInt() and 1.inv()).coerceAtLeast(2)
+
+    /** About once a second. [sent]: all pictures encoded so far. */
+    fun look(now: Long, sent: Long) {
+        val (at, before) = lastAt to lastSent
+        lastAt = now; lastSent = sent
+        val captured = taken.getAndSet(0)
+        if (at == 0L || now <= at) return
+        val per = 1000.0 / (now - at)
+        val was = size
+        size = step(captured * per, (sent - before) * per)
+        if (size != was) Log.i("Call", "screen share: ${sent - before} of $captured pictures got out, now ${(size * 100).toInt()}% of its size")
+    }
+
+    /** Both in pictures a second. Android only gives a new picture when something on the screen changed, so few of them mean it stands still. */
+    internal fun step(captured: Double, sent: Double): Double {
+        sinceTry = sinceTry?.plus(1)
+        busy = if (captured >= MOVES) busy + 1 else 0
+        if (busy >= 2) moving = true else if (captured < STILL) moving = false
+        if (!moving) { choppy = 0; return SIZES[0] }
+        if (sent < captured * ENOUGH) {
+            good = 0
+            if (++choppy >= CHOPPY_LOOKS && level < SIZES.lastIndex) {
+                level++; choppy = 0
+                // The larger size didn't fit after all: wait longer before the next try.
+                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceAtMost(PATIENCE_MOST) else PATIENCE
+                sinceTry = null
+            }
+        } else {
+            choppy = 0
+            if (++good >= patience && level > 0) { level--; good = 0; sinceTry = 0 }
+        }
+        return SIZES[level]
+    }
+
+    private companion object {
+        val SIZES = doubleArrayOf(1.0, 2.0 / 3, 0.5)
+        const val ENOUGH = 0.7
+        const val CHOPPY_LOOKS = 2
+        const val PATIENCE = 15
+        const val PATIENCE_MOST = 300
+        const val MOVES = 8.0
+        const val STILL = 5.0
+    }
+}

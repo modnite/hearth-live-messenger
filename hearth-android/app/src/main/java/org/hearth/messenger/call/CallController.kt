@@ -460,11 +460,38 @@ class CallController(private val app: HearthApp) {
         app.scope.launch {
             if (_state.value.screenOn) runCatching { room?.localParticipant?.setScreenShareEnabled(false) }
             kotlinx.coroutines.delay(350) // let the service take its new type before the capture begins
-            val ok = runCatching { room?.localParticipant?.setScreenShareEnabled(true, io.livekit.android.room.track.screencapture.ScreenCaptureParams(permission)) }.isSuccess
+            val ok = runCatching { room?.localParticipant?.let { publishScreen(it, permission, q) } }.isSuccess
             sharingStarting = false
             if (!ok) { projectionWanted = false; CallService.start(app) }
             rebuild(); push()
         }
+    }
+
+    /** As LiveKit's setScreenShareEnabled does it, but each picture goes through [ShareFit], which it has no place for. */
+    private suspend fun publishScreen(lp: io.livekit.android.room.participant.LocalParticipant, permission: android.content.Intent, q: ShareQuality) {
+        val fit = if (q == ShareQuality.Sharp) null else ShareFit()
+        val track = lp.createScreencastTrack(mediaProjectionPermissionResultData = permission, videoProcessor = fit) { lp.unpublishTrack(it) }
+        track.startForegroundService(null, null)
+        track.startCapture()
+        val sent = runCatching { lp.publishVideoTrack(track, VideoTrackPublishOptions(null, lp.screenShareTrackPublishDefaults)) }
+        if (sent.getOrDefault(false)) {
+            shareFit = fit
+            return
+        }
+        track.stopCapture(); track.stop(); track.dispose()
+        throw sent.exceptionOrNull() ?: IllegalStateException("the screen was not published")
+    }
+
+    private var shareFit: ShareFit? = null
+
+    /** Once a second: makes a shared screen that moves smaller while its pictures don't get through. */
+    private suspend fun fitShareToLine(r: Room) {
+        val fit = shareFit ?: return
+        val track = r.localParticipant.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? io.livekit.android.room.track.LocalVideoTrack
+        if (track == null) { shareFit = null; return }
+        val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
+        val sent = report.statsMap.values.firstOrNull { it.type == "outbound-rtp" && it.members["kind"] == "video" }?.members?.get("framesEncoded") as? Number ?: return
+        fit.look(android.os.SystemClock.elapsedRealtime(), sent.toLong())
     }
 
     fun stopScreen() {
@@ -958,6 +985,7 @@ class CallController(private val app: HearthApp) {
                 if (ok) {
                     if (lostAt != 0L) { lostAt = 0L; _state.update { it.copy(reconnecting = false) } }
                     runCatching { fitCameraToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
+                    runCatching { fitShareToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 } else {
                     if (lostAt == 0L) { lostAt = now; _state.update { it.copy(reconnecting = true) }; Log.w("Call", "connection lost: state=${r.state} net=$net silent=$silent") }
                     if (net && silent >= SILENT_MS) moveOver("nothing arrives", silent)
