@@ -137,6 +137,8 @@ import org.hearth.messenger.data.NudgeNote
 import org.hearth.messenger.data.Quality
 import org.hearth.messenger.data.Room
 import org.hearth.messenger.data.User
+import org.hearth.messenger.data.VoiceNotes
+import org.hearth.messenger.data.voiceNotesOff
 import org.hearth.messenger.data.mentionsMe
 import org.hearth.messenger.data.reachesMe
 import org.hearth.messenger.hearth
@@ -221,7 +223,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
         if (!opening && last != null && last.userId != (app.repo.me.value?.id ?: "") && System.currentTimeMillis() - last.createdAt < 15_000) {
             val roomNow = app.repo.rooms.value.firstOrNull { it.id == roomId }
             val named = mentionsMe(last.body, app.repo.me.value)
-            if (roomNow == null || roomNow.reachesMe(named)) app.sounds.play(SoundPlayer.Kind.In)
+            if (!VoiceNotes.hidden(last, app.repo.me.value) && (roomNow == null || roomNow.reachesMe(named))) app.sounds.play(SoundPlayer.Kind.In)
         }
     }
     val typers = typing[roomId].orEmpty().filter { it != meId }
@@ -350,18 +352,28 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val roomNotes = nudgeNotes[roomId].orEmpty()
     val byId = remember(messages) { messages.associateBy { it.id } }
     val pinnedIds = room?.pinned.orEmpty().map { it.id }.toSet()
-    val lines: List<Line> = remember(messages, roomNotes, room, meId, picked, highlight, revision, users) {
+    val myself by app.repo.me.collectAsState()
+    val voiceNotes = myself?.voiceNotesOff != true
+    val lines: List<Line> = remember(messages, roomNotes, room, meId, picked, highlight, revision, users, myself?.voiceNotesOffSince) {
         val r = room ?: return@remember emptyList()
         val notes = roomNotes.sortedBy { it.at }
         val out = ArrayList<Line>(messages.size + notes.size + 8)
         var n = 0
         var prev: Message? = null
+        var lastAt: Long? = null
         for (m in messages) {
             while (n < notes.size && notes[n].at < m.createdAt) { out.add(Line.System("n-" + notes[n].id, notes[n].text)); n++ }
-            if (prev == null || !sameDay(prev.createdAt, m.createdAt)) out.add(Line.Note("d-" + m.id, dayLabel(m.createdAt)))
+            if (lastAt == null || !sameDay(lastAt, m.createdAt)) out.add(Line.Note("d-" + m.id, dayLabel(m.createdAt)))
+            if (VoiceNotes.hidden(m, myself)) {
+                out.add(Line.System(m.id, (users[m.userId] ?: m.user)?.displayName.orEmpty().ifBlank { "Someone" } + " sent a voice note. You have voice notes turned off."))
+                prev = null
+                lastAt = m.createdAt
+                continue
+            }
             val first = prev == null || prev.userId != m.userId || !sameDay(prev.createdAt, m.createdAt) || m.createdAt - prev.createdAt > 3 * 60_000
             out.add(lineOf(app, m, r, meId, first, m.id in picked || m.id == highlight, m.id in pinnedIds, users))
             prev = m
+            lastAt = m.createdAt
         }
         while (n < notes.size) { out.add(Line.System("n-" + notes[n].id, notes[n].text)); n++ }
         out
@@ -464,6 +476,12 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     }
     DisposableEffect(Unit) { onDispose { if (recording) recorder.cancel() } }
     fun record() {
+        val r = room
+        // Someone here has voice notes off: the chat says so. In a group the others still get it.
+        if (r != null && app.repo.sayVoiceNotesOff(r)) {
+            following = true
+            if (r.isDm) return
+        }
         if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startRecording()
         else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
     }
@@ -724,7 +742,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                                   AttachKind.Stickers -> openPanelOn(2)
                               }
                           },
-                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag,
+                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag, voiceNotes = voiceNotes,
                           )
                     }
                 }
@@ -766,7 +784,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                             ShortComposer(
                                 draft, { draft = it }, onSend = { send() }, onEmoji = { toggleEmoji() }, onSticker = { openPanelOn(2) },
                                 onAttach = { focusManager.clearFocus(); keyboard?.hide(); panel = false; reactFor = null; attachOpen = true }, onMic = { record() }, field = field, drawerOpen = panel,
-                                onNudge = if (nudgeInBar) sendNudge else null,
+                                onNudge = if (nudgeInBar) sendNudge else null, voiceNotes = voiceNotes,
                             )
                         }
                     } else Composer(
@@ -774,7 +792,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                         onAttach = { focusManager.clearFocus(); keyboard?.hide(); panel = false; reactFor = null; attachOpen = true }, onMic = { record() },
                         replying = replying, onCancelReply = cancelContext, enabled = !sending, field = field,
                         replyLabel = if (editing != null) "Editing" else "Replying to", drawerOpen = panel,
-                        onNudge = if (nudgeInBar) sendNudge else null,
+                        onNudge = if (nudgeInBar) sendNudge else null, voiceNotes = voiceNotes,
                     )
                     }
                 }
@@ -940,6 +958,7 @@ private fun Attachments(
     val app = context.hearth
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         for (a in m.attachments) {
+            if (VoiceNotes.hidden(a, m.userId, m.createdAt, app.repo.me.value)) continue
             val kind = org.hearth.messenger.ui.chat.kindOf(app, a)
             val shape = RoundedCornerShape(11.dp)
             when {

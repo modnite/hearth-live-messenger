@@ -90,6 +90,7 @@ pub struct ProfileUpdate {
     pub status_message: Option<String>,
     pub avatar_color: Option<String>,
     pub wallpaper: Option<String>,
+    pub voice_notes: Option<bool>,
 }
 
 struct Inner {
@@ -402,6 +403,9 @@ impl ApiClient {
         }
         if let Some(v) = &update.wallpaper {
             payload.insert("wallpaper".into(), json!(v));
+        }
+        if let Some(v) = update.voice_notes {
+            payload.insert("voiceNotes".into(), json!(v));
         }
         let env: MeEnvelope = self.patch("api/auth/me", &Value::Object(payload)).await?;
         self.user(env)

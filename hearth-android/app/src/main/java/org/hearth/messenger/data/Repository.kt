@@ -102,6 +102,15 @@ class Repository(
         _nudgeNotes.update { all -> all + (room to NudgeNotes.add(all[room] ?: emptyList(), userId, name, now, { "nudge-" + System.nanoTime() }, count)) }
     }
 
+    /** Say in the chat, as its newest line, who else has voice notes off. False when nobody has. */
+    fun sayVoiceNotesOff(room: Room): Boolean {
+        val text = VoiceNotes.offLine(room.members.filter { it.id != _me.value?.id }.map { users.value[it.id] ?: it }) ?: return false
+        val line = NudgeNote("voice-" + System.nanoTime(), "", text, System.currentTimeMillis(), 1)
+        // Said again, the line moves down instead of piling up.
+        _nudgeNotes.update { all -> all + (room.id to listOf(line) + all[room.id].orEmpty().filter { it.text != text }) }
+        return true
+    }
+
     private val _loaded = MutableStateFlow(false)
     /** True once the first list of chats has arrived (so the UI can tell "loading" from "empty"). */
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
@@ -495,6 +504,9 @@ class Repository(
         api.changePassword(current, next)
     }
 
+    /** Switch voice notes on or off, on every device of mine. */
+    suspend fun setVoiceNotes(on: Boolean) { _me.value = api.updateMe(voiceNotes = on) }
+
     suspend fun updateProfile(displayName: String?, statusMessage: String?) {
         _me.value = api.updateMe(displayName, statusMessage)
     }
@@ -556,8 +568,10 @@ class Repository(
                 viewingRoom?.let { id -> scope.launch { runCatching { api.messages(id) }.onSuccess { l -> flowFor(id).update { merge(it, l) } } } }
             }
             "presence" -> frame["user"]?.let { runCatching { HearthJson.decodeFromJsonElement(User.serializer(), it) }.getOrNull() }?.let {
+                // Switched on another device of mine.
+                if (it.id == myId) _me.update { me -> me?.copy(voiceNotesOffSince = it.voiceNotesOffSince) }
                 if (it.id != myId) absorbUsers(listOf(it))
-                // Automatic Away and back to Available happen on the server: show them here too. Nothing else about me is taken from
+                // Automatic Away and back to Available happen on the server: show them here too. Nothing more about me is taken from
                 // these frames (they show Appear offline as offline).
                 else if (it.status in AUTO_STATUSES) _me.update { me -> if (me != null && me.status in AUTO_STATUSES) me.copy(status = it.status) else me }
             }

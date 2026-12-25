@@ -249,7 +249,7 @@ fun Composer(
     text: String, onText: (String) -> Unit, onSend: () -> Unit, onEmoji: () -> Unit, onSticker: () -> Unit, onAttach: () -> Unit, onMic: () -> Unit,
     replying: String? = null, onCancelReply: () -> Unit = {}, enabled: Boolean = true, hint: String = "Message",
     field: (@Composable (Modifier) -> Unit)? = null, replyLabel: String = "Replying to", bottomInset: Boolean = true,
-    drawerOpen: Boolean = false, onNudge: (() -> Unit)? = null,
+    drawerOpen: Boolean = false, onNudge: (() -> Unit)? = null, voiceNotes: Boolean = true,
 ) {
     Column(
         Modifier.fillMaxWidth().background(H.composer).drawBehind { drawLine(H.Line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
@@ -263,20 +263,20 @@ fun Composer(
             )
             Text("×", style = H.body.copy(fontSize = 16.sp, color = H.TextSoft), modifier = Modifier.clickable(onClick = onCancelReply).padding(horizontal = 6.dp))
         }
-        MessageBar(text, onText, onSend, onEmoji, onAttach, onMic, hint, field, enabled, drawerOpen, onNudge = onNudge)
+        MessageBar(text, onText, onSend, onEmoji, onAttach, onMic, hint, field, enabled, drawerOpen, onNudge = onNudge, voiceNotes = voiceNotes)
     }
 }
 
 /**
  * The message box (che's pick, Dec 20): emoji on the left and the paperclip on the right inside the box, and a round
- * button beside it that records a voice note while the box is empty and sends once something is typed.
+ * button beside it that records a voice note while the box is empty and sends once something is typed. With voice notes off it is only Send.
  * The buttons sit at the bottom, so a box that grows with a long message keeps them in place.
  */
 @Composable
 fun MessageBar(
     text: String, onText: (String) -> Unit, onSend: () -> Unit, onEmoji: () -> Unit, onAttach: () -> Unit, onMic: () -> Unit,
     hint: String = "Message", field: (@Composable (Modifier) -> Unit)? = null, enabled: Boolean = true, drawerOpen: Boolean = false,
-    short: Boolean = false, modifier: Modifier = Modifier, onNudge: (() -> Unit)? = null,
+    short: Boolean = false, modifier: Modifier = Modifier, onNudge: (() -> Unit)? = null, voiceNotes: Boolean = true,
 ) {
     val tall = if (short) 46.dp else 54.dp
     val button = if (short) 38.dp else 46.dp
@@ -312,10 +312,10 @@ fun MessageBar(
         // for Send can't land on it. Tap it as often as you like.
         if (onNudge != null && !typed) NudgeButton(onNudge, enabled, tall - 2.dp, if (short) 32.dp else 36.dp)
         // The round send/mic button inside the box; its tap area is the box's full height.
-        Box(Modifier.size(button + 4.dp, tall - 2.dp).clickable(enabled = enabled) { if (typed) onSend() else onMic() }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(button + 4.dp, tall - 2.dp).clickable(enabled = enabled) { if (typed) onSend() else if (voiceNotes) onMic() }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(button).clip(CircleShape).background(H.glossy).border(1.dp, H.OutLine, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(
-                    if (typed) Icons.AutoMirrored.Filled.Send else Icons.Filled.Mic, if (typed) "Send" else "Record a voice note",
+                    if (typed || !voiceNotes) Icons.AutoMirrored.Filled.Send else Icons.Filled.Mic, if (typed || !voiceNotes) "Send" else "Record a voice note",
                     tint = H.NavOnText, modifier = Modifier.size(22.dp),
                 )
             }

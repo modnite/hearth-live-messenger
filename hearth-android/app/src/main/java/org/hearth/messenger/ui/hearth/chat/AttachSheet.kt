@@ -54,7 +54,7 @@ fun AttachDrawer(
     preview: SendPreview, onPick: (AttachKind) -> Unit, onQuality: (Boolean) -> Unit, onCaption: (String) -> Unit, onDismiss: () -> Unit,
     modifier: Modifier = Modifier, maxHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Infinity,
     // The drawer follows the finger: drag it down to close it, let go early and it springs back.
-    drag: SheetDrag = rememberSheetDrag(onDismiss),
+    drag: SheetDrag = rememberSheetDrag(onDismiss), voiceNotes: Boolean = true,
 ) {
     Box(modifier.fillMaxWidth().clipToBounds()) {
         Column(
@@ -73,7 +73,7 @@ fun AttachDrawer(
             // In landscape the drawer can be shorter than its buttons: the part under the title scrolls.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    AttachKind.shown.chunked(3).forEach { rowKinds ->
+                    AttachKind.shown.filter { voiceNotes || it != AttachKind.Voice }.chunked(3).forEach { rowKinds ->
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             rowKinds.forEach { k ->
                                 Column(Modifier.weight(1f).clickable { onPick(k) }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -83,6 +83,7 @@ fun AttachDrawer(
                                     Text(k.label, style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                                 }
                             }
+                            repeat(3 - rowKinds.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }

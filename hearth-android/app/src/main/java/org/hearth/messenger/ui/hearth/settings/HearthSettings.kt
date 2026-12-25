@@ -1,5 +1,7 @@
 package org.hearth.messenger.ui.hearth.settings
 
+import org.hearth.messenger.data.canSwitchVoiceNotes
+import org.hearth.messenger.data.voiceNotesOff
 import org.hearth.messenger.ui.back
 import android.app.Activity
 import android.content.ClipData
@@ -337,11 +339,13 @@ private fun ChatsBinder(nav: NavHostController) {
     var spellReport by remember { mutableStateOf<SpellReport?>(null) }
     var clearPins by remember { mutableStateOf(false) }
 
+    val myself by app.repo.me.collectAsState()
     ChatCallSettingsView(
         state = ChatCallState(
             enterSends = enterSends, readAloud = readAloud, checkSpelling = spellCheck, hdMedia = sendHd, nudgeButton = nudgeButton,
             mirrorOwnPicture = mirrorSelf, flipFrontCamera = flipFront, extraEchoCancelling = softwareEcho,
             keyLine = encryptionLine(app.e2ee.latestKeyId, e2ee),
+            voiceNotes = myself?.takeIf { it.canSwitchVoiceNotes }?.let { !it.voiceNotesOff },
         ),
         onBack = { nav.back() },
         onEnterSends = { app.prefs.setEnterSends(it) },
@@ -367,6 +371,7 @@ private fun ChatsBinder(nav: NavHostController) {
         onExtraEcho = { app.prefs.setSoftwareEcho(it) },
         onCheckKey = { scope.launch { runCatching { app.e2ee.init(createIfMissing = e2ee == E2eeStatus.None) } } },
         onClearPins = { clearPins = true },
+        onVoiceNotes = { on -> scope.launch { runCatching { app.repo.setVoiceNotes(on) }.onFailure { toast(context, it.message ?: "Could not change that.") } } },
     )
 
     // Bulk purge of my pinned history in every chat (closed banners stay closed).

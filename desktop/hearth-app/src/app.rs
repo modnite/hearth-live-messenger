@@ -183,6 +183,20 @@ impl App {
         self.account.borrow().as_ref().and_then(|a| a.me()).and_then(|u| u.id).unwrap_or_default()
     }
 
+    /// Me as last heard from the server, a change made on another device included.
+    pub fn me(&self) -> HearthUser {
+        let me = self.account.borrow().as_ref().and_then(|a| a.me()).unwrap_or_default();
+        me.id.as_deref().and_then(|id| self.user(id)).unwrap_or(me)
+    }
+
+    /// My voice notes were switched on or off: the chats that are open follow.
+    pub fn voice_notes_changed(&self) {
+        for c in self.convs.borrow().values() {
+            c.refresh_header(self);
+            c.rebuild(self);
+        }
+    }
+
     pub fn apply_look(&self) {
         self.apply_theme();
         self.apply_wallpaper();
@@ -816,7 +830,8 @@ impl App {
                     set.remove(uid);
                 }
                 crate::media::message_added(self, &m);
-                let mine = m.user_id.as_deref() == Some(self.me_id().as_str());
+                // my own, and a voice note while I have those off, make no sound and no notification
+                let mine = m.user_id.as_deref() == Some(self.me_id().as_str()) || self.me().refuses_all_of(&m);
                 if let Some(c) = self.convs.borrow().get(&room).cloned() {
                     self.news.borrow_mut().arrived(&room, m.id.as_deref().unwrap_or(""), m.created_at);
                     if !mine && !m.is_system_text() && self.message_alert(&room, &m, crate::attention::wants_notification(self, &room), false, 0) {
@@ -865,6 +880,7 @@ impl App {
             }
             ContactsChanged => self.reload_everything(),
             PresenceChanged(u) => {
+                let before = self.me();
                 if let Some(id) = u.id.clone() {
                     let mut d = self.data.borrow_mut();
                     let entry = d.users.entry(id).or_default();
@@ -878,6 +894,9 @@ impl App {
                 self.schedule_rebuild();
                 for c in self.convs.borrow().values() {
                     c.refresh_header(self);
+                }
+                if self.me().voice_notes_off_since != before.voice_notes_off_since {
+                    self.voice_notes_changed();
                 }
             }
             TypingChanged { room_id, user_id, typing } => {

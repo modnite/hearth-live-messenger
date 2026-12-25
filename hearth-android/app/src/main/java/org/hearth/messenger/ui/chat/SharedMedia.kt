@@ -108,7 +108,7 @@ fun SharedMediaScreen(nav: NavHostController, roomId: String) {
 
     val revision by app.e2ee.revision.collectAsState()
     val byTab = remember(media.items, revision) {
-        media.items.groupBy { when (kindOf(app, it.attachment)) { MediaKind.Photo, MediaKind.Video -> 0; MediaKind.Voice -> 2; MediaKind.Sticker -> -1; else -> 1 } }
+        media.items.filterNot { org.hearth.messenger.data.VoiceNotes.hidden(it.attachment, it.userId, it.createdAt, app.repo.me.value) }.groupBy { when (kindOf(app, it.attachment)) { MediaKind.Photo, MediaKind.Video -> 0; MediaKind.Voice -> 2; MediaKind.Sticker -> -1; else -> 1 } }
     }
     val shown = byTab[tab].orEmpty()
     val groups = remember(shown) { shown.groupBy { month(it.createdAt) } }

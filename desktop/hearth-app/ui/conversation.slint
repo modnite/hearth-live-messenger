@@ -551,6 +551,7 @@ export component ConversationWindow inherits Window {
     property <float> drawer-up: drawer != 0 ? 1 : 0;
     animate drawer-up { duration: 190ms; easing: ease-out; }
     in-out property <bool> recording: false;
+    in-out property <bool> voice-notes-off: false;   // mine: the round button is only Send
     in-out property <string> rec-time: "0:00";
     in-out property <[float]> rec-levels;
     in-out property <int> menu-index: -1;
@@ -1171,11 +1172,11 @@ export component ConversationWindow inherits Window {
                             background: T.glossy;
                             border-width: 1px;
                             border-color: H.out-line;
-                            Glyph { data: typed ? G.send : G.mic; size: 22px; colour: H.nav-on-text; }
+                            Glyph { data: typed || root.voice-notes-off ? G.send : G.mic; size: 22px; colour: H.nav-on-text; }
                         }
                         TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { if (typed) { root.send(composer.text); } else { root.drawer = 0; root.mic-start(); } }
+                            clicked => { if (typed) { root.send(composer.text); } else if (!root.voice-notes-off) { root.drawer = 0; root.mic-start(); } }
                         }
                     }
                     // while recording: bin, red dot and time, the voice bars, Send
@@ -1276,11 +1277,15 @@ export component ConversationWindow inherits Window {
                     spacing: 14px;
                     padding-left: 8px;
                     alignment: start;
-                    for k[i] in [
-                        { label: "Photos and videos", glyph: G.photos },
-                        { label: "File", glyph: G.file },
-                        { label: "Voice note", glyph: G.mic },
-                        { label: "Nudge", glyph: "" },
+                    for k in root.voice-notes-off ? [
+                        { label: "Photos and videos", glyph: G.photos, what: 0 },
+                        { label: "File", glyph: G.file, what: 1 },
+                        { label: "Nudge", glyph: "", what: 3 },
+                    ] : [
+                        { label: "Photos and videos", glyph: G.photos, what: 0 },
+                        { label: "File", glyph: G.file, what: 1 },
+                        { label: "Voice note", glyph: G.mic, what: 2 },
+                        { label: "Nudge", glyph: "", what: 3 },
                     ]: Rectangle {
                         width: 84px;
                         height: kv.preferred-height;
@@ -1293,8 +1298,8 @@ export component ConversationWindow inherits Window {
                                     height: 52px;
                                     border-radius: 16px;
                                     background: kta.has-hover ? H.sky3 : H.chip-fill;
-                                    if i != 3: Glyph { data: k.glyph; size: 26px; colour: H.accent; }
-                                    if i == 3: NudgeGlyph { size: 26px; colour: H.accent; }
+                                    if k.what != 3: Glyph { data: k.glyph; size: 26px; colour: H.accent; }
+                                    if k.what == 3: NudgeGlyph { size: 26px; colour: H.accent; }
                                 }
                             }
                             Text { text: k.label; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: H.text; }
@@ -1303,9 +1308,9 @@ export component ConversationWindow inherits Window {
                             mouse-cursor: pointer;
                             clicked => {
                                 root.drawer = 0;
-                                if (i == 0) { root.attach-photos(); }
-                                else if (i == 1) { root.attach(); }
-                                else if (i == 2) { root.mic-start(); }
+                                if (k.what == 0) { root.attach-photos(); }
+                                else if (k.what == 1) { root.attach(); }
+                                else if (k.what == 2) { root.mic-start(); }
                                 else { root.nudge(); }
                             }
                         }
