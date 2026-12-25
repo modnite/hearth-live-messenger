@@ -23,6 +23,8 @@ mod link_card;
 mod mentions;
 mod news;
 mod notify;
+#[cfg(test)]
+mod paste_tests;
 mod options;
 mod out;
 mod packs;
