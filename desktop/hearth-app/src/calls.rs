@@ -408,7 +408,7 @@ impl CallCtl {
                 let old = (0..self.tiles.row_count()).filter_map(|i| self.tiles.row_data(i)).find(|t| t.id == p.id.as_str());
                 if p.is_screen {
                     // a shared screen: no avatar, just the picture once it arrives
-                    let label = format!("{name}'s screen");
+                    let label = if p.is_local { "Your screen".to_string() } else { format!("{name}'s screen") };
                     return CallTile {
                         id: p.id.clone().into(),
                         name: label.into(),

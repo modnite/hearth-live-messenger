@@ -2,7 +2,7 @@
 //! counts the pictures it gets each second.
 //! cargo run -p hearth-call --example screen_test -- <ws url> <token A> <token B> [seconds]
 //! PICK=<part of a window's title> shares that window as the picker does; PICK=screen the last
-//! screen. Every choice is listed, and THUMBS=<folder> keeps the small pictures as .ppm files.
+//! screen. OWN=<file.ppm> keeps the last picture B has of its own share. Every choice is listed, and THUMBS=<folder> keeps the small pictures as .ppm files.
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -70,11 +70,45 @@ async fn run() {
         }
         Err(_) => engine.set_screen(true).await,
     }
-    tokio::time::sleep(Duration::from_secs(secs)).await;
+    let own = format!("{}{}", hearth_call::SCREEN, engine_id(&tb));
+    let until = Instant::now() + Duration::from_secs(secs);
+    let (mut last, mut n) = (None, 0u32);
+    while Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if let Some(p) = engine.picture(&own) {
+            n += (last.as_ref().map(|l: &hearth_call::Picture| l.serial) != Some(p.serial)) as u32;
+            last = Some(p);
+        }
+    }
+    println!("B: {:.1} pictures/s of its own share, {:?}", n as f64 / secs as f64, last.as_ref().map(|p| (p.width, p.height)));
+    if let (Some(f), Some(p)) = (std::env::var_os("OWN"), &last) {
+        let mut out = format!("P6 {} {} 255\n", p.width, p.height).into_bytes();
+        out.extend(p.rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]));
+        let _ = std::fs::write(f, out);
+    }
     engine.set_screen(false).await;
+    println!("B: own picture left after stopping: {}", engine.picture(&own).is_some());
     tokio::time::sleep(Duration::from_secs(1)).await;
     engine.leave().await;
     watcher.abort();
+}
+
+/// Who a token is for (its `sub`).
+fn engine_id(token: &str) -> String {
+    let mut bits = 0u32;
+    let mut have = 0;
+    let mut out = vec![];
+    for c in token.split('.').nth(1).unwrap_or_default().bytes() {
+        let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".iter().position(|x| *x == c).unwrap_or(0);
+        bits = (bits << 6) | v as u32;
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    let text = String::from_utf8_lossy(&out).replace(' ', "");
+    text.split("\"sub\":\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or_default().to_string()
 }
 
 fn choose(want: &str) -> Option<hearth_call::SharePick> {
