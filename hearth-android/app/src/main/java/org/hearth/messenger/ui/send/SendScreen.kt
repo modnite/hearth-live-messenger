@@ -137,8 +137,11 @@ fun SendScreen(start: List<Uri>, words: String, startHd: Boolean, onSend: (List<
     var before by remember(start) { mutableStateOf<EditHistory?>(null) }
     var leaving by remember { mutableStateOf(false) }
     val item = items.getOrNull(at) ?: return
-    val add = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+    fun addAll(uris: List<Uri>) {
         if (uris.isNotEmpty()) { val first = items.size; items.addAll(uris.map { Outgoing.of(context, it) }); at = first }
+    }
+    val add = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        addAll(uris)
     }
 
     fun open(t: EditTool) { before = item.mark(); tool = t }
@@ -160,7 +163,7 @@ fun SendScreen(start: List<Uri>, words: String, startHd: Boolean, onSend: (List<
     LaunchedEffect(picture) { if (picture != null) item.ready(picture.w, picture.h) }
 
     FullScreenDialog(::leave) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        BoxWithConstraints(Modifier.fillMaxSize().takesDroppedFiles { if (tool == null) addAll(it) }.background(Color.Black)) {
             val wide = maxWidth > 640.dp
             val low = maxHeight < 480.dp
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {

@@ -240,6 +240,16 @@ pub fn open(room: &str, to: &str, picks: Vec<Pick>, hd: bool) {
     s.win.invoke_to_caption();
 }
 
+/// Files dropped on the open send window that `is` picks; false when they fell on another window.
+pub fn dropped(l: &[PathBuf], is: impl Fn(&slint::winit_030::winit::window::Window) -> bool) -> bool {
+    use slint::winit_030::WinitWindowAccessor;
+    let Some(s) = OPEN.with(|o| o.borrow().iter().find(|s| s.win.window().with_winit_window(&is) == Some(true)).cloned()) else { return false };
+    if !l.is_empty() {
+        s.add(files(l.to_vec()));
+    }
+    true
+}
+
 fn slint_colour(c: Rgb, a: u8) -> slint::Color {
     slint::Color::from_argb_u8(a, (c >> 16) as u8, (c >> 8) as u8, c as u8)
 }

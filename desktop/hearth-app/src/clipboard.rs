@@ -127,8 +127,6 @@ pub mod wayland {
         ACTIVE.load(Ordering::Relaxed).then(|| NOW.lock().clone().unwrap_or_default())
     }
 
-    thread_local!(static DROPPED: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(vec![]) });
-
     /// Has the listener start with the app's connection. With several of an app's listeners KDE tells only the first about files
     /// dragged over it, and GNOME only one end of a list that it turns around at each change of focus. So there is one before
     /// Slint's own clipboard, and `Watch` adds one after it.
@@ -156,20 +154,9 @@ pub mod wayland {
             EventResult::Propagate
         }
 
-        // Dropped files on X11, one at a time (winit has none on Wayland).
+        // Dropped files on X11 (winit has none on Wayland).
         fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, _: Option<&Window>, _: Option<&slint::Window>, event: &WindowEvent) -> EventResult {
-            if let WindowEvent::DroppedFile(f) = event {
-                let first = DROPPED.with_borrow_mut(|l| {
-                    l.push(f.clone());
-                    l.len() == 1
-                });
-                if first {
-                    slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
-                        let l = DROPPED.take();
-                        crate::files::dropped(l, move |w| w.id() == id);
-                    });
-                }
-            }
+            crate::files::drop_event(id, event);
             EventResult::Propagate
         }
     }
