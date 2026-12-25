@@ -1,0 +1,66 @@
+// A large flashing warning over everything else, until it is closed (alarm.rs).
+import { T } from "theme.slint";
+
+export component AlarmWindow inherits Window {
+    in property <string> text;
+    /// Close waits a few seconds: whatever is clicking away on its own should not be what closes it.
+    in property <bool> held: true;
+    callback close();
+    // Two flashes a second. Never faster than three, which can set off a seizure.
+    property <bool> lit: true;
+    Timer { interval: 250ms; running: true; triggered => { root.lit = !root.lit; } }
+
+    title: "WARNING";
+    preferred-width: 760px;
+    preferred-height: 500px;
+    min-width: 480px;
+    min-height: 420px;
+    always-on-top: true;
+    background: root.lit ? #c4141c : #1c0506;
+    default-font-family: T.font;
+    icon: @image-url("icons/hearth.png");
+
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape && !root.held) { root.close(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 28px;
+            spacing: 14px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Path {
+                    width: 118px;
+                    height: 104px;
+                    viewbox-width: 22;
+                    viewbox-height: 19;
+                    fill: #ffd400;
+                    commands: "M11 0 L0 19 H22 L11 0 Z M12 16 H10 V14 H12 V16 Z M12 12 H10 V7 H12 V12 Z";
+                }
+            }
+            Text { text: "WARNING"; color: #ffd400; font-size: 76px; font-weight: 700; horizontal-alignment: center; }
+            Text { text: root.text; color: white; font-size: 24px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 10px;
+                Rectangle {
+                    width: 140px;
+                    height: 46px;
+                    border-radius: 23px;
+                    border-width: 2px;
+                    border-color: white;
+                    background: black;
+                    opacity: root.held ? 0.35 : 1;
+                    Text { text: "Close"; color: white; font-size: 18px; }
+                    TouchArea {
+                        enabled: !root.held;
+                        mouse-cursor: root.held ? default : pointer;
+                        clicked => { root.close(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -51,6 +51,7 @@ pub enum FrameKind {
     Read,
     Typing,
     Nudge,
+    NudgeSurprise,
     RoomUpdated,
     RoomRemoved,
     RoomEvent,
@@ -78,6 +79,7 @@ impl FrameKind {
             "read" => FrameKind::Read,
             "typing" => FrameKind::Typing,
             "nudge" => FrameKind::Nudge,
+            "nudge.surprise" => FrameKind::NudgeSurprise,
             "room.updated" => FrameKind::RoomUpdated,
             "room.removed" => FrameKind::RoomRemoved,
             "room.event" => FrameKind::RoomEvent,
@@ -273,7 +275,10 @@ pub enum RealtimeEvent {
     Read { room_id: Option<String>, user_id: Option<String>, at: Option<i64> },
     /// `typing` is `None` when the frame left the flag out (it must not read as true).
     Typing { room_id: Option<String>, user_id: Option<String>, typing: Option<bool> },
-    Nudge { room_id: Option<String>, user_id: Option<String> },
+    /// `count`: how many nudges the frame stands for (a fast sender's come together).
+    Nudge { room_id: Option<String>, user_id: Option<String>, count: u32 },
+    /// Words to show large to the person who just sent a long run of nudges.
+    NudgeSurprise { text: Option<String> },
     RoomUpdated(Option<Room>),
     RoomRemoved { room_id: Option<String> },
     /// A plain-text line for a chat ("Ann left the group").
@@ -305,7 +310,8 @@ impl RealtimeEvent {
             FrameKind::PinHistory => RealtimeEvent::PinHistory { room_id: f.room_id(), closed: f.value("closed").unwrap_or_default() },
             FrameKind::Read => RealtimeEvent::Read { room_id: f.room_id(), user_id: f.user_id(), at: f.at() },
             FrameKind::Typing => RealtimeEvent::Typing { room_id: f.room_id(), user_id: f.user_id(), typing: f.typing() },
-            FrameKind::Nudge => RealtimeEvent::Nudge { room_id: f.room_id(), user_id: f.user_id() },
+            FrameKind::Nudge => RealtimeEvent::Nudge { room_id: f.room_id(), user_id: f.user_id(), count: f.long("count").unwrap_or(1).clamp(1, 1_000_000) as u32 },
+            FrameKind::NudgeSurprise => RealtimeEvent::NudgeSurprise { text: f.text() },
             FrameKind::RoomUpdated => RealtimeEvent::RoomUpdated(f.room()),
             FrameKind::RoomRemoved => RealtimeEvent::RoomRemoved { room_id: f.room_id() },
             FrameKind::RoomEvent => RealtimeEvent::RoomEvent { room_id: f.room_id(), text: f.text() },
@@ -858,6 +864,7 @@ mod tests {
             ("read", FrameKind::Read),
             ("typing", FrameKind::Typing),
             ("nudge", FrameKind::Nudge),
+            ("nudge.surprise", FrameKind::NudgeSurprise),
             ("room.updated", FrameKind::RoomUpdated),
             ("room.removed", FrameKind::RoomRemoved),
             ("room.event", FrameKind::RoomEvent),

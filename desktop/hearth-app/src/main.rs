@@ -2,6 +2,7 @@
 //! Hearth Live Messenger for Windows and Linux: native Rust, Slint UI, native calls.
 use hearth_ui::*;
 
+mod alarm;
 mod app;
 mod attention;
 mod backup;
@@ -89,6 +90,9 @@ fn main() -> anyhow::Result<()> {
     let has = |a: &str| args.iter().any(|x| x == a);
     if args.iter().any(|a| a.starts_with("--demo-site=")) {
         demo_site::run()?;
+    } else if has("--demo-alarm") {
+        alarm::show("Enough nudging for one day. Your friend has seen it.");
+        slint::run_event_loop()?;
     } else if has("--demo-call") || has("--demo-group-call") {
         let people = args.iter().find_map(|a| a.strip_prefix("--people=")).and_then(|n| n.parse().ok()).unwrap_or(4);
         let w = demo::demo_call(has("--demo-group-call"), people, has("--focus"))?;

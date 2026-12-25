@@ -97,6 +97,8 @@ class SoundPlayer(private val context: Context) {
                     android.util.Log.d("NudgeSound", "fetch ${request.url} -> ${r.code}, saved=${nudgeFile.exists()}")
                 }
             }.onFailure { android.util.Log.w("NudgeSound", "fetch failed: $it") }
+            // Every nudge asks again while there is no sound: once a minute is enough.
+            if (!nudgeFile.exists()) kotlinx.coroutines.delay(60_000)
             fetching = false
         }
     }

@@ -124,6 +124,7 @@ open class MainActivity : ComponentActivity() {
                         else if (!signedIn) org.hearth.messenger.ui.hearth.HearthTheme { org.hearth.messenger.ui.hearth.entry.HearthSignIn() } else AppRoot(pendingRoom, pendingAnswer, windowRoom)
                     }
                     org.hearth.messenger.ui.chat.OverlayLayers(overlays)
+                    org.hearth.messenger.ui.hearth.HearthTheme { org.hearth.messenger.ui.hearth.Alarm() }
                 }
             }
         }

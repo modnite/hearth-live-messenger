@@ -16,6 +16,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -80,6 +81,11 @@ class Repository(
     /** Someone nudged a chat (room id, who): the open chat shakes. */
     val nudges: kotlinx.coroutines.flow.SharedFlow<Pair<String, String>> = _nudges
 
+    private val _alarm = MutableStateFlow<String?>(null)
+    /** What the full-screen alarm says, while it shows (see ui/hearth/Alarm.kt). */
+    val alarm: StateFlow<String?> = _alarm.asStateFlow()
+    fun closeAlarm() { _alarm.value = null }
+
     /** The account's sticker picker changed on the server (another device, or this one): its new revision. */
     private val _stickerChanges = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
     val stickerChanges: kotlinx.coroutines.flow.SharedFlow<Long> = _stickerChanges
@@ -88,10 +94,10 @@ class Repository(
     /** The nudge lines of each chat ("B sent a nudge ×17", see [NudgeNotes]). Kept while the app lives; a nudge is never a message. */
     val nudgeNotes: StateFlow<Map<String, List<NudgeNote>>> = _nudgeNotes.asStateFlow()
 
-    fun noteNudge(room: String, userId: String) {
+    fun noteNudge(room: String, userId: String, count: Int = 1) {
         val name = if (userId == _me.value?.id) "You" else users.value[userId]?.displayName ?: "Someone"
         val now = System.currentTimeMillis()
-        _nudgeNotes.update { all -> all + (room to NudgeNotes.add(all[room] ?: emptyList(), userId, name, now) { "nudge-" + System.nanoTime() }) }
+        _nudgeNotes.update { all -> all + (room to NudgeNotes.add(all[room] ?: emptyList(), userId, name, now, { "nudge-" + System.nanoTime() }, count)) }
     }
 
     private val _loaded = MutableStateFlow(false)
@@ -587,8 +593,9 @@ class Repository(
             "nudge" -> {
                 val room = frame.str("roomId") ?: return
                 val from = frame.str("userId") ?: return
-                if (from != myId) { noteNudge(room, from); _nudges.tryEmit(room to from) }
+                if (from != myId) { noteNudge(room, from, (frame["count"]?.jsonPrimitive?.intOrNull ?: 1).coerceAtLeast(1)); _nudges.tryEmit(room to from) }
             }
+            "nudge.surprise" -> if (appVisible) _alarm.compareAndSet(null, frame.str("text")?.take(300)?.ifBlank { null })
             "contacts.changed" -> refreshPeople()
             "stickers.changed" -> _stickerChanges.tryEmit(frame["rev"]?.jsonPrimitive?.longOrNull ?: 0L)
             "call.active" -> callOf(frame)?.let { call ->
