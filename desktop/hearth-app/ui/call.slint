@@ -55,8 +55,10 @@ component Tile inherits Rectangle {
     in property <CallTile> t;
     in property <bool> small: false;
     in property <bool> fit;
+    in property <bool> show-mute: false;       // for the demo pictures
     callback clicked();
     callback double-clicked();
+    callback mute-for-me();
     border-radius: 12px;
     background: T.call-tile;
     clip: true;
@@ -101,9 +103,21 @@ component Tile inherits Rectangle {
             Text { text: t.name; color: T.call-text; font-size: T.body; vertical-alignment: center; overflow: elide; max-width: root.width - 60px; }
         }
     }
-    TouchArea {
+    press := TouchArea {
         clicked => { root.clicked(); }
         double-clicked => { root.double-clicked(); }
+    }
+    // silences this person on this computer only; there while the mouse is on the tile, and as long as they are silenced
+    if !t.is-local && !t.is-screen: Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        visible: press.has-hover || mta.has-hover || t.muted-for-me || root.show-mute;
+        background: t.muted-for-me ? #e8f1f7 : mta.has-hover ? #2a3a48 : #0b1620cc;
+        Glyph { data: t.muted-for-me ? G.volume-off : G.volume; size: 18px; colour: t.muted-for-me ? #10202b : white; }
+        mta := TouchArea { mouse-cursor: pointer; clicked => { root.mute-for-me(); } }
     }
 }
 
@@ -209,6 +223,7 @@ export component CallWindow inherits Window {
     callback set-fit(bool);
     callback pick-background(int, int);                 // kind, colour
     // for the demo pictures
+    in property <bool> show-mute: false;
     public function open-settings() { root.settings-open = true; }
     property <int> person-menu: -1;
     callback toggle-mic();
@@ -311,6 +326,8 @@ export component CallWindow inherits Window {
             width: parent.tw;
             height: parent.th;
             double-clicked => { root.show-large(i); }
+            mute-for-me => { root.mute-for-me(i); }
+            show-mute: root.show-mute && i == 0;
         }
     }
     if root.focus-layout && root.n > 0: Rectangle {
@@ -327,6 +344,7 @@ export component CallWindow inherits Window {
             width: parent.width - parent.strip-w - (root.n > 1 ? root.gap : 0);
             height: parent.height;
             double-clicked => { root.focus-layout = false; }
+            mute-for-me => { root.mute-for-me(min(root.focus-index, root.n - 1)); }
         }
         // everyone else in a strip down the right, which scrolls in a big call
         Flickable {
@@ -346,6 +364,7 @@ export component CallWindow inherits Window {
                 width: parent.width;
                 height: parent.width * 0.62;
                 clicked => { root.show-large(i); }
+                mute-for-me => { root.mute-for-me(i); }
             }
         }
     }

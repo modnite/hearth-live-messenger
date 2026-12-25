@@ -41,9 +41,9 @@ import org.hearth.messenger.ui.hearth.Palette
 @Composable
 fun CallSettings(
     state: CallSettingsState, onShareScreen: () -> Unit, onQuality: (Int) -> Unit, onLens: (String) -> Unit, onBackground: (CallBackground) -> Unit,
-    onColour: (Int) -> Unit, onMirror: (Boolean) -> Unit, onFit: (Boolean) -> Unit, onExtraEcho: (Boolean) -> Unit, onDismiss: () -> Unit,
+    onColour: (Int) -> Unit, onMirror: (Boolean) -> Unit, onFit: (Boolean) -> Unit, onExtraEcho: (Boolean) -> Unit, onGrid: (Boolean) -> Unit, onDismiss: () -> Unit,
 ) = Dialog(onDismissRequest = onDismiss) {
-    CallSettingsCard(state, onShareScreen, onQuality, onLens, onBackground, onColour, onMirror, onFit, onExtraEcho)
+    CallSettingsCard(state, onShareScreen, onQuality, onLens, onBackground, onColour, onMirror, onFit, onExtraEcho, onGrid)
 }
 
 // A call is always night sky, whatever the theme, and so is this card.
@@ -52,7 +52,7 @@ private val Night = Palette.Dark
 @Composable
 fun CallSettingsCard(
     state: CallSettingsState, onShareScreen: () -> Unit, onQuality: (Int) -> Unit, onLens: (String) -> Unit, onBackground: (CallBackground) -> Unit,
-    onColour: (Int) -> Unit, onMirror: (Boolean) -> Unit, onFit: (Boolean) -> Unit, onExtraEcho: (Boolean) -> Unit, modifier: Modifier = Modifier,
+    onColour: (Int) -> Unit, onMirror: (Boolean) -> Unit, onFit: (Boolean) -> Unit, onExtraEcho: (Boolean) -> Unit, onGrid: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf("") }
     val shape = RoundedCornerShape(12.dp)
@@ -81,6 +81,7 @@ fun CallSettingsCard(
             Line("Mirror my picture") { HearthSwitch(state.mirror, onMirror, offColour = Night.SwitchOff) }
             Split()
         }
+        Line("Layout") { Pick("Grid", state.grid) { onGrid(true) }; Pick("Focus", !state.grid) { onGrid(false) } }
         Line("Video") { Pick("Fit", state.fitVideo) { onFit(true) }; Pick("Fill", !state.fitVideo) { onFit(false) } }
         Line("Extra echo cancelling") { HearthSwitch(state.extraEcho, onExtraEcho, offColour = Night.SwitchOff) }
     }

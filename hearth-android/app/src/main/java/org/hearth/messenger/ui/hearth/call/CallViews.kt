@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
@@ -235,6 +236,8 @@ fun InCallView(
     onTileClick: ((CallParticipant) -> Unit)? = null,
     /** A long press on a tile (that person's own menu). */
     onTileLongClick: ((CallParticipant) -> Unit)? = null,
+    /** Silences somebody on this phone only, or lets them be heard again: the button on their tile. */
+    onMuteForMe: ((CallParticipant) -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(H.Dark)) {
         val short = maxHeight < 480.dp && maxWidth > maxHeight
@@ -270,7 +273,7 @@ fun InCallView(
         if (!short) Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBar).padding(sideInsets())) {
             header(Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
             if (state.notice != null) NoticeStrip(state.notice, onClose = onDismissNotice)
-            Tiles(state.participants, state.featuredId, video, onTileClick, onTileLongClick, false, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp))
+            Tiles(state.participants, state.featuredId, state.grid, video, onTileClick, onTileLongClick, onMuteForMe, false, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp))
             if (state.sharingScreen) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) { pills() }
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 26.dp), horizontalArrangement = Arrangement.SpaceAround) { buttons(56.dp) }
         } else Row(Modifier.fillMaxSize().padding(org.hearth.messenger.ui.hearth.safeEdges()).windowInsetsPadding(BottomBar)) {
@@ -281,7 +284,7 @@ fun InCallView(
                     pills()
                 }
                 if (state.notice != null) NoticeStrip(state.notice, onClose = onDismissNotice)
-                Tiles(state.participants, state.featuredId, video, onTileClick, onTileLongClick, true, Modifier.weight(1f).padding(start = 8.dp, end = 4.dp, bottom = 8.dp))
+                Tiles(state.participants, state.featuredId, state.grid, video, onTileClick, onTileLongClick, onMuteForMe, true, Modifier.weight(1f).padding(start = 8.dp, end = 4.dp, bottom = 8.dp))
             }
             Column(Modifier.fillMaxHeight().padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) { buttons(if (tight) 48.dp else 52.dp) }
         }
@@ -293,27 +296,30 @@ fun InCallView(
 private fun Tiles(
     people: List<CallParticipant>,
     featuredId: String?,
+    grid: Boolean,
     video: @Composable BoxScope.(CallParticipant) -> Unit,
     onClick: ((CallParticipant) -> Unit)?,
     onLongClick: ((CallParticipant) -> Unit)?,
+    onMuteForMe: ((CallParticipant) -> Unit)?,
     side: Boolean,
     modifier: Modifier,
 ) {
     if (people.isEmpty()) { Box(modifier); return }
+    if (grid) { TileGrid(people, video, onClick, onLongClick, onMuteForMe, modifier); return }
     val featured = people.firstOrNull { it.id == featuredId } ?: people.firstOrNull { it.speaking && !it.isLocal } ?: people.firstOrNull { !it.isLocal } ?: people.first()
     val rest = people.filter { it !== featured }
     if (side) {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Tile(featured, video, onClick, onLongClick, Modifier.weight(if (rest.isEmpty()) 1f else 2.2f).fillMaxHeight(), featuredTile = true)
+            Tile(featured, video, onClick, onLongClick, onMuteForMe, Modifier.weight(if (rest.isEmpty()) 1f else 2.2f).fillMaxHeight(), featuredTile = true)
             if (rest.isNotEmpty()) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                rest.forEach { Tile(it, video, onClick, onLongClick, Modifier.fillMaxWidth().height(if (rest.size <= 2) 130.dp else 96.dp)) }
+                rest.forEach { Tile(it, video, onClick, onLongClick, onMuteForMe, Modifier.fillMaxWidth().height(if (rest.size <= 2) 130.dp else 96.dp)) }
             }
         }
         return
     }
     val many = rest.size > 4
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Tile(featured, video, onClick, onLongClick, if (rest.isEmpty()) Modifier.weight(1f) else if (many) Modifier.height(260.dp) else Modifier.weight(1.4f), featuredTile = true)
+        Tile(featured, video, onClick, onLongClick, onMuteForMe, (if (rest.isEmpty()) Modifier.weight(1f) else if (many) Modifier.height(260.dp) else Modifier.weight(1.4f)).fillMaxWidth(), featuredTile = true)
         if (rest.isNotEmpty()) {
             val grid = Modifier.then(if (many) Modifier.height(150.dp * ((rest.size + 1) / 2)) else Modifier.weight(1f))
             Column(
@@ -322,10 +328,34 @@ private fun Tiles(
             ) {
                 rest.chunked(2).forEach { pair ->
                     Row(if (many) Modifier.height(150.dp) else Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { Tile(it, video, onClick, onLongClick, Modifier.weight(1f).fillMaxHeight()) }
+                        pair.forEach { Tile(it, video, onClick, onLongClick, onMuteForMe, Modifier.weight(1f).fillMaxHeight()) }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Everyone the same size, a last row that isn't full in the middle. A big call scrolls instead of shrinking the pictures to nothing. */
+@Composable
+private fun TileGrid(
+    people: List<CallParticipant>,
+    video: @Composable BoxScope.(CallParticipant) -> Unit,
+    onClick: ((CallParticipant) -> Unit)?,
+    onLongClick: ((CallParticipant) -> Unit)?,
+    onMuteForMe: ((CallParticipant) -> Unit)?,
+    modifier: Modifier,
+) = BoxWithConstraints(modifier) {
+    val gap = 8.dp
+    val columns = gridColumns(people.size, maxWidth.value, maxHeight.value, gap.value)
+    val rows = (people.size + columns - 1) / columns
+    val width = (maxWidth - gap * (columns - 1)) / columns
+    val height = ((maxHeight - gap * (rows - 1)) / rows).coerceAtLeast(96.dp)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(gap)) {
+        people.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)) {
+                row.forEach { p -> androidx.compose.runtime.key(p.id) { Tile(p, video, onClick, onLongClick, onMuteForMe, Modifier.width(width).height(height)) } }
             }
         }
     }
@@ -337,6 +367,7 @@ private fun Tile(
     video: @Composable BoxScope.(CallParticipant) -> Unit,
     onClick: ((CallParticipant) -> Unit)?,
     onLongClick: ((CallParticipant) -> Unit)?,
+    onMuteForMe: ((CallParticipant) -> Unit)?,
     modifier: Modifier,
     featuredTile: Boolean = false,
 ) {
@@ -344,7 +375,7 @@ private fun Tile(
     val fill = if (featuredTile) Brush.linearGradient(listOf(Color(0xFF3B4A63), Color(0xFF27303F))) else Brush.linearGradient(listOf(TileDark, TileDark))
     val touch = if (onClick == null && onLongClick == null) Modifier
     else Modifier.hearthClick(onClick = { onClick?.invoke(p) }, onLongClick = onLongClick?.let { { it(p) } })
-    Box(modifier.fillMaxWidth().clip(shape).background(fill).then(touch).then(if (p.speaking) Modifier.border(BorderStroke(3.dp, SpeakRing), shape) else Modifier)) {
+    Box(modifier.clip(shape).background(fill).then(touch).then(if (p.speaking) Modifier.border(BorderStroke(3.dp, SpeakRing), shape) else Modifier)) {
         video(p)
         val status = buildList {
             if (p.speaking) add("speaking")
@@ -357,5 +388,17 @@ private fun Tile(
             label, style = H.body.copy(color = H.DarkText), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 6.dp, vertical = 2.dp),
         )
+        // The circle is 32 dp, what answers a touch is 48.
+        if (p.canMuteForMe && onMuteForMe != null) Box(
+            Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable { onMuteForMe(p) }, contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(if (p.mutedForMe) Color(0xFFE8F1F7) else Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                Icon(
+                    if (p.mutedForMe) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    if (p.mutedForMe) "Unmute ${p.name} for me" else "Mute ${p.name} for me",
+                    tint = if (p.mutedForMe) H.Dark else Color.White, modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }
