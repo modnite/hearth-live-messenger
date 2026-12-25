@@ -1,6 +1,7 @@
 //! The viewer window (ui/viewer.slint), like Android's: what was shared in a chat opens inside the app instead of in another
 //! program. It moves through every photo and video of the chat; PDFs and text files open in it on their own. One viewer at a time.
 use crate::app::{ui, App};
+use crate::blob::Blob;
 use crate::media::{self, Kind, Media};
 use crate::video::{Cmd, Player, State};
 use crate::{DocPage, ShCell, ViewerWindow};
@@ -19,7 +20,7 @@ const AROUND: usize = 14;
 struct Viewer {
     win: ViewerWindow,
     player: RefCell<Option<Player>>,
-    bytes: RefCell<Option<(String, Vec<u8>)>>,
+    bytes: RefCell<Option<(String, Blob)>>,
     media: RefCell<Option<Rc<Media>>>,
     item: RefCell<Option<MediaItem>>,
     /// counts what was opened, so a slow download never shows over a later one
@@ -76,7 +77,7 @@ pub fn open_bytes(name: String, bytes: Vec<u8>) {
     crate::front::raise(&v.win);
     v.win.set_who(name.clone().into());
     let turn = v.blank(kind);
-    v.show_bytes(turn, name, bytes, kind);
+    v.show_bytes(turn, name, bytes.into(), kind);
 }
 
 pub fn close() {
@@ -190,7 +191,7 @@ impl Viewer {
         *self.item.borrow_mut() = Some(m);
         self.place(app);
         tokio::spawn(async move {
-            let got = s.download_attachment(&room, &a).await;
+            let got = crate::blob::fetch(&s, &room, &a, |_, _| {}).await;
             ui(move |_| {
                 let Some(v) = current().filter(|v| v.turn.get() == turn) else { return };
                 match got {
@@ -253,11 +254,11 @@ impl Viewer {
         }
     }
 
-    fn show_bytes(self: &Rc<Self>, turn: u64, name: String, bytes: Vec<u8>, kind: Kind) {
+    fn show_bytes(self: &Rc<Self>, turn: u64, name: String, bytes: Blob, kind: Kind) {
         *self.bytes.borrow_mut() = Some((name, bytes.clone()));
         match kind {
             Kind::Video => self.start_video(turn, bytes),
-            Kind::Pdf => self.start_pdf(turn, bytes),
+            Kind::Pdf => self.start_pdf(turn, bytes.to_vec()),
             Kind::Text => self.start_text(bytes),
             _ => {
                 tokio::spawn(async move {
@@ -290,7 +291,7 @@ impl Viewer {
         }
     }
 
-    fn start_video(&self, turn: u64, bytes: Vec<u8>) {
+    fn start_video(&self, turn: u64, bytes: Blob) {
         let size = self.win.window().size();
         let player = Player::start(bytes, (size.width, size.height), true, move |frame: Option<SharedPixelBuffer<Rgba8Pixel>>, st: State| {
             let _ = slint::invoke_from_event_loop(move || {
@@ -313,7 +314,7 @@ impl Viewer {
         *self.player.borrow_mut() = Some(player);
     }
 
-    fn start_text(&self, bytes: Vec<u8>) {
+    fn start_text(&self, bytes: Blob) {
         if bytes.len() > TEXT_MAX {
             return self.fail("This text is too long to show here.");
         }
@@ -513,7 +514,7 @@ fn wire(v: &Rc<Viewer>) {
     });
 }
 
-fn save_as(name: String, bytes: Vec<u8>) {
+fn save_as(name: String, bytes: Blob) {
     tokio::spawn(async move {
         if let Some(f) = crate::files::save(&name, Default::default()).await {
             if let Err(e) = std::fs::write(f, bytes) {

@@ -2931,6 +2931,7 @@ dependencies = [
  "libc",
  "libloading",
  "log",
+ "memmap2",
  "mime_guess",
  "open",
  "parking_lot",

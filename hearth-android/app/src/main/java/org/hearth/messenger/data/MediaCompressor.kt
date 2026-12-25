@@ -35,8 +35,8 @@ enum class Quality { Standard, HD }
 /** The part of a video that is sent, in milliseconds, and whether its sound stays behind. */
 data class Clip(val from: Long, val to: Long, val mute: Boolean)
 
-/** What goes to the server. */
-class Prepared(val bytes: ByteArray, val name: String, val mime: String)
+/** What goes to the server, as a file in the cache that whoever sends it deletes. */
+class Prepared(val file: File, val name: String, val mime: String)
 
 /** The numbers behind each quality, kept in one place and free of Android so they are tested on their own. */
 object MediaPlan {
@@ -114,7 +114,8 @@ class MediaCompressor(private val context: Context) {
         val bytes = out.toByteArray()
         // Not worth it: a JPEG that comes out no smaller is sent untouched.
         if (mime == "image/jpeg" && bytes.size >= original.size) return@withContext null
-        Prepared(bytes, name.substringBeforeLast('.', name) + ".jpg", "image/jpeg")
+        val file = File(context.cacheDir, "send-" + System.nanoTime() + ".jpg").apply { writeBytes(bytes) }
+        Prepared(file, name.substringBeforeLast('.', name) + ".jpg", "image/jpeg")
     }
 
     private fun shown(uri: Uri): Pair<Int, Int>? {
@@ -137,6 +138,7 @@ class MediaCompressor(private val context: Context) {
         val size = shown(uri)
         val height = size?.let { MediaPlan.videoHeight(it, q) }
         val out = File(context.cacheDir, "send-" + System.nanoTime() + ".mp4")
+        var kept = false
         try {
             val effects = ArrayList<Effect>()
             if (height != null) effects.add(Presentation.createForHeight(height))
@@ -169,10 +171,10 @@ class MediaCompressor(private val context: Context) {
             // A video that comes out no smaller than it went in is sent as it was.
             if (!out.exists() || out.length() == 0L) throw java.io.IOException("The video came out empty.")
             if (clip == null && original > 0 && out.length() >= original) return null
-            val bytes = withContext(Dispatchers.IO) { out.readBytes() }
-            return Prepared(bytes, name.substringBeforeLast('.', name) + ".mp4", "video/mp4")
+            kept = true
+            return Prepared(out, name.substringBeforeLast('.', name) + ".mp4", "video/mp4")
         } finally {
-            out.delete()
+            if (!kept) out.delete()
         }
     }
 }
