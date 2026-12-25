@@ -1133,15 +1133,7 @@ export component ConversationWindow inherits Window {
                         y: parent.height - 53px;
                         width: 42px;
                         height: 52px;
-                        Rectangle {
-                            width: 34px;
-                            height: 34px;
-                            border-radius: 17px;
-                            background: H.surface;
-                            border-width: 1px;
-                            border-color: H.input-line;
-                            NudgeGlyph { size: 22px; colour: H.section; }
-                        }
+                        NudgeGlyph { size: 22px; colour: H.section; }
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.nudge(); }
