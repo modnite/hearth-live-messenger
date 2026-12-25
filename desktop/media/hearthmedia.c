@@ -40,6 +40,7 @@ struct HmFile {
     int pcm_cap, pcm_at, pcm_len;
     int64_t place; /* the next sound frame to give out */
     int64_t quiet; /* silent frames to give first */
+    int full;      /* one channel goes to both sides at its own strength */
 };
 
 static int io_read(void *o, uint8_t *to, int n) {
@@ -272,7 +273,8 @@ static int more_sound(HmFile *f) {
         if (!f->swr || a->sample_rate != f->in_rate || a->format != f->in_fmt || av_channel_layout_compare(&a->ch_layout, &f->in_layout)) {
             AVChannelLayout two = AV_CHANNEL_LAYOUT_STEREO;
             swr_free(&f->swr);
-            if (swr_alloc_set_opts2(&f->swr, &two, AV_SAMPLE_FMT_S16, RATE, &a->ch_layout, a->format, a->sample_rate, 0, NULL) < 0 || swr_init(f->swr) < 0) {
+            if (swr_alloc_set_opts2(&f->swr, &two, AV_SAMPLE_FMT_S16, RATE, &a->ch_layout, a->format, a->sample_rate, 0, NULL) < 0
+                || (f->full && a->ch_layout.nb_channels == 1 && swr_set_matrix(f->swr, (const double[]){1, 1}, 1) < 0) || swr_init(f->swr) < 0) {
                 swr_free(&f->swr);
                 continue;
             }
@@ -312,6 +314,8 @@ static int more_sound(HmFile *f) {
     }
     return 0;
 }
+
+void hm_full_sound(HmFile *f) { f->full = 1; }
 
 HM int hm_sound(HmFile *f, int16_t *to, int n) {
     int done = 0;

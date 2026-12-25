@@ -26,6 +26,20 @@ struct Lib {
     seek: unsafe extern "C" fn(*mut c_void, f64) -> c_int,
     free_picture: unsafe extern "C" fn(*mut c_void),
     draw: unsafe extern "C" fn(*mut c_void, *const c_void, *mut u8, *mut c_int, *mut c_int) -> c_int,
+    shrink: unsafe extern "C" fn(*mut c_void, *mut c_void, *const HmShrink, *mut c_void, WriteFn, SeekFn, StepFn, *mut c_void) -> c_int,
+}
+
+type WriteFn = unsafe extern "C" fn(*mut c_void, *const u8, c_int) -> c_int;
+type StepFn = unsafe extern "C" fn(*mut c_void, f64) -> c_int;
+
+#[repr(C)]
+struct HmShrink {
+    side: c_int,
+    bits: c_int,
+    sound_bits: c_int,
+    threads: c_int,
+    from: f64,
+    to: f64,
 }
 
 fn load() -> anyhow::Result<Lib> {
@@ -48,6 +62,7 @@ fn load() -> anyhow::Result<Lib> {
             seek: *l.get(b"hm_seek")?,
             free_picture: *l.get(b"hm_free_picture")?,
             draw: *l.get(b"hm_draw")?,
+            shrink: *l.get(b"hm_shrink")?,
         };
         std::mem::forget(l); // stays for as long as the app runs
         Ok(lib)
@@ -491,9 +506,99 @@ fn run(bytes: Blob, size: (u32, u32), start: bool, rx: Receiver<Cmd>, show: &dyn
     }
 }
 
+// ------------------------------------------------------------------ smaller, to send
+
+/// The numbers of Android's MediaPlan: the shortest side of a video at most, and the bits a second for its pictures.
+fn plan(hd: bool) -> (c_int, c_int) {
+    if hd {
+        (1080, 6_000_000)
+    } else {
+        (720, 2_000_000)
+    }
+}
+const SOUND_BITS: c_int = 160_000;
+
+/// Whether a video is big enough for its length that making it smaller helps. One that is already below what would be made comes out no smaller.
+pub fn shrinks(bytes: &[u8], hd: bool) -> anyhow::Result<bool> {
+    let secs = File::open(Cursor::new(bytes), bytes.len() as u64, PICTURES, 1)?.length();
+    Ok(secs <= 0.0 || bytes.len() as f64 * 8.0 / secs > (plan(hd).1 + SOUND_BITS) as f64)
+}
+
+struct Going<'a> {
+    file: std::fs::File,
+    done: &'a dyn Fn(f64),
+}
+
+unsafe extern "C" fn on_write(io: *mut c_void, from: *const u8, n: c_int) -> c_int {
+    let g = &mut *(io as *mut Going);
+    match std::io::Write::write_all(&mut g.file, std::slice::from_raw_parts(from, n.max(0) as usize)) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}
+
+unsafe extern "C" fn on_out_seek(io: *mut c_void, to: i64) -> i64 {
+    let g = &mut *(io as *mut Going);
+    g.file.seek(SeekFrom::Start(to as u64)).map_or(-1, |n| n as i64)
+}
+
+unsafe extern "C" fn on_step(io: *mut c_void, done: f64) -> c_int {
+    let g = &*(io as *const Going);
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (g.done)(done))).is_err() as c_int
+}
+
+/// Writes a smaller MP4 of a video to [to]: 720p, or 1080p in HD, never enlarged. [part] is the stretch that is wanted, in seconds.
+pub fn shrink(bytes: &[u8], hd: bool, part: Option<(f64, f64)>, mute: bool, to: &std::path::Path, done: &dyn Fn(f64)) -> anyhow::Result<()> {
+    let len = bytes.len() as u64;
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
+    let video = File::open(Cursor::new(bytes), len, PICTURES, threads)?;
+    let sound = if mute { None } else { File::open(Cursor::new(bytes), len, SOUND, 1).ok() };
+    let (side, bits) = plan(hd);
+    let (from, end) = part.unwrap_or((0.0, 0.0));
+    let how = HmShrink { side, bits, sound_bits: SOUND_BITS, threads: threads as c_int, from, to: end };
+    let mut going = Going { file: std::fs::File::create(to)?, done };
+    let io = &mut going as *mut Going as *mut c_void;
+    let sound = sound.as_ref().map_or(std::ptr::null_mut(), |s| s.at);
+    match unsafe { (video.lib.shrink)(video.at, sound, &how, io, on_write, on_out_seek, on_step, io) } {
+        0 => Ok(()),
+        e => anyhow::bail!("could not be made smaller ({e})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every video in the folder HEARTH_VIDEOS made smaller, in both qualities and cut. The results land in HEARTH_VIDEOS/small, to look at
+    /// and to measure.
+    #[test]
+    fn smaller() {
+        let Ok(dir) = std::env::var("HEARTH_VIDEOS") else { return };
+        let out = std::path::Path::new(&dir).join("small");
+        std::fs::create_dir_all(&out).unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.is_file()).collect();
+        files.sort();
+        for p in files {
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            let b = std::fs::read(&p).unwrap();
+            let secs = File::open(Cursor::new(&b[..]), b.len() as u64, PICTURES, 1).unwrap().length();
+            for (kind, hd, part, mute) in [("sd", false, None, false), ("hd", true, None, false), ("cut", false, Some((secs * 0.3, secs * 0.7)), false), ("mute", false, None, true)] {
+                let to = out.join(format!("{name}.{kind}.mp4"));
+                let (start, last) = (Instant::now(), std::cell::Cell::new(-1.0));
+                shrink(&b, hd, part, mute, &to, &|d| {
+                    assert!((last.get()..=1.0).contains(&d), "progress {} then {d}", last.get());
+                    last.set(d);
+                })
+                .unwrap_or_else(|e| panic!("{name} {kind}: {e:#}"));
+                let s = std::fs::read(&to).unwrap();
+                let v = File::open(Cursor::new(&s[..]), s.len() as u64, PICTURES, 1).unwrap();
+                let want = part.map_or(secs, |p: (f64, f64)| p.1 - p.0);
+                println!("{name} {kind}: {} -> {} KB, {secs:.2} s -> {:.2} s in {:.1} s, worth it: {}", b.len() / 1000, s.len() / 1000, v.length(), start.elapsed().as_secs_f64(), shrinks(&b, hd).unwrap());
+                assert!((v.length() - want).abs() < 0.15, "{name} {kind}: {want} s wanted, {} came", v.length());
+                assert_eq!(File::open(Cursor::new(&s[..]), s.len() as u64, SOUND, 1).is_ok(), !mute && File::open(Cursor::new(&b[..]), b.len() as u64, SOUND, 1).is_ok());
+            }
+        }
+    }
 
     /// Every video in the folder HEARTH_VIDEOS: a thumbnail, a film strip, a place in the middle, its sound and playing it. The pictures land in
     /// HEARTH_VIDEOS/out.

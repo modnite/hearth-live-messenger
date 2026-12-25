@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Builds hearthmedia, the small video library the clients play and thumbnail videos with: hearthmedia.c on top of FFmpeg (decoders
-# only, LGPL 2.1 or later) and dav1d (AV1, BSD). One file per system, nothing else to install.
+# Builds hearthmedia, the small video library the clients play and thumbnail videos with: hearthmedia.c on top of FFmpeg (LGPL 2.1 or
+# later) and dav1d (AV1, BSD). For the desktop also shrink.c, which makes videos smaller before they are sent, with OpenH264 (BSD).
+# Android shrinks videos with the phone's own encoder and gets decoders only. One file per system, nothing else to install.
 # Usage: build.sh linux|windows|android [work dir]     Result: prebuilt/<target>/, for android hearth-android's jniLibs
 # (ABI=x86_64 builds android for an emulator; that one is not shipped).
-# Needs: gcc, nasm, meson, ninja, curl; for windows also gcc-mingw-w64-x86-64; for android ANDROID_NDK pointing at an NDK.
+# Needs: gcc, g++, nasm, meson, ninja, curl; for windows also gcc- and g++-mingw-w64-x86-64; for android ANDROID_NDK pointing at an NDK.
 set -euo pipefail
 T=${1:?linux, windows or android}
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(realpath -m "${2:-$HOME/hearth-media-build}")
 FF=9.1 FF_SHA=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+OH=2.7.0 OH_SHA=5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d
 DV=1.5.5 DV_SHA=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 mkdir -p "$W/$T"
 cd "$W"
-get() { [ -f "$2" ] || curl -fsSL -o "$2" "$1"; echo "$3  $2" | sha256sum -c --quiet; [ -d "${2%.tar.xz}" ] || tar xf "$2"; }
+get() { [ -f "$2" ] || curl -fsSL -o "$2" "$1"; echo "$3  $2" | sha256sum -c --quiet; [ -d "${2%.tar.?z}" ] || tar xf "$2"; }
 get https://ffmpeg.org/releases/ffmpeg-$FF.tar.xz ffmpeg-$FF.tar.xz $FF_SHA
 get https://downloads.videolan.org/pub/videolan/dav1d/$DV/dav1d-$DV.tar.xz dav1d-$DV.tar.xz $DV_SHA
+if [ "$T" != android ]; then
+  get https://codeload.github.com/cisco/openh264/tar.gz/refs/tags/v$OH openh264-$OH.tar.gz $OH_SHA
+fi
 
 P="$W/$T/prefix"
 CC=gcc AR=ar STRIP=strip CROSS=() MESON=() EXTRA_LD= LIBS="-lm -lpthread" OUT=libhearthmedia.so CFL="-O2 -fPIC"
@@ -44,6 +49,18 @@ if [ ! -f "$P/lib/libdav1d.a" ]; then
   ninja -C "$W/$T/dav1d" install >/dev/null
 fi
 
+MAKE=()
+if [ "$T" = linux ] || [ "$T" = windows ]; then
+  if [ ! -f "$P/lib/libopenh264.a" ]; then
+    # its own Makefile: the meson one leaves the x86 assembly unused, which makes it about half as fast
+    rm -rf "$W/$T/openh264" && cp -r openh264-$OH "$W/$T/openh264"
+    OS=linux; [ "$T" = windows ] && OS=mingw_nt
+    make -C "$W/$T/openh264" -j"$(nproc)" OS=$OS ARCH=x86_64 CC="$CC" CXX="${X:-}g++" AR="$AR" PREFIX="$P" LIBDIR_NAME=lib install-static \
+      >"$W/$T/openh264.log" 2>&1 || { grep -m5 -i error "$W/$T/openh264.log"; exit 1; }
+  fi
+  MAKE=(--extra-libs=-lstdc++ --enable-libopenh264 --enable-encoder=libopenh264,aac --enable-muxer=mp4)
+fi
+
 # What phones, cameras, browsers and older PCs make. Game and streaming oddities are left out on purpose: these files come from other
 # people, and every decoder is code they can reach.
 DEMUX=mov,matroska,avi,flv,mpegts,mpegps,mpegvideo,asf,ogg,h264,hevc,av1,ivf,obu,dv
@@ -55,15 +72,19 @@ if [ ! -f "$P/lib/libavcodec.a" ]; then
   PKG_CONFIG_LIBDIR="$P/lib/pkgconfig" "$W/ffmpeg-$FF/configure" --prefix="$P" "${CROSS[@]}" --pkg-config=pkg-config --pkg-config-flags=--static \
     --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-avdevice --disable-avfilter \
     --disable-debug --optflags=-O2 --disable-swscale-alpha --disable-iamf --enable-static --disable-shared --enable-pic --enable-libdav1d --extra-cflags="$CFL -I$P/include" --extra-ldflags="-L$P/lib" \
-    --enable-demuxer=$DEMUX --enable-decoder=$VIDEO,$AUDIO --enable-parser=$PARSE >"$W/$T/configure.log" || { tail -20 "$W/$T/configure.log"; exit 1; }
+    --enable-demuxer=$DEMUX --enable-decoder=$VIDEO,$AUDIO --enable-parser=$PARSE "${MAKE[@]}" >"$W/$T/configure.log" || { tail -20 "$W/$T/configure.log"; exit 1; }
   make -j"$(nproc)" install >"$W/$T/make.log" 2>&1 || { grep -m5 -i error "$W/$T/make.log"; exit 1; }
 fi
 D="$HERE/prebuilt/$T"
 [[ $T = android* ]] && D="$HERE/../../hearth-android/app/src/main/jniLibs/$ABI"
 mkdir -p "$D"
 SRC=("$HERE/hearthmedia.c")
-[[ $T = android* ]] && SRC+=("$HERE/android.c")
+if [[ $T = android* ]]; then
+  SRC+=("$HERE/android.c")
+else
+  SRC+=("$HERE/shrink.c") EXTRA_LIBS="-lopenh264 -l:libstdc++.a"
+fi
 $CC $CFL -fno-math-errno -fno-trapping-math -Wall -shared -fvisibility=hidden -I"$P/include" -o "$D/$OUT" "${SRC[@]}" -L"$P/lib" -Wl,--gc-sections -Wl,-Bsymbolic $EXTRA_LD \
-  -Wl,--start-group -lavformat -lavcodec -lswscale -lswresample -lavutil -ldav1d -Wl,--end-group $LIBS
+  -Wl,--start-group -lavformat -lavcodec -lswscale -lswresample -lavutil -ldav1d ${EXTRA_LIBS:-} -Wl,--end-group $LIBS
 $STRIP --strip-unneeded "$D/$OUT"
 ls -la "$D/$OUT"

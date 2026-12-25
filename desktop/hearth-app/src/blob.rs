@@ -96,7 +96,8 @@ pub async fn fetch(s: &Session, room: &str, a: &Attachment, progress: impl FnMut
     Ok(Some(b))
 }
 
-fn folder() -> PathBuf {
+/// Where files are kept that are only needed for a while.
+pub fn folder() -> PathBuf {
     hearth_core::store::data_dir().join("fetching")
 }
 
