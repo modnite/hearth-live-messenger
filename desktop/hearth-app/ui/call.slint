@@ -26,6 +26,17 @@ export struct CallTile {
     is-screen: bool,
 }
 
+component PanelPill inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: pt.preferred-width + 26px;
+    height: 28px;
+    border-radius: 14px;
+    background: pa.has-hover ? #285d7c : #1f4a63;
+    pt := Text { text: root.text; color: #cfe8f7; font-size: T.body; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    pa := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component DockButton inherits Rectangle {
     in property <string> glyph;
     in property <bool> on: false;
@@ -169,6 +180,9 @@ export component CallWindow inherits Window {
     in-out property <string> quality-label: "Everyday";
     callback toggle-screen();
     callback stop-sharing();
+    // Wayland: the desktop has its own picker, so the panel only has these two while sharing
+    callback share-other();
+    in property <bool> share-by-desktop: false;
     // the picker for what to share (not on Wayland, where the desktop has its own)
     in-out property <bool> share-open: false;
     in-out property <bool> share-windows: false;        // the Windows tab
@@ -241,18 +255,6 @@ export component CallWindow inherits Window {
             if !root.connected: HearthSpinner { size: 13px; colour: T.call-soft; }
             Text { text: root.state-line; color: T.call-soft; font-size: T.body; }
         }
-    }
-
-    // as on the web and Android
-    if root.sharing: Rectangle {
-        x: root.width - self.width - 16px;
-        y: 18px;
-        width: sst.preferred-width + 32px;
-        height: 34px;
-        border-radius: 17px;
-        background: ssa.has-hover ? #285d7c : #1f4a63;
-        sst := Text { text: "Stop sharing"; color: #cfe8f7; font-size: T.body; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-        ssa := TouchArea { mouse-cursor: pointer; clicked => { root.stop-sharing(); } }
     }
 
     if root.notice != "": Rectangle {
@@ -441,8 +443,26 @@ export component CallWindow inherits Window {
         }
     }
 
+    if root.share-open && root.share-by-desktop: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 92px;
+        width: sbd.preferred-width;
+        height: 56px;
+        border-radius: 12px;
+        background: #16242f;
+        border-width: 1px;
+        border-color: #2f4150;
+        TouchArea { }
+        sbd := HorizontalLayout {
+            padding: 14px;
+            spacing: 10px;
+            PanelPill { text: "Share something else"; clicked => { root.share-open = false; root.share-other(); } }
+            PanelPill { text: "Stop sharing"; clicked => { root.stop-sharing(); } }
+        }
+    }
+
     // what to share
-    if root.share-open: Rectangle {
+    if root.share-open && !root.share-by-desktop: Rectangle {
         property <[ShareItem]> items: root.share-windows ? root.windows : root.screens;
         property <length> item-width: (self.width - 28px - 24px) / 3;
         property <length> item-height: self.item-width * 9 / 16 + 26px;
@@ -458,10 +478,13 @@ export component CallWindow inherits Window {
         border-color: #2f4150;
         clip: true;
         TouchArea { }
+        if root.sharing: PanelPill { x: parent.width - self.width - 14px; y: 11px; text: "Stop sharing"; clicked => { root.stop-sharing(); } }
         HorizontalLayout {
+            // a narrow window: beside the button
+            x: root.sharing && parent.width < 420px ? 14px : (parent.width - self.width) / 2;
             y: 12px;
+            width: self.preferred-width;
             height: 26px;
-            alignment: center;
             spacing: 2px;
             Choice { text: "Screens"; on: !root.share-windows; clicked => { root.share-windows = false; } }
             Choice { text: "Windows"; on: root.share-windows; clicked => { root.share-windows = true; } }
