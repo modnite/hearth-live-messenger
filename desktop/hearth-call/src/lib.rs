@@ -24,11 +24,14 @@ mod mf;
 mod model;
 mod person;
 mod pixels;
+mod route;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod win_audio;
 #[cfg(target_os = "linux")]
 mod v4l2;
 
@@ -38,7 +41,7 @@ pub use audio::{MicRecording, RATE};
 pub use screen::linux::prepare_session;
 pub use screen::{share_choices, wayland as share_picked_by_desktop, ShareChoice, ShareKind, SharePick, ShareQuality, Thumb};
 
-pub use model::{CallEvent, CallParticipant, Connection, LocalMedia, MediaDevice, Picture};
+pub use model::{CallEvent, CallParticipant, Connection, Devices, LocalMedia, MediaDevice, Picture};
 
 use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -227,6 +230,24 @@ impl CallEngine {
         Camera::list()
     }
 
+    /// The person's own pick during a call (None = the system's default). Unlike [`Self::set_devices`] it counts even
+    /// when it is what was saved, because connected earbuds may have taken over since.
+    pub fn pick_microphone(&self, id: Option<String>) {
+        let mut s = self.inner.state.lock();
+        if let Some(audio) = &s.audio {
+            audio.set_microphone(id.clone());
+        }
+        s.mic_device = id;
+    }
+
+    pub fn pick_speaker(&self, id: Option<String>) {
+        let mut s = self.inner.state.lock();
+        if let Some(audio) = &s.audio {
+            audio.set_speaker(id.clone());
+        }
+        s.speaker_device = id;
+    }
+
     /// Picks the devices (None = the system's default). Takes effect at once during a call;
     /// only a device that actually changed is reopened.
     pub fn set_devices(&self, mic: Option<String>, speaker: Option<String>, camera: Option<String>) {
@@ -300,7 +321,11 @@ impl CallEngine {
                 let on_error: audio::ErrorSink = Arc::new(move |m: String| {
                     let _ = events.send(CallEvent::Failed(m));
                 });
-                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, on_error);
+                let events = self.inner.events.clone();
+                let on_devices: audio::DeviceSink = Arc::new(move |d| {
+                    let _ = events.send(CallEvent::Devices(d));
+                });
+                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, on_error, on_devices);
                 for id in &s.muted_for_me {
                     a.set_muted(id, true);
                 }

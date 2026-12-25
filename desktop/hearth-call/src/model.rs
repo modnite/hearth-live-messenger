@@ -50,6 +50,8 @@ pub enum CallEvent {
     RejoinNeeded(String),
     /// This identity joined from somewhere else.
     Replaced,
+    /// Microphones or speakers came or went, or another one is in use.
+    Devices(Devices),
     /// A new picture is waiting for this id (CallEngine::LOCAL for the own camera).
     Picture(String),
 }
@@ -59,6 +61,15 @@ pub enum CallEvent {
 pub struct MediaDevice {
     pub id: String,
     pub name: String,
+}
+
+/// The microphones and speakers there are during a call, and the ids of those in use (None = the system's default).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Devices {
+    pub mics: Vec<MediaDevice>,
+    pub speakers: Vec<MediaDevice>,
+    pub mic: Option<String>,
+    pub speaker: Option<String>,
 }
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
