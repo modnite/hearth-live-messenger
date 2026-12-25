@@ -2,8 +2,8 @@
 //! Windows, the desktop portal and PipeWire on Wayland, X11 otherwise), fed into a screencast
 //! video source at the frame rate of the chosen quality. The same qualities as Hearth Live Messenger for Android.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::desktop_capturer::{CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions};
@@ -242,6 +242,7 @@ const PREVIEW_EVERY: Duration = Duration::from_millis(66);
 
 pub struct ScreenShare {
     stop: Arc<AtomicBool>,
+    id: u64,
 }
 
 impl ScreenShare {
@@ -253,17 +254,26 @@ impl ScreenShare {
         source: NativeVideoSource,
         quality: ShareQuality,
         pick: Option<SharePick>,
-        showing: impl FnOnce() + Send + 'static,
+        showing: impl FnOnce(u64) + Send + 'static,
         preview: impl FnMut(Picture, &AtomicBool) + Send + 'static,
-        ended: impl FnOnce(Option<String>) + Send + 'static,
+        ended: impl FnOnce(u64, Option<String>) + Send + 'static,
     ) -> ScreenShare {
+        static IDS: AtomicU64 = AtomicU64::new(1);
+        let id = IDS.fetch_add(1, Ordering::Relaxed);
+        let showing = move || showing(id);
+        let ended = move |why| ended(id, why);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         std::thread::Builder::new()
             .name("screen-share".into())
             .spawn(move || run(source, quality, pick, flag, showing, preview, ended))
             .expect("screen share thread");
-        ScreenShare { stop }
+        ScreenShare { stop, id }
+    }
+
+    /// What `showing` and `ended` are told, to know which share they are about.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn stop(&self) {
@@ -431,8 +441,10 @@ impl<F: FnOnce(), P: FnMut(Picture)> Sender<F, P> {
         (self.preview)(small(&mut frame.buffer));
     }
 
+    /// One clock for every share: a share that takes another's place goes on in the same video.
     fn time(&self) -> i64 {
-        self.started.elapsed().as_micros() as i64 + 1
+        static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
+        CLOCK.elapsed().as_micros() as i64 + 1
     }
 }
 

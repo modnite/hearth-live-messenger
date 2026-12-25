@@ -61,7 +61,7 @@ fun CallSettingsCard(
             .verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 8.dp),
     ) {
         Text("Call settings", style = H.bold.copy(color = Night.Section), modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 4.dp))
-        Line(if (state.sharingScreen) "Stop sharing" else "Share screen", onClick = onShareScreen)
+        Line(if (state.sharingScreen) "Share something else" else "Share screen", onClick = onShareScreen)
         Line("Screen sharing quality", state.qualityLabel, open == "quality", { open = if (open == "quality") "" else "quality" })
         if (open == "quality") Choices(state.qualities, state.quality) { onQuality(it); open = "" }
         Split()

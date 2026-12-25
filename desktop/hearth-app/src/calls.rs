@@ -68,6 +68,7 @@ impl CallCtl {
             win.set_qualities(ModelRc::from(Rc::new(VecModel::from(rows))));
             win.set_quality_index(hearth_call::ShareQuality::ALL.iter().position(|x| *x == q).unwrap_or(1) as i32);
             win.set_quality_label(q.label().into());
+            win.set_share_by_desktop(hearth_call::share_picked_by_desktop());
             win.set_mirror_me(p.mirror_me);
             win.set_fit_video(p.call_fit);
             win.set_backdrop(BACKGROUNDS.iter().position(|b| *b == p.call_background).unwrap_or(0) as i32);
@@ -161,25 +162,38 @@ impl CallCtl {
         });
         on!(on_toggle_screen, |c, app| {
             let _ = &app;
-            let on = !c.win.get_sharing();
-            if on && !hearth_call::share_picked_by_desktop() {
+            if !c.win.get_share_by_desktop() || c.win.get_sharing() {
                 if c.win.get_share_open() {
                     c.win.set_share_open(false);
+                } else if c.win.get_share_by_desktop() {
+                    c.win.set_share_open(true);
                 } else {
                     c.open_share();
                 }
                 return;
             }
-            c.win.set_sharing(on);
+            c.win.set_sharing(true);
             let e = c.engine.clone();
-            tokio::spawn(async move { e.set_screen(on).await });
+            tokio::spawn(async move { e.set_screen(true).await });
+        });
+        on!(on_share_other, |c, app| {
+            let _ = &app;
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_screen(true).await });
+        });
+        on!(on_stop_sharing, |c, app| {
+            let _ = &app;
+            c.win.set_share_open(false);
+            c.win.set_sharing(false);
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_screen(false).await });
         });
         on!(on_share, |c, app, window, i| {
             let _ = &app;
             let kind = if window { ShareKind::Window } else { ShareKind::Screen };
             let pick = c.choices.borrow().iter().filter(|p| p.kind == kind).nth(i.max(0) as usize).copied();
             c.win.set_share_open(false);
-            if let (Some(pick), false) = (pick, c.win.get_sharing()) {
+            if let Some(pick) = pick {
                 c.win.set_sharing(true);
                 let e = c.engine.clone();
                 tokio::spawn(async move { e.share(Some(pick)).await });
@@ -306,6 +320,9 @@ impl CallCtl {
                 self.win.set_camera_on(m.cam);
                 self.win.set_camera_busy(false);
                 self.win.set_sharing(m.screen);
+                if !m.screen && self.win.get_share_by_desktop() {
+                    self.win.set_share_open(false);
+                }
                 self.report(app);
             }
             CallEvent::Connection(c) => {
