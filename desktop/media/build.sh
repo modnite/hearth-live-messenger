@@ -46,9 +46,9 @@ fi
 
 # What phones, cameras, browsers and older PCs make. Game and streaming oddities are left out on purpose: these files come from other
 # people, and every decoder is code they can reach.
-DEMUX=mov,matroska,avi,flv,mpegts,mpegps,mpegvideo,asf,ogg,h264,hevc,av1,ivf,obu,dv
+DEMUX=mov,matroska,avi,flv,mpegts,mpegps,mpegvideo,asf,ogg,h264,hevc,av1,ivf,obu,dv,flac,wav,w64,mp3,aac,ac3,eac3,dts,truehd,aiff,caf,au,amr,ape,wv,tta
 VIDEO=h264,hevc,vvc,vp6,vp6f,vp8,vp9,libdav1d,mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,h263p,flv,wmv1,wmv2,wmv3,vc1,mjpeg,mjpegb,theora,prores,prores_raw,dnxhd,dvvideo,rawvideo,v210,ffv1
-AUDIO=aac,aac_latm,mp1float,mp2float,mp3float,ac3,eac3,dca,truehd,opus,vorbis,flac,alac,wmav1,wmav2,wmapro,amrnb,amrwb,nellymoser,speex,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,adpcm_swf
+AUDIO=aac,aac_latm,mp1float,mp2float,mp3float,ape,wavpack,tta,ac3,eac3,dca,truehd,opus,vorbis,flac,alac,wmav1,wmav2,wmapro,amrnb,amrwb,nellymoser,speex,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,adpcm_swf
 PARSE=h264,hevc,vvc,vp8,vp9,av1,mpeg4video,mpegvideo,h263,vc1,mjpeg,aac,aac_latm,mpegaudio,ac3,dca,mlp,opus,vorbis,flac,dnxhd
 if [ ! -f "$P/lib/libavcodec.a" ]; then
   mkdir -p "$W/$T/ffmpeg" && cd "$W/$T/ffmpeg"

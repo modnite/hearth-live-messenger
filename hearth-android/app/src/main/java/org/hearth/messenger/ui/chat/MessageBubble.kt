@@ -145,7 +145,7 @@ fun MessageBubble(
     val encrypted = room.encrypted && message.body.isNotBlank() && plain == null
     val live = message.deletedAt == null
     val sealedKinds = message.attachments.map { a -> if (a.encrypted != 0 && a.envelope.isNotBlank()) app.e2ee.mimeOf(a.envelope) else null }
-    val visual = message.attachments.withIndex().count { (i, a) -> a.isImage || a.isVideo || sealedKinds[i]?.startsWith("image/") == true || sealedKinds[i]?.startsWith("video/") == true }
+    val visual = message.attachments.withIndex().count { (i, a) -> MediaKind.of(a.filename, sealedKinds[i] ?: a.mime, a.size).let { it.visual || it == MediaKind.Sticker } }
     val hasText = encrypted || !plain.isNullOrBlank()
     val kind = Shape(
         sticker = live && message.attachments.size == 1 && message.attachments[0].isSticker && !hasText && message.replyTo == null && !message.forwarded,
@@ -414,13 +414,16 @@ private fun AttachmentView(
     val context = LocalContext.current
     val app = context.hearth
     val shape = RoundedCornerShape(11.dp)
-    if (a.isAudio || sealedMime?.startsWith("audio/") == true) {
+    val kind = MediaKind.of(a.filename, sealedMime ?: a.mime, a.size)
+    if (kind == MediaKind.Voice) {
         VoiceBubble(a, roomId, mine)
-    } else if (a.isVideo || sealedMime?.let { org.hearth.messenger.data.isVideo(a.filename, it) } == true) {
+    } else if (kind == MediaKind.Audio) {
+        AudioBubble(a, roomId, mine)
+    } else if (kind == MediaKind.Video) {
         VideoCard(a, roomId, overlay) { onOpenVideo(a) }
-    } else if (sealedMime?.startsWith("image/") == true) {
+    } else if ((kind == MediaKind.Photo || kind == MediaKind.Sticker) && a.encrypted != 0) {
         EncryptedImage(a, roomId, onOpenImage, overlay)
-    } else if (a.isImage) {
+    } else if (kind == MediaKind.Photo || kind == MediaKind.Sticker) {
         val request = remember(a.id) { ImageRequest.Builder(context).data(app.store.server + "/api/attachments/" + a.id).crossfade(true).build() }
         Box(Modifier.padding(bottom = 2.dp).width(MediaWidth).aspectRatio(ratioOf(a)).clip(shape).mediaTouch { onOpenImage(a) }) {
             AsyncImage(model = request, contentDescription = a.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -434,7 +437,7 @@ private fun AttachmentView(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                    Icon(if (a.isAudio) Icons.Filled.PlayArrow else Icons.Filled.AttachFile, null, tint = MaterialTheme.colorScheme.onPrimary)
+                    Icon(Icons.Filled.AttachFile, null, tint = MaterialTheme.colorScheme.onPrimary)
                 }
                 Spacer(Modifier.width(10.dp))
                 Column {

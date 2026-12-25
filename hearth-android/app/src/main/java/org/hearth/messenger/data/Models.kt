@@ -18,12 +18,42 @@ data class User(
     val isOnline get() = status == "online" || status == "away" || status == "busy"
 }
 
-private val videoNames = listOf("mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv")
+private val videoNames = setOf("mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv")
+private val soundNames = setOf("mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "aifc", "caf", "amr", "ape", "wv", "tta", "mka")
+private val photoNames = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
+private val drawn = setOf("jpeg", "jpg", "pjpeg", "png", "x-png", "apng", "gif", "webp", "bmp", "x-ms-bmp", "heic", "heif", "avif")
+private val noteNames = setOf("mid", "midi", "kar", "m3u", "m3u8", "pls")
+private val noteTypes = setOf("audio/midi", "audio/mid", "audio/x-midi", "audio/mpegurl", "audio/x-mpegurl", "audio/x-scpls")
+private const val OPAQUE = "application/octet-stream"
 
-/** Some systems don't know the type of a .mkv or .mov and send it as a plain file: then its name decides. The desktop app does the same (models.rs). */
-fun isVideo(name: String, mime: String): Boolean =
-    mime.startsWith("video/", ignoreCase = true) ||
-        (mime.isBlank() || mime == "application/octet-stream" || mime == "application/x-matroska") && name.substringAfterLast('.', "").lowercase() in videoNames
+/**
+ * The type a file is treated as, small letters only. What the sender's system said is often missing or wrong, so the name helps, and types
+ * that only sound like a picture, video or sound (a playlist, a drawing program's file, TypeScript) are plain files. The desktop
+ * (models.rs) and web apps (format.ts) do the same; docs/attachments/cases.json is tested against all three, so change them together.
+ */
+fun realType(name: String, mime: String, size: Long): String {
+    val m = mime.substringBefore(';').trim().lowercase()
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val unsaid = m.isEmpty() || m == OPAQUE || m == "application/x-matroska" || m == "application/ogg"
+    return when {
+        ext in noteNames && !m.startsWith("text/") || m in noteTypes -> OPAQUE
+        // source code; a recording with this name is far larger
+        ext == "ts" && m.startsWith("video/") && size < 1 shl 20 -> OPAQUE
+        m.startsWith("image/") && m.removePrefix("image/") !in drawn -> OPAQUE
+        ext in soundNames && (unsaid || m.startsWith("video/")) -> if (ext == "mp3") "audio/mpeg" else "audio/$ext"
+        unsaid && ext in videoNames -> "video/mp4"
+        unsaid && ext in photoNames -> "image/" + if (ext == "jpg") "jpeg" else ext
+        else -> m.ifEmpty { OPAQUE }
+    }
+}
+
+private val recorded = Regex("""voice-[0-9]+\.[A-Za-z0-9]+""")
+
+/**
+ * Recorded in a Hearth app, as opposed to a sound file someone sent. Every version of every client has named its recordings
+ * voice-<time>.<type>, so the name tells them apart.
+ */
+fun isRecording(name: String) = name.isEmpty() || recorded.matches(name)
 
 @Serializable
 data class Attachment(
@@ -36,9 +66,8 @@ data class Attachment(
     val encrypted: Int = 0,
     val envelope: String = "",
 ) {
-    val isImage get() = mime.startsWith("image/") && encrypted == 0
-    val isAudio get() = mime.startsWith("audio/")
-    val isVideo get() = isVideo(filename, mime)
+    val isImage get() = realType(filename, mime, size).startsWith("image/") && encrypted == 0
+    val isVideo get() = realType(filename, mime, size).startsWith("video/")
 
     /** A sticker is an ordinary picture whose file name says so (sticker-….webp), so every other client simply shows it as a picture. */
     val isSticker get() = filename.startsWith("sticker-") && (filename.endsWith(".webp") || filename.endsWith(".png") || filename.endsWith(".gif"))

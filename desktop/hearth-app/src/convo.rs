@@ -57,7 +57,7 @@ pub struct Conv {
     pinned: RefCell<Vec<Message>>,
     list_targets: RefCell<Vec<String>>,
     no_more_older: Cell<bool>,
-    /// voice notes in this chat: attachment id -> (size, mime), for their length before they play
+    /// voice notes and sound files in this chat: attachment id -> (size, mime), for their length before they play
     voice_info: RefCell<HashMap<String, (i64, String)>>,
     voice_seen: RefCell<crate::voice::PlayState>,
     recorder: RefCell<Option<crate::voice::Recorder>>,
@@ -75,7 +75,7 @@ pub struct Conv {
     search_hit_ids: RefCell<Vec<String>>,
 }
 
-/// Fills a voice note's play state: playing/loading, how far, the time line and the speed.
+/// Fills a voice note's or sound file's play state: playing/loading, how far, the time line and the speed.
 fn voice_fields(att: &mut Attachment, info: &HashMap<String, (i64, String)>, st: &crate::voice::PlayState) {
     let key = att.key.to_string();
     let this = st.id == key && !key.is_empty();
@@ -85,13 +85,15 @@ fn voice_fields(att: &mut Attachment, info: &HashMap<String, (i64, String)>, st:
     att.busy = this && st.loading;
     att.fraction = if this && st.dur > 0.0 { (st.pos / st.dur).clamp(0.0, 1.0) } else { 0.0 };
     let (size, mime) = info.get(&key).cloned().unwrap_or_default();
-    let guess = crate::voice::guess_secs(size, &mime);
+    let guess = if att.kind == "voice" { crate::voice::guess_secs(size, &mime) } else { 0.0 };
     att.detail = if this && st.failed {
         "Could not play".into()
     } else if this && st.dur > 0.0 {
         format!("{} / {}", crate::voice::clock(st.pos), crate::voice::clock(st.dur)).into()
     } else if guess > 0.0 {
         crate::voice::clock(guess).into()
+    } else if att.kind == "audio" {
+        size_text(size).into()
     } else {
         "Voice message".into()
     };
@@ -118,17 +120,15 @@ fn day_line(ms: i64) -> String {
 pub const GROUP_OFFLINE: &str = "group:Offline";
 
 fn kind_of(a: &CoreAttachment) -> &'static str {
-    let mime = a.real_mime().unwrap_or_default();
-    if mime == "image/gif" {
-        "gif"
-    } else if mime.starts_with("image/") {
-        if a.filename.as_deref().map(|f| f.starts_with("sticker")).unwrap_or(false) { "sticker" } else { "image" }
-    } else if mime.starts_with("video/") {
-        "video"
-    } else if mime.starts_with("audio/") {
-        "voice"
-    } else {
-        "file"
+    use crate::media::Kind;
+    match crate::media::kind(a) {
+        Kind::Photo => "image",
+        Kind::Gif => "gif",
+        Kind::Sticker => "sticker",
+        Kind::Video => "video",
+        Kind::Voice => "voice",
+        Kind::Audio => "audio",
+        Kind::Pdf | Kind::Text | Kind::File => "file",
     }
 }
 
@@ -376,6 +376,7 @@ impl Conv {
             let _ = &app;
             c.clear_picks()
         });
+        on!(on_save_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, true));
         on!(on_open_attachment, |c, app, i, j| c.open_attachment(&app, i as usize, j as usize, false));
         on!(on_gate_check, |c, app, create| crate::group::check(&app, Some(c.room_id.clone()), create));
         on!(on_peer_action, |c, app, action| c.peer_action(&app, &action));
@@ -839,7 +840,7 @@ impl Conv {
                         key: key.clone().into(),
                         ..Default::default()
                     };
-                    if kind == "voice" {
+                    if kind == "voice" || kind == "audio" {
                         self.voice_info.borrow_mut().insert(key, (a.size, mime.to_string()));
                         voice_fields(&mut att, &self.voice_info.borrow(), &crate::voice::player().state());
                     }
@@ -1685,7 +1686,7 @@ impl Conv {
         let Some(id) = self.message_id(i) else { return };
         let Some(m) = self.message(&id) else { return };
         let Some(a) = m.attachments.and_then(|v| v.get(j).cloned()) else { return };
-        if !save && kind_of(&a) == "voice" {
+        if !save && matches!(kind_of(&a), "voice" | "audio") {
             play_voice(app, &self.room_id, a);
             return;
         }
@@ -1725,7 +1726,7 @@ impl Conv {
             let Some(m) = self.model.row_data(i) else { continue };
             for j in 0..m.attachments.row_count() {
                 let Some(mut a) = m.attachments.row_data(j) else { continue };
-                if a.kind != "voice" || (a.key != st.id.as_str() && a.key != before.id.as_str()) {
+                if (a.kind != "voice" && a.kind != "audio") || (a.key != st.id.as_str() && a.key != before.id.as_str()) {
                     continue;
                 }
                 voice_fields(&mut a, &info, &st);
@@ -1785,8 +1786,8 @@ pub fn play_voice(app: &App, room: &str, a: CoreAttachment) {
     p.loading(&key);
     let room = room.to_string();
     tokio::spawn(async move {
-        match s.download_attachment(&room, &a).await {
-            Ok(Some(bytes)) => crate::voice::player().load(&key, bytes),
+        match crate::blob::fetch(&s, &room, &a, |_, _| {}).await {
+            Ok(Some(bytes)) => crate::voice::player().load(&key, bytes, !a.is_voice()),
             _ => crate::voice::player().failed(&key),
         }
     });

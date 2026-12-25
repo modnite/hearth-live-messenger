@@ -163,6 +163,7 @@ fun SharedMediaScreen(nav: NavHostController, roomId: String) {
                     columnItems(items, key = { it.id }) { m ->
                         val from = sharedBy(app, m) + " · " + day(m.createdAt)
                         if (tab == 2) Box(Modifier.fillMaxWidth().padding(vertical = 9.dp)) { VoiceBubble(m.attachment, roomId, mine = false, from = from) }
+                        else if (kindOf(app, m.attachment) == MediaKind.Audio) Box(Modifier.fillMaxWidth().padding(vertical = 7.dp)) { AudioBubble(m.attachment, roomId, mine = false, from = from) }
                         else FileRow(m, from, save, onSave = { save.start(context, m) }) { open(m) }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(H.LineSoft))
                     }

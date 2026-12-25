@@ -214,7 +214,7 @@ impl Shared {
     fn open_item(&self, app: &Rc<App>, i: usize) {
         let Some(m) = self.item(i) else { return };
         match media::kind(&m.attachment) {
-            Kind::Voice => crate::convo::play_voice(app, &self.media.room, m.attachment),
+            Kind::Voice | Kind::Audio => crate::convo::play_voice(app, &self.media.room, m.attachment),
             Kind::File | Kind::Sticker => crate::convo::open_file(app, &self.media.room, m.attachment, true),
             _ => crate::viewer::open(app, &self.media.room, m),
         }
@@ -246,7 +246,7 @@ impl Shared {
             let k = media::kind(&m.attachment);
             let here = match tab {
                 0 => k.visual(),
-                1 => k.document() || k == Kind::File,
+                1 => k.document() || matches!(k, Kind::File | Kind::Audio),
                 _ => k == Kind::Voice,
             };
             if !here {
@@ -268,6 +268,7 @@ impl Shared {
                     }
                     (side + GAP, What::Cells(vec![i]))
                 }
+                1 if k == Kind::Audio => (66.0, What::Voice(i)),
                 1 => (56.0, What::File(i)),
                 _ => (58.0, What::Voice(i)),
             };
@@ -358,7 +359,9 @@ impl Shared {
             }
             What::Voice(k) => {
                 let m = &items[*k];
-                r.kind = "voice".into();
+                let file = media::kind(&m.attachment) == Kind::Audio;
+                r.kind = if file { "audio" } else { "voice" }.into();
+                r.name = m.attachment.filename.clone().unwrap_or_default().into();
                 r.item = *k as i32;
                 r.detail = who_when(app, m).into();
                 voice_fields(&mut r, m, &crate::voice::player().state());
@@ -369,7 +372,7 @@ impl Shared {
 
     /// Every 100 ms: the voice message that is playing (here or in the chat, it is the same one).
     fn voice_tick(&self) {
-        if self.win.get_tab() != 2 {
+        if self.win.get_tab() == 0 {
             return;
         }
         let st = crate::voice::player().state();
@@ -379,7 +382,7 @@ impl Shared {
         let before = self.voice.replace(st.clone());
         let items = self.media.items.borrow();
         for i in 0..self.rows.row_count() {
-            let Some(mut r) = self.rows.row_data(i).filter(|r| r.kind == "voice") else { continue };
+            let Some(mut r) = self.rows.row_data(i).filter(|r| r.kind == "voice" || r.kind == "audio") else { continue };
             let Some(m) = items.get(r.item as usize) else { continue };
             let id = m.attachment.id.as_deref().unwrap_or("");
             if id == st.id || id == before.id {
@@ -411,13 +414,15 @@ fn voice_fields(r: &mut SharedRow, m: &hearth_core::models::MediaItem, st: &crat
     r.playing = this && st.playing;
     r.busy = this && st.loading;
     r.fraction = if this && st.dur > 0.0 { (st.pos / st.dur).clamp(0.0, 1.0) } else { 0.0 };
-    let guess = crate::voice::guess_secs(m.attachment.size, &m.attachment.real_mime().unwrap_or_default());
+    let guess = if r.kind == "audio" { 0.0 } else { crate::voice::guess_secs(m.attachment.size, &m.attachment.real_mime().unwrap_or_default()) };
     r.time = if this && st.failed {
         "Could not play".into()
     } else if this && st.dur > 0.0 {
         format!("{} / {}", crate::voice::clock(st.pos), crate::voice::clock(st.dur)).into()
     } else if guess > 0.0 {
         crate::voice::clock(guess).into()
+    } else if r.kind == "audio" {
+        crate::convo::size_text(m.attachment.size).into()
     } else {
         Default::default()
     };

@@ -86,6 +86,43 @@ pub struct UserCard {
     pub avatar: Option<String>,
 }
 
+const OPAQUE: &str = "application/octet-stream";
+
+/// The type a file is treated as, small letters only. What the sender's system said is often missing or wrong, so the name helps, and
+/// types that only sound like a picture, video or sound (a playlist, a drawing program's file, TypeScript) are plain files. The Android
+/// (Models.kt) and web apps (format.ts) do the same; docs/attachments/cases.json is tested against all three, so change them together.
+pub fn real_type(name: &str, mime: &str, size: i64) -> String {
+    const VIDEO: [&str; 18] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv"];
+    const SOUND: [&str; 19] = ["mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "aifc", "caf", "amr", "ape", "wv", "tta", "mka"];
+    const PHOTO: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
+    const DRAWN: [&str; 13] = ["jpeg", "jpg", "pjpeg", "png", "x-png", "apng", "gif", "webp", "bmp", "x-ms-bmp", "heic", "heif", "avif"];
+    const NOTES: [&str; 6] = ["mid", "midi", "kar", "m3u", "m3u8", "pls"];
+    let m = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = ext.as_str();
+    if NOTES.contains(&ext) && !m.starts_with("text/") || ["audio/midi", "audio/mid", "audio/x-midi", "audio/mpegurl", "audio/x-mpegurl", "audio/x-scpls"].contains(&m.as_str()) {
+        return OPAQUE.into();
+    }
+    // source code; a recording with this name is far larger
+    if ext == "ts" && m.starts_with("video/") && size < 1 << 20 {
+        return OPAQUE.into();
+    }
+    if m.strip_prefix("image/").is_some_and(|t| !DRAWN.contains(&t)) {
+        return OPAQUE.into();
+    }
+    let unsaid = ["", OPAQUE, "application/x-matroska", "application/ogg"].contains(&m.as_str());
+    if SOUND.contains(&ext) && (unsaid || m.starts_with("video/")) {
+        return if ext == "mp3" { "audio/mpeg".into() } else { format!("audio/{ext}") };
+    }
+    if unsaid && VIDEO.contains(&ext) {
+        return "video/mp4".into();
+    }
+    if unsaid && PHOTO.contains(&ext) {
+        return format!("image/{}", if ext == "jpg" { "jpeg" } else { ext });
+    }
+    if m.is_empty() { OPAQUE.into() } else { m }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Attachment {
@@ -106,24 +143,22 @@ impl Attachment {
     pub fn is_encrypted(&self) -> bool {
         self.encrypted == 1
     }
-    /// The real type: an encrypted file travels as opaque bytes, and its envelope says what it was.
+    /// What the file really is (see [real_type]): an encrypted file travels as opaque bytes, and its envelope says what it was.
     pub fn real_mime(&self) -> Option<String> {
-        if self.is_encrypted() {
-            if let Some(env) = self.envelope.as_deref().filter(|e| !e.is_empty()) {
-                if let Some(m) = crate::e2ee::mime_of(env) {
-                    return Some(self.by_name(m));
-                }
-            }
-        }
-        self.mime.clone().map(|m| self.by_name(m))
+        let sealed = self.envelope.as_deref().filter(|e| self.is_encrypted() && !e.is_empty()).and_then(crate::e2ee::mime_of);
+        let said = sealed.or_else(|| self.mime.clone()).unwrap_or_default();
+        Some(real_type(self.filename.as_deref().unwrap_or(""), &said, self.size))
     }
-    /// Some systems don't know the type of a .mkv or .mov and send it as a plain file: then its name decides. The Android app does the same
-    /// (Models.kt).
-    fn by_name(&self, mime: String) -> String {
-        const VIDEO: [&str; 18] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "mts", "m2ts", "ogv", "3gp", "3g2", "vob", "dv"];
-        let ext = self.filename.as_deref().and_then(|n| n.rsplit_once('.')).map(|n| n.1.to_ascii_lowercase()).unwrap_or_default();
-        let plain = mime.trim().is_empty() || mime == "application/octet-stream" || mime == "application/x-matroska";
-        if plain && VIDEO.contains(&ext.as_str()) { "video/mp4".into() } else { mime }
+    /// Recorded in a Hearth app, as opposed to a sound file someone sent. Every version of every client has named its recordings
+    /// voice-<time>.<type>, so the name tells them apart.
+    pub fn is_voice(&self) -> bool {
+        let name = self.filename.as_deref().unwrap_or("");
+        let recorded = name.is_empty()
+            || name.strip_prefix("voice-").and_then(|n| n.split_once('.')).is_some_and(|(n, e)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric()));
+        recorded && self.is_sound()
+    }
+    pub fn is_sound(&self) -> bool {
+        self.real_mime().is_some_and(|m| m.starts_with("audio/"))
     }
     pub fn is_image(&self) -> bool {
         self.real_mime().map(|m| m.to_ascii_lowercase().starts_with("image/")).unwrap_or(false)
@@ -668,6 +703,20 @@ pub struct ServerBackupList {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// The cases shared with the Android and web apps.
+    #[test]
+    fn kinds_of_files() {
+        let all: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../docs/attachments/cases.json")).unwrap();
+        for c in all {
+            let (name, mime, want) = (c["name"].as_str().unwrap(), c["mime"].as_str().unwrap(), c["kind"].as_str().unwrap());
+            let a = super::Attachment { filename: Some(name.into()), mime: Some(mime.into()), size: c["size"].as_i64().unwrap(), ..Default::default() };
+            let real = a.real_mime().unwrap();
+            let got = if a.is_voice() { "voice" } else { ["audio", "video", "image"].into_iter().find(|k| real.starts_with(&format!("{k}/"))).unwrap_or("file") };
+            let want = match want { "photo" | "sticker" => "image", "pdf" | "text" => "file", k => k };
+            assert_eq!(got, want, "{name} ({mime})");
+        }
+    }
+
     use super::*;
 
     #[test]
