@@ -16,6 +16,8 @@ use std::sync::Arc;
 const TEXT_MAX: usize = 1 << 20;
 /// Photos and videos shown in the strip on each side of the current one.
 const AROUND: usize = 14;
+/// The longest side a photo is opened at: an HD one keeps every pixel, to zoom into.
+const PHOTO_MAX: u32 = 4096;
 
 struct Viewer {
     win: ViewerWindow,
@@ -27,7 +29,14 @@ struct Viewer {
     turn: Cell<u64>,
     pdf: RefCell<Option<Doc>>,
     clock: slint::Timer,
+    /// the open photo at full size. The window gets a copy made for its size, and this one once it is zoomed into.
+    photo: RefCell<Option<Pixels>>,
+    zoom: Cell<f32>,
+    /// waits until the window has kept its size for a moment
+    fitting: slint::Timer,
 }
+
+type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
 struct Doc {
     pdf: Arc<Pdf>,
@@ -127,6 +136,9 @@ fn window() -> Rc<Viewer> {
         turn: Cell::new(0),
         pdf: RefCell::new(None),
         clock: slint::Timer::default(),
+        photo: RefCell::new(None),
+        zoom: Cell::new(1.0),
+        fitting: slint::Timer::default(),
     });
     wire(&v);
     OPEN.with(|o| *o.borrow_mut() = Some(v.clone()));
@@ -146,6 +158,8 @@ impl Viewer {
     fn blank(&self, kind: Kind) -> u64 {
         self.player.borrow_mut().take();
         self.clock.stop();
+        self.fitting.stop();
+        *self.photo.borrow_mut() = None;
         *self.bytes.borrow_mut() = None;
         *self.pdf.borrow_mut() = None;
         let w = &self.win;
@@ -261,10 +275,12 @@ impl Viewer {
             Kind::Pdf => self.start_pdf(turn, bytes.to_vec()),
             Kind::Text => self.start_text(bytes),
             _ => {
+                let room = self.room();
                 tokio::spawn(async move {
                     let got = tokio::task::spawn_blocking(move || {
                         let moving = Some(&bytes).filter(|b| b.starts_with(b"GIF8") || b.starts_with(b"RIFF")).and_then(|b| crate::pictures::decode(b, 1024)).filter(|d| d.frames.len() > 1).map(|d| (d.frames, d.frame_ms));
-                        (decode_photo(&bytes, 2560), moving)
+                        let photo = decode_photo(&bytes, PHOTO_MAX).map(|p| (fitted(&p, room), p));
+                        (photo, moving)
                     })
                     .await;
                     let (photo, moving) = got.unwrap_or_default();
@@ -272,7 +288,13 @@ impl Viewer {
                         let Some(v) = current().filter(|v| v.turn.get() == turn) else { return };
                         v.win.set_loading(false);
                         match photo {
-                            Some(buf) => v.win.set_picture(Image::from_rgba8(buf)),
+                            Some((small, photo)) => {
+                                v.win.set_picture(Image::from_rgba8(small.unwrap_or_else(|| photo.clone())));
+                                *v.photo.borrow_mut() = Some(photo);
+                                if v.room() != room || v.zoom.get() > 1.0 {
+                                    v.refit();
+                                }
+                            }
                             None => v.win.set_error("This picture can't be shown here.".into()),
                         }
                         if let Some((frames, ms)) = moving {
@@ -291,9 +313,36 @@ impl Viewer {
         }
     }
 
+    /// The space for a photo or video, in the screen's own pixels.
+    fn room(&self) -> (u32, u32) {
+        let (size, one) = (self.win.window().size(), self.win.window().scale_factor());
+        (size.width.max(1), (self.win.get_room_h() * one).round().max(1.0) as u32)
+    }
+
+    /// Another window size or zoom: the full photo while zoomed in, else a copy made for this size.
+    fn refit(&self) {
+        let Some(photo) = self.photo.borrow().clone() else { return };
+        if self.zoom.get() > 1.0 {
+            self.fitting.stop();
+            return self.win.set_picture(Image::from_rgba8(photo));
+        }
+        let turn = self.turn.get();
+        self.fitting.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(80), move || {
+            let Some(v) = current().filter(|v| v.turn.get() == turn) else { return };
+            let (photo, room) = (photo.clone(), v.room());
+            tokio::task::spawn_blocking(move || {
+                let small = fitted(&photo, room).unwrap_or(photo);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(v) = current().filter(|v| v.turn.get() == turn && v.zoom.get() <= 1.0 && v.room() == room) {
+                        v.win.set_picture(Image::from_rgba8(small));
+                    }
+                });
+            });
+        });
+    }
+
     fn start_video(&self, turn: u64, bytes: Blob) {
-        let size = self.win.window().size();
-        let player = Player::start(bytes, (size.width, size.height), true, move |frame: Option<SharedPixelBuffer<Rgba8Pixel>>, st: State| {
+        let player = Player::start(bytes, self.room(), true, move |frame: Option<SharedPixelBuffer<Rgba8Pixel>>, st: State| {
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(v) = current().filter(|v| v.turn.get() == turn) else { return };
                 let w = &v.win;
@@ -413,6 +462,25 @@ impl Viewer {
     }
 }
 
+/// The photo shrunk to just fill this space, or `None` when it is no bigger.
+fn fitted(photo: &Pixels, (w, h): (u32, u32)) -> Option<Pixels> {
+    use image::imageops;
+    let (pw, ph) = (photo.width() as f32, photo.height() as f32);
+    let k = (w as f32 / pw).min(h as f32 / ph);
+    if k >= 1.0 {
+        return None;
+    }
+    let (w, h) = (((pw * k).round() as u32).max(1), ((ph * k).round() as u32).max(1));
+    let from = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(photo.width(), photo.height(), photo.as_bytes())?;
+    // a big step is averaged first, which is much quicker
+    let out = if k < 0.4 {
+        imageops::resize(&imageops::thumbnail(&from, w * 2, h * 2), w, h, imageops::FilterType::CatmullRom)
+    } else {
+        imageops::resize(&from, w, h, imageops::FilterType::CatmullRom)
+    };
+    Some(SharedPixelBuffer::clone_from_slice(out.as_raw(), w, h))
+}
+
 fn draw_page(pdf: &Pdf, page: usize, scale: f32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     use hayro::{hayro_interpret::InterpreterSettings, vello_cpu::color::palette::css::WHITE, PixmapSettings, RenderCache, RenderSettings};
     let pages = pdf.pages();
@@ -428,7 +496,7 @@ pub fn decode_photo(bytes: &[u8], side: u32) -> Option<SharedPixelBuffer<Rgba8Pi
     let orientation = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = image::DynamicImage::from_decoder(dec).ok()?;
     if img.width().max(img.height()) > side {
-        img = if side < 1000 { img.thumbnail(side, side) } else { img.resize(side, side, image::imageops::FilterType::Triangle) };
+        img = if side < 1000 { img.thumbnail(side, side) } else { img.resize(side, side, image::imageops::FilterType::CatmullRom) };
     }
     img.apply_orientation(orientation);
     let rgba = img.to_rgba8();
@@ -462,9 +530,18 @@ fn wire(v: &Rc<Viewer>) {
         }
         v.win.set_position(f);
     });
-    on!(on_shown_size, |v, _w, _h| if let Some(p) = v.player.borrow().as_ref() {
-        let s = v.win.window().size();
-        p.send(Cmd::Size(s.width, s.height));
+    on!(on_shown_size, |v, _w, _h| {
+        v.refit();
+        if let Some(p) = v.player.borrow().as_ref() {
+            let (w, h) = v.room();
+            p.send(Cmd::Size(w, h));
+        }
+    });
+    on!(on_zoomed, |v, by| {
+        // the full photo goes in once, not at every step
+        if (v.zoom.replace(by) > 1.0) != (by > 1.0) {
+            v.refit();
+        }
     });
     on!(on_doc_moved, |v, w, h, y| v.doc_moved(w, h, y));
     on!(on_step, |_v, by| ui(move |app| {

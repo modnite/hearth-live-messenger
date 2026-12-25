@@ -1265,14 +1265,14 @@ mod tests {
             (p.width(), p.height())
         };
         let (small, name, mime) = going(&b, "a.b.png", How::Photo(false)).unwrap();
-        assert_eq!((size(&small), name.as_str(), mime.as_str()), ((1600, 1067), "a.b.jpg", "image/jpeg"));
+        assert_eq!((size(&small), name.as_str(), mime.as_str()), ((2048, 1365), "a.b.jpg", "image/jpeg"));
         let (hd, ..) = going(&b, "a.png", How::Photo(true)).unwrap();
         assert_eq!(size(&hd), (3000, 2000));
         assert!(small.len() < hd.len());
         let mut e = PhotoEdit::new(1.0, 2.0 / 3.0);
         e.crop_to(1.0);
         let (square, ..) = going(&b, "a.png", How::Edited(Box::new(e.clone()), false)).unwrap();
-        assert_eq!(size(&square), (1600, 1600));
+        assert_eq!(size(&square), (2000, 2000));
         assert_eq!(going(b"GIF89a...", "a.gif", How::Photo(false)).unwrap().0, b"GIF89a...");
         assert!(going(b"broken", "a.jpg", How::Edited(Box::new(e), true)).is_err());
         assert_eq!(going(b"broken", "a.mp4", How::Video(false)).unwrap().0, b"broken");

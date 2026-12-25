@@ -2,6 +2,10 @@
 
 One entry per release. All dates are 2026.
 
+## Unreleased
+- Photos look better: Standard sends them larger (2048 pixels) and with less compression, and the photo viewer shows them at the size of your screen, then in full when you zoom in.
+- Screenshots stay sharp: with HD on they go as they are instead of being turned into a JPEG.
+
 ## 1.23.0 (25 Dec)
 - Nudge as often and as fast as you like: no more 3 second wait, and every one counts. A flood of them no longer slows the app down.
 - Fixed a crash when the app is left while a backup runs and the backup ends, or you come back, in the same moment.

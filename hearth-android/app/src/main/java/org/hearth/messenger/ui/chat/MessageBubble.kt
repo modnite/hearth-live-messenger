@@ -588,20 +588,19 @@ private fun ReactionRow(message: Message, meId: String, onReact: (String) -> Uni
 internal fun EncryptedImage(a: Attachment, roomId: String, onOpen: (Attachment) -> Unit, overlay: (@Composable BoxScope.() -> Unit)?) {
     val app = LocalContext.current.hearth
     val revision by app.e2ee.revision.collectAsState()
-    val bitmap by produceState<android.graphics.Bitmap?>(null, a.id, revision) {
+    val picture by produceState<ByteArray?>(null, a.id, revision) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val sealed = app.api.downloadAttachment(a.id)
-                val clear = app.e2ee.openFile(roomId, a.envelope, sealed) ?: return@runCatching null
-                android.graphics.BitmapFactory.decodeByteArray(clear, 0, clear.size)
+                app.e2ee.openFile(roomId, a.envelope, sealed)
             }.getOrNull()
         }
     }
     val shape = RoundedCornerShape(11.dp)
     Box(Modifier.padding(bottom = 2.dp).width(MediaWidth).aspectRatio(ratioOf(a)).clip(shape).background(Color.Black.copy(alpha = 0.08f)).mediaTouch { onOpen(a) }, contentAlignment = Alignment.Center) {
-        val b = bitmap
+        val b = picture
         if (b != null) {
-            androidx.compose.foundation.Image(b.asImageBitmap(), a.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(b, a.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
             Icon(Icons.Filled.Lock, null, tint = Color.Gray, modifier = Modifier.size(28.dp))
         }

@@ -20,6 +20,8 @@ parking_lot = "0.12"
 # see its lib.rs: files dragged onto a chat on KDE
 [patch.crates-io]
 smithay-clipboard = { path = "patches/smithay-clipboard" }
+# 1.19.1 with smooth scaling for pictures (smooth.rs, one call in draw_functions.rs)
+i-slint-renderer-software = { path = "patches/i-slint-renderer-software" }
 
 [profile.release]
 # thin, not fat: fat merges the whole app into one piece and optimises it on a single core, which took over 9 of the

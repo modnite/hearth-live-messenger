@@ -9,7 +9,7 @@ import org.junit.Test
 
 class MediaPlanTest {
     @Test fun aBigPhotoIsBroughtToTheLongSideAndKeepsItsShape() {
-        assertEquals(1600 to 1200, MediaPlan.fit(4000, 3000, MediaPlan.photoEdge(Quality.Standard)))
+        assertEquals(2048 to 1536, MediaPlan.fit(4000, 3000, MediaPlan.photoEdge(Quality.Standard)))
         assertEquals(3000 to 4000, MediaPlan.fit(3000, 4000, MediaPlan.photoEdge(Quality.HD)).let { it })
         assertEquals(3072 to 4096, MediaPlan.fit(6000, 8000, MediaPlan.photoEdge(Quality.HD)))
     }
@@ -17,6 +17,15 @@ class MediaPlanTest {
     @Test fun aSmallPhotoIsNeverEnlarged() {
         assertEquals(800 to 600, MediaPlan.fit(800, 600, 1600))
         assertEquals(1600 to 900, MediaPlan.fit(1600, 900, 1600))
+    }
+
+    @Test fun aScreenshotStaysAsItIsInHdAndAnythingThatWouldNotGetSmaller() {
+        assertTrue(MediaPlan.keepsOriginal("image/png", 900_000, 1920, 400_000, Quality.HD))
+        assertTrue(!MediaPlan.keepsOriginal("image/png", 900_000, 1920, 400_000, Quality.Standard))
+        assertTrue(MediaPlan.keepsOriginal("image/png", 100_000, 1920, 400_000, Quality.Standard))
+        assertTrue(!MediaPlan.keepsOriginal("image/png", 9_000_000, 4000, 2_000_000, Quality.HD))
+        assertTrue(!MediaPlan.keepsOriginal("image/jpeg", 900_000, 1920, 400_000, Quality.HD))
+        assertTrue(!MediaPlan.keepsOriginal("image/heic", 100_000, 1920, 400_000, Quality.HD))
     }
 
     @Test fun hdKeepsMoreThanStandard() {

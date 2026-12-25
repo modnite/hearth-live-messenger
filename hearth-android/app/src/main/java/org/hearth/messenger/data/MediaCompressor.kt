@@ -41,8 +41,15 @@ class Prepared(val file: File, val name: String, val mime: String)
 /** The numbers behind each quality, kept in one place and free of Android so they are tested on their own. */
 object MediaPlan {
     /** Longest side of a photo, in pixels. (WhatsApp's HD is 4096.) */
-    fun photoEdge(q: Quality) = if (q == Quality.HD) 4096 else 1600
-    fun photoJpeg(q: Quality) = if (q == Quality.HD) 92 else 80
+    fun photoEdge(q: Quality) = if (q == Quality.HD) 4096 else 2048
+    fun photoJpeg(q: Quality) = if (q == Quality.HD) 92 else 85
+
+    /** The largest picture without loss (a PNG, such as a screenshot) that HD sends as it is, in bytes. As a JPEG its small text would blur. */
+    const val SHARP_MAX = 5 * 1024 * 1024
+
+    /** Whether the picture goes as it is instead of as the JPEG made from it: it is no bigger, or HD can afford to keep every pixel of it. */
+    fun keepsOriginal(mime: String, size: Int, long: Int, jpeg: Int, q: Quality) = mime in setOf("image/jpeg", "image/png", "image/webp") &&
+        (size <= jpeg || (mime == "image/png" && q == Quality.HD && size <= SHARP_MAX && long <= photoEdge(q)))
 
     /** Shortest side of a video, in pixels: 720p, or 1080p in HD. */
     fun videoShortSide(q: Quality) = if (q == Quality.HD) 1080 else 720
@@ -112,8 +119,7 @@ class MediaCompressor(private val context: Context) {
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, MediaPlan.photoJpeg(q), out)
         val bytes = out.toByteArray()
-        // Not worth it: a JPEG that comes out no smaller is sent untouched.
-        if (mime == "image/jpeg" && bytes.size >= original.size) return@withContext null
+        if (MediaPlan.keepsOriginal(mime, original.size, maxOf(bounds.outWidth, bounds.outHeight), bytes.size, q)) return@withContext null
         val file = File(context.cacheDir, "send-" + System.nanoTime() + ".jpg").apply { writeBytes(bytes) }
         Prepared(file, name.substringBeforeLast('.', name) + ".jpg", "image/jpeg")
     }

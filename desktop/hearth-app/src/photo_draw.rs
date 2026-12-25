@@ -8,7 +8,16 @@ use tiny_skia::{Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, 
 
 /// The two qualities a photo can go in, the same numbers as Android's MediaPlan: the longest side in pixels and the JPEG quality.
 pub fn plan(hd: bool) -> (u32, u8) {
-    if hd { (4096, 92) } else { (1600, 80) }
+    if hd { (4096, 92) } else { (2048, 85) }
+}
+
+/// The largest picture without loss (a PNG, such as a screenshot) that HD sends as it is, in bytes. As a JPEG its small text would blur.
+const SHARP_MAX: usize = 5 << 20;
+
+/// Whether the picture goes as it is instead of as the JPEG made from it: it is no bigger, or HD can afford to keep every pixel of it.
+fn keeps_original(kind: image::ImageFormat, size: usize, jpeg: usize, whole: bool, hd: bool) -> bool {
+    use image::ImageFormat::{Jpeg, Png, WebP};
+    matches!(kind, Jpeg | Png | WebP) && (size <= jpeg || (kind == Png && hd && size <= SHARP_MAX && whole))
 }
 
 /// A picture with smaller copies for the screen, and with what covers its hidden parts: real averages of what is under them, so nothing
@@ -319,7 +328,7 @@ pub fn render(bytes: &[u8], e: &PhotoEdit, hd: bool) -> Option<Vec<u8>> {
 }
 
 /// A photo brought down to the chosen quality, or `None` when it should go as it is: a GIF, one that moves or has see-through parts, a
-/// format that can't be read here, or a JPEG that would come out no smaller. The same rules as Android's MediaCompressor.
+/// format that can't be read here, one that would come out no smaller, or a screenshot in HD. The same rules as Android's MediaCompressor.
 pub fn shrink(bytes: &[u8], hd: bool) -> Option<Vec<u8>> {
     let kind = image::guess_format(bytes).ok()?;
     let moves = kind == image::ImageFormat::Gif || (kind == image::ImageFormat::WebP && bytes.get(12..16) == Some(b"VP8X"));
@@ -332,7 +341,8 @@ pub fn shrink(bytes: &[u8], hd: bool) -> Option<Vec<u8>> {
         return None;
     }
     let out = jpeg(b.width(), b.height(), b.as_bytes(), quality)?;
-    (kind != image::ImageFormat::Jpeg || out.len() < bytes.len()).then_some(out)
+    let whole = image::ImageReader::with_format(std::io::Cursor::new(bytes), kind).into_dimensions().is_ok_and(|(w, h)| w.max(h) <= edge);
+    (!keeps_original(kind, bytes.len(), out.len(), whole, hd)).then_some(out)
 }
 
 pub fn put(on: &mut Pixmap, what: &Pixmap, x: f32, y: f32) {
@@ -381,8 +391,12 @@ mod tests {
         let original = jpeg(2400, 1800, b.as_bytes(), 98).unwrap();
         let size = |b: &[u8]| image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().unwrap().into_dimensions().unwrap();
         let small = shrink(&original, false).unwrap();
-        assert_eq!(size(&small), (1600, 1200));
+        assert_eq!(size(&small), (2048, 1536));
         assert!(small.len() < original.len());
+        // a screenshot stays sharp in HD
+        let mut png = vec![];
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(2400, 1800, b.as_bytes().to_vec()).unwrap()).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert!(shrink(&png, true).is_none());
         // the right half, on its side: only its blue is left
         let mut e = PhotoEdit::new(1.0, 0.75);
         e.crop = Area { l: 0.5, t: 0.0, r: 1.0, b: 1.0 };

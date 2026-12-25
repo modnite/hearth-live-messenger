@@ -505,7 +505,8 @@ impl CallCtl {
             if t.is_local && !t.is_screen && self.win.get_mirror_me() {
                 mirror(buf.make_mut_slice(), pic.width);
             }
-            t.video = slint::Image::from_rgba8(buf);
+            // nothing in it is see-through; marked this way it is drawn the quick way, not the smooth one (patches/i-slint-renderer-software)
+            t.video = slint::Image::from_rgba8_premultiplied(buf);
             t.has_video = true;
             self.tiles.set_row_data(i, t);
         }
