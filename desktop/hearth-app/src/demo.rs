@@ -240,6 +240,11 @@ pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<Call
         let names = ["Mira", "Jonas", "Priya", "Tomas", "Ana", "Kofi", "Lena", "Ravi", "Sofia", "Marcus", "Yuki", "Dev"];
         let mut v: Vec<CallTile> = (0..people.saturating_sub(1)).map(|i| t(names[i % names.len()], false, i % 3 != 2, i == 0)).collect();
         v.push(t("You", true, true, false));
+        // --muted: the button that silences someone for me, shown on the first and pressed on the second
+        if std::env::args().any(|a| a == "--muted") {
+            c.set_show_mute(true);
+            if let Some(p) = v.get_mut(1).filter(|p| !p.is_local) { p.muted_for_me = true; }
+        }
         v
     } else {
         vec![t("Mira", false, true, true), t("b", true, false, false)]

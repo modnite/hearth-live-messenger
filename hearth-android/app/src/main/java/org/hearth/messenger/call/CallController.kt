@@ -201,6 +201,9 @@ class CallController(private val app: HearthApp) {
     }
     /** Set it from what a tile is showing right now, so a quick second press never acts on a value that has not caught up yet. */
     fun setFit(fit: Boolean) { fitMode.value = fit; viewPrefs.edit().putBoolean("fit", fit).apply() }
+    /** The call's layout: true = everyone the same size, false = one person large. Focus until someone picks Grid; the choice is remembered. */
+    val gridLayout = MutableStateFlow(viewPrefs.getBoolean("grid", false))
+    fun setGrid(grid: Boolean) { gridLayout.value = grid; viewPrefs.edit().putBoolean("grid", grid).apply() }
     private val frameRatios = java.util.concurrent.ConcurrentHashMap<String, Float>()
     @Volatile private var pipIdentity: String? = null
 

@@ -96,9 +96,31 @@ class EntryAndCallsShotTest {
         }
     }
 
+    private fun inCall(name: String, grid: Boolean, people: Int, w: Int = 390, h: Int = 844) = shot(name, w, h) {
+        val all = listOf(
+            CallParticipant("mira", "Mira", speaking = true, picture = Picture(fallback = Color(0xFFE0A96D)), canMuteForMe = true),
+            CallParticipant("jonas", "Jonas", picture = Picture(fallback = Color(0xFF6DB3E0)), canMuteForMe = true, mutedForMe = true),
+            CallParticipant("sam", "Sam", picture = Picture(fallback = Color(0xFF8AC97A)), canMuteForMe = true, muted = true),
+            CallParticipant("priya", "Priya", picture = Picture(fallback = Color(0xFF8A6BD1)), canMuteForMe = true),
+        )
+        HearthTheme {
+            InCallView(
+                InCallState("Weekend plans", all.take(people - 1) + CallParticipant("me", "You", isLocal = true, picture = Picture(fallback = Color(0xFFD16B8A))), elapsedSeconds = 252, cameraOn = true, grid = grid),
+                {}, {}, {}, {}, {}, {}, {}, {}, onMuteForMe = {},
+                video = { p -> Box(Modifier.align(Alignment.Center)) { org.hearth.messenger.ui.hearth.FramedTile(56.dp, online = false) { org.hearth.messenger.ui.hearth.home.PictureFill(p.picture) } } },
+            )
+        }
+    }
+
+    @Test fun b8Focus() = inCall("b8-focus", false, 5)
+    @Test fun b8Grid() = inCall("b8-grid", true, 5)
+    @Test fun b8GridTwo() = inCall("b8-grid-two", true, 2)
+    @Config(qualifiers = "w844dp-h390dp-land-xhdpi")
+    @Test fun b8GridSide() = inCall("b8-grid-side", true, 5, 844, 390)
+
     private fun settings(name: String, state: CallSettingsState) = shot(name, 390, 844) {
         HearthTheme {
-            Box(Modifier.fillMaxSize().background(Color.Black).padding(20.dp), contentAlignment = Alignment.Center) { CallSettingsCard(state, {}, {}, {}, {}, {}, {}, {}, {}) }
+            Box(Modifier.fillMaxSize().background(Color.Black).padding(20.dp), contentAlignment = Alignment.Center) { CallSettingsCard(state, {}, {}, {}, {}, {}, {}, {}, {}, {}) }
         }
     }
 
