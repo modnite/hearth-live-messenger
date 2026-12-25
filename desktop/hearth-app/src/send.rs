@@ -1175,7 +1175,7 @@ mod tests {
 
     fn going(bytes: &[u8], name: &str, how: How) -> Result<(Vec<u8>, String, String), String> {
         let mime = mime_guess::from_path(name).first_or_octet_stream().to_string();
-        Going { source: Source::Bytes(Arc::new(bytes.to_vec())), name: name.into(), mime, how }.make().map(|(s, n, m)| (s.read().unwrap(), n, m))
+        Going { source: Source::Bytes(Arc::new(bytes.to_vec())), name: name.into(), mime, how }.make().map(|(s, n, m)| (s.read().unwrap().to_vec(), n, m))
     }
 
     /// What really goes for each choice, and that an edit that can't be made never lets the original go.
