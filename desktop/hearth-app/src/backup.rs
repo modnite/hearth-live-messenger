@@ -24,11 +24,11 @@ const CHECK_EVERY: Duration = Duration::from_secs(3600);
 const SHOWN: Duration = Duration::from_secs(1);
 const DAY_MS: i64 = 20 * 3600 * 1000;
 
-/// Nobody had signed in on this computer when Hearth started, so a backup may set how it looks.
+/// Nobody had signed in or chosen anything on this computer when Hearth started, so a backup may set how it looks.
 static NEW_INSTALL: AtomicBool = AtomicBool::new(false);
 
 pub fn note_install() {
-    NEW_INSTALL.store(!hearth_core::store::sign_in_file().exists(), Ordering::Relaxed);
+    NEW_INSTALL.store(!hearth_core::store::sign_in_file().exists() && !crate::prefs::path().exists(), Ordering::Relaxed);
 }
 
 fn new_install() -> bool {

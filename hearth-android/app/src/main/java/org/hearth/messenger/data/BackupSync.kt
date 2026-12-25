@@ -102,6 +102,14 @@ class BackupSync(private val app: HearthApp, private val backup: BackupService) 
     /** "Try again" in the line under the list. */
     fun restoreAgain() { password?.let { afterSignIn(it) } }
 
+    /** This phone's settings are already this account's: a sign-in leaves them as they are. */
+    private fun settingsHere(me: String) = settings.settingsHere(me) || app.prefs.settingsOf == me
+
+    private fun noteSettingsHere(me: String) {
+        settings.noteSettingsHere(me)
+        if (app.prefs.settingsOf != me) app.prefs.settingsOf = me
+    }
+
     suspend fun signedIn(password: String): SignIn {
         if (!settings.syncOn) { ownKey(); backup.adoptPassword(password, false); return SignIn.Off }
         val found = gate.withLock {
@@ -120,8 +128,8 @@ class BackupSync(private val app: HearthApp, private val backup: BackupService) 
                     throw e
                 }
                 val me = app.store.userId
-                backup.putBack(o.content, settingsToo = !settings.settingsHere(me))
-                settings.noteSettingsHere(me)
+                backup.putBack(o.content, settingsToo = !settingsHere(me))
+                noteSettingsHere(me)
                 // Already under this password: keep its envelope, so signing in does not write the same backup again.
                 if (o.envelope != null && runCatching { PasswordWrap.unwrap(o.envelope, password) }.isSuccess) settings.setLocal(o.key, o.envelope, isNew = false)
                 else settings.setLocal(o.key, PasswordWrap.wrap(o.key.bytes, password))
@@ -188,7 +196,7 @@ class BackupSync(private val app: HearthApp, private val backup: BackupService) 
                     if (o.envelope != settings.envelope) settings.setLocal(o.key, o.envelope, isNew = false)
                     if (backup.content(o.content) == o.content) {
                         settings.setSyncAt(app.store.userId, System.currentTimeMillis())
-                        settings.noteSettingsHere(app.store.userId)
+                        noteSettingsHere(app.store.userId)
                         return@withLock Saved.Current
                     }
                 }
@@ -210,7 +218,7 @@ class BackupSync(private val app: HearthApp, private val backup: BackupService) 
         try { file.writeBytes(backup.make(key, base)); t.put(BackupNames.core(now), file) } finally { file.delete() }
         settings.envelopeIsNew = false
         settings.setSyncAt(app.store.userId, now)
-        settings.noteSettingsHere(app.store.userId)
+        noteSettingsHere(app.store.userId)
         // Never fewer than a person's own schedule may want to keep.
         runCatching { for (old in t.list().filter { BackupNames.isCore(it.name) }.sortedByDescending { it.modified }.drop(30)) t.delete(old.name) }
     }

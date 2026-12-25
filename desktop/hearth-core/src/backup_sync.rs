@@ -69,6 +69,7 @@ struct AccountState {
     envelope: Option<Value>,
     /// The envelope was made here (a password typed or changed) and is not on the server yet.
     envelope_is_new: bool,
+    /// This device's settings are the account's: put back from its backup, or already saved in it. Nothing replaces them after that.
     settings_restored: bool,
     /// Unix ms of the last time the server's copy was known to be up to date.
     at: i64,
@@ -386,7 +387,10 @@ impl BackupSync {
                     self.set_key(&o.key, o.envelope.clone().unwrap_or_default(), false)?;
                 }
                 if !account.envelope_is_new && o.envelope.is_some() && self.merged(&o.content) == o.content {
-                    self.edit_account(|a| a.at = now_ms());
+                    self.edit_account(|a| {
+                        a.at = now_ms();
+                        a.settings_restored = true;
+                    });
                     return Ok(Saved::Current);
                 }
                 o.content
@@ -432,6 +436,7 @@ impl BackupSync {
         self.edit_account(|a| {
             a.envelope_is_new = false;
             a.at = now_ms();
+            a.settings_restored = true;
         });
         if let Ok(list) = api.list_server_backups().await {
             for old in stale(list.files) {
@@ -504,6 +509,10 @@ mod tests {
         let sealed = a.sync.inner.session.e2ee().unwrap().encrypt_text("r", "hello").unwrap();
         assert_eq!(a.sync.signed_in(&first, true).await.unwrap(), SignInRestore::Fresh);
         assert_eq!(a.sync.save().await.unwrap(), Saved::Current);
+        a.looks.lock().insert("theme".into(), json!(1));
+        a.sync.put_back_newest(&first, &first, true).await.unwrap();
+        assert_eq!(a.looks.lock()["theme"], 1, "what was changed since the backup stays, even at a sign-in that looks like the first");
+        a.looks.lock().insert("theme".into(), json!(2));
 
         let b = device(&server, &user, &first, "pc-b", 0).await;
         assert_eq!(b.sync.signed_in(&first, true).await.unwrap(), SignInRestore::Restored);

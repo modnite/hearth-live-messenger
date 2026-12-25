@@ -1,5 +1,6 @@
 //! Look and behaviour settings kept on this computer (the account's own settings live on the server).
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +55,7 @@ impl Default for Prefs {
     }
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     hearth_core::store::data_dir().join("desktop-prefs.json")
 }
 
@@ -98,12 +99,34 @@ impl Prefs {
     }
 
     pub fn load() -> Prefs {
-        std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(path()).map(|b| Prefs::read(&b)).unwrap_or_default()
     }
+
+    /// The saved settings. One that this version can't read goes back to its default and the rest stay.
+    fn read(bytes: &[u8]) -> Prefs {
+        if let Ok(p) = serde_json::from_slice(bytes) {
+            return p;
+        }
+        log::warn!("some saved settings could not be read");
+        let (Ok(Value::Object(saved)), Ok(Value::Object(mut good))) = (serde_json::from_slice(bytes), serde_json::to_value(Prefs::default())) else {
+            return Prefs::default();
+        };
+        for (k, v) in saved {
+            let Some(usual) = good.insert(k.clone(), v) else {
+                good.remove(&k);
+                continue;
+            };
+            if Prefs::deserialize(Value::Object(good.clone())).is_err() {
+                good.insert(k, usual);
+            }
+        }
+        serde_json::from_value(Value::Object(good)).unwrap_or_default()
+    }
+
     pub fn save(&self) {
-        if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::create_dir_all(hearth_core::store::data_dir());
-            let _ = hearth_core::store::write_atomic(&path(), &b);
+        let Ok(b) = serde_json::to_vec_pretty(self) else { return };
+        if let Err(e) = hearth_core::store::write_atomic(&path(), &b) {
+            log::warn!("the settings could not be saved: {e}");
         }
     }
 }
@@ -125,6 +148,14 @@ mod tests {
         }
         assert_eq!(p.emoji_use.len(), 60);
         assert_eq!(p.quick_reactions()[0], "😢");
+    }
+
+    #[test]
+    fn one_unreadable_setting_does_not_reset_the_others() {
+        let p = Prefs::read(br#"{"doodles":false,"theme":"dark","send_hd":true,"list_w":null,"gone":1,"accent":4}"#);
+        assert_eq!((p.doodles, p.send_hd, p.accent), (false, true, 4));
+        assert_eq!((p.theme, p.list_w), (SYSTEM_THEME, 310.0));
+        assert!(Prefs::read(b"not json").doodles);
     }
 
     #[test]
