@@ -22,7 +22,8 @@ pub struct PlayState {
 }
 
 enum Cmd {
-    Load(String, Vec<u8>),
+    /// the bytes, and whether it is a sound file rather than a voice note
+    Load(String, Vec<u8>, bool),
     Toggle,
     Seek(f32),
     Speed(f32),
@@ -67,8 +68,8 @@ impl Player {
             s.failed = true;
         }
     }
-    pub fn load(&self, id: &str, bytes: Vec<u8>) {
-        self.send(Cmd::Load(id.to_string(), bytes));
+    pub fn load(&self, id: &str, bytes: Vec<u8>, file: bool) {
+        self.send(Cmd::Load(id.to_string(), bytes, file));
     }
     pub fn toggle(&self) {
         self.send(Cmd::Toggle);
@@ -87,50 +88,68 @@ impl Player {
     }
 }
 
-struct Track {
-    samples: Arc<Vec<i16>>,
-    channels: u16,
-    rate: u32,
+enum Track {
+    /// A voice note, decoded whole.
+    Clip { samples: Vec<i16>, channels: u16, rate: u32 },
+    /// A sound file, decoded as it plays; it can be any format and an hour long.
+    File(Arc<Vec<u8>>),
+}
+
+impl Track {
+    /// And how long it is in seconds.
+    fn clip(bytes: &Arc<Vec<u8>>) -> Option<(Track, f32)> {
+        use rodio::Source;
+        let d = rodio::Decoder::new(Cursor::new(bytes.to_vec())).ok()?;
+        let (channels, rate) = (d.channels().max(1), d.sample_rate());
+        let samples: Vec<i16> = d.collect();
+        let dur = samples.len() as f32 / channels as f32 / rate.max(1) as f32;
+        (!samples.is_empty() && rate > 0).then_some((Track::Clip { samples, channels, rate }, dur))
+    }
+    fn file(bytes: &Arc<Vec<u8>>) -> Option<(Track, f32)> {
+        let (_, dur) = crate::video::sound(bytes.clone(), 0.0).map_err(|e| log::warn!("sound file: {e}")).ok()?;
+        Some((Track::File(bytes.clone()), dur as f32))
+    }
+    /// Plays it from `off` seconds.
+    fn play(&self, off: f32, speed: f32) -> Option<crate::out::Playing> {
+        match self {
+            Track::Clip { samples, channels, rate } => {
+                let ch = *channels as usize;
+                let idx = ((off.max(0.0) * *rate as f32) as usize * ch).min(samples.len());
+                crate::out::play(rodio::buffer::SamplesBuffer::new(*channels, *rate, samples[idx..].to_vec()), 1.0, speed)
+            }
+            Track::File(bytes) => crate::out::play(crate::video::sound(bytes.clone(), off as f64).ok()?.0, 1.0, speed),
+        }
+    }
 }
 
 fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
     let mut track: Option<Track> = None;
     let mut sink: Option<crate::out::Playing> = None;
     let mut base = 0f32;
-    let start_at = |track: &Track, off: f32, speed: f32| -> Option<crate::out::Playing> {
-        let ch = track.channels.max(1) as usize;
-        let idx = ((off.max(0.0) * track.rate as f32) as usize * ch).min(track.samples.len());
-        let idx = idx - idx % ch;
-        crate::out::play(rodio::buffer::SamplesBuffer::new(track.channels, track.rate, track.samples[idx..].to_vec()), 1.0, speed)
-    };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Cmd::Load(id, bytes)) => {
+            Ok(Cmd::Load(id, bytes, file)) => {
                 if let Some(s) = sink.take() {
                     s.stop();
                 }
-                let decoded = rodio::Decoder::new(Cursor::new(bytes)).ok().map(|d| {
-                    use rodio::Source;
-                    let (channels, rate) = (d.channels(), d.sample_rate());
-                    let samples: Vec<i16> = d.collect();
-                    Track { samples: Arc::new(samples), channels, rate }
-                });
+                let bytes = Arc::new(bytes);
+                let decoded = if file { Track::file(&bytes).or_else(|| Track::clip(&bytes)) } else { Track::clip(&bytes).or_else(|| Track::file(&bytes)) };
                 let mut st = state.lock().unwrap();
                 if st.id != id {
                     continue; // another one was asked for meanwhile
                 }
                 st.loading = false;
                 match decoded {
-                    Some(t) if !t.samples.is_empty() && t.rate > 0 => {
-                        st.dur = t.samples.len() as f32 / t.channels.max(1) as f32 / t.rate as f32;
+                    Some((t, dur)) => {
+                        st.dur = dur;
                         st.pos = 0.0;
                         base = 0.0;
-                        sink = start_at(&t, 0.0, st.speed);
+                        sink = t.play(0.0, st.speed);
                         st.playing = sink.is_some();
                         st.failed = sink.is_none();
                         track = Some(t);
                     }
-                    _ => {
+                    None => {
                         st.failed = true;
                         track = None;
                     }
@@ -148,7 +167,7 @@ fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
                         Some(s) if !s.empty() => s.play(),
                         _ => {
                             base = if st.pos >= st.dur - 0.05 { 0.0 } else { st.pos };
-                            sink = start_at(t, base, st.speed);
+                            sink = t.play(base, st.speed);
                         }
                     }
                     st.playing = sink.is_some();
@@ -164,7 +183,7 @@ fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
                     base = off;
                     st.pos = off;
                     if st.playing {
-                        sink = start_at(t, off, st.speed);
+                        sink = t.play(off, st.speed);
                     }
                 }
             }
@@ -186,7 +205,12 @@ fn run(rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<PlayState>>) {
                     st.pos = 0.0;
                     sink = None;
                 } else {
-                    st.pos = (base + s.get_pos().as_secs_f32()).min(st.dur);
+                    st.pos = base + s.get_pos().as_secs_f32();
+                    if matches!(track, Some(Track::File(_))) {
+                        st.dur = st.dur.max(st.pos); // some files don't know how long they are
+                    } else {
+                        st.pos = st.pos.min(st.dur);
+                    }
                 }
             }
         }
@@ -363,6 +387,26 @@ mod tests {
         let d = rodio::Decoder::new(Cursor::new(bytes)).expect("decodes");
         let (c, r) = (d.channels(), d.sample_rate());
         (c, r, d.count())
+    }
+
+    /// Sound files of every kind people send: set HEARTH_SOUNDS to a folder of them, each about 3 seconds long.
+    #[test]
+    fn every_sound() {
+        let Ok(dir) = std::env::var("HEARTH_SOUNDS") else { return };
+        let mut seen = 0;
+        for f in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = f.file_name().to_string_lossy().to_string();
+            let bytes = std::sync::Arc::new(std::fs::read(f.path()).unwrap());
+            let (s, length) = crate::video::sound(bytes.clone(), 0.0).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let all: Vec<i16> = s.collect();
+            let secs = all.len() as f64 / 96_000.0;
+            assert!((secs - 3.0).abs() < 0.2 && (length - 3.0).abs() < 0.4, "{name}: {secs} s, says {length}");
+            assert!(all.iter().any(|s| s.unsigned_abs() > 1000), "{name} is silent");
+            let rest = crate::video::sound(bytes, 2.0).unwrap().0.count() as f64 / 96_000.0;
+            assert!((rest - 1.0).abs() < 0.3, "{name}: {rest} s left from 2 s on");
+            seen += 1;
+        }
+        assert!(seen > 0);
     }
 
     #[test]

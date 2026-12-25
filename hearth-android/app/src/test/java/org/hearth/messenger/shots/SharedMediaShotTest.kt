@@ -3,10 +3,14 @@ package org.hearth.messenger.shots
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -19,11 +23,14 @@ import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.hearth.messenger.HearthApp
 import org.hearth.messenger.data.RoomMediaItem
+import org.hearth.messenger.ui.chat.AudioBubble
 import org.hearth.messenger.ui.chat.LocalOverlayHost
 import org.hearth.messenger.ui.chat.MediaViewer
 import org.hearth.messenger.ui.chat.OverlayHost
 import org.hearth.messenger.ui.chat.OverlayLayers
 import org.hearth.messenger.ui.chat.SharedMediaScreen
+import org.hearth.messenger.ui.chat.VoiceBubble
+import org.hearth.messenger.ui.hearth.H
 import org.hearth.messenger.ui.hearth.HearthTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -71,7 +78,7 @@ class SharedMediaShotTest {
 
     @Before fun serve() {
         val media = (0 until 24).map { item("p$it", "IMG_$it.jpg", "image/jpeg", it) } +
-            listOf(item("d1", "Menu draft.pdf", "application/pdf", 1), item("d2", "Packing list.txt", "text/plain", 4), item("d3", "Trip photos.zip", "application/zip", 14)) +
+            listOf(item("d1", "Menu draft.pdf", "application/pdf", 1), item("d2", "Packing list.txt", "text/plain", 4), item("d3", "Trip photos.zip", "application/zip", 14), item("s1", "Midnight Train (live).flac", "audio/flac", 2)) +
             listOf(item("v1", "voice-1.m4a", "audio/mp4", 2), item("v2", "voice-2.m4a", "audio/mp4", 11))
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -130,6 +137,22 @@ class SharedMediaShotTest {
         onNodeWithText("Packing list.txt").performClick()
         settle()
         capture("shared-text")
+    }
+
+    /** A sound file is not a voice note: it has its name and Save. */
+    @Test fun soundFiles() = runComposeUiTest {
+        fun a(name: String, mime: String) = org.hearth.messenger.data.Attachment(name, name, mime, 31_200_000)
+        setContent {
+            Screen {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.background(H.Surface).padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                    Box(androidx.compose.ui.Modifier.background(H.Sky3).padding(8.dp)) { AudioBubble(a("Midnight Train (live, the long one from the second night).flac", "audio/flac"), "r1", mine = false) }
+                    Box(androidx.compose.ui.Modifier.background(H.OutTop).padding(8.dp)) { AudioBubble(a("demo mix 4.wav", "audio/wav"), "r1", mine = true) }
+                    Box(androidx.compose.ui.Modifier.background(H.Sky3).padding(8.dp)) { VoiceBubble(org.hearth.messenger.data.Attachment("v", "voice-1734980000123.aac", "audio/aac", 112_000), "r1", mine = false) }
+                }
+            }
+        }
+        onNodeWithText("demo mix 4.wav").assertExists()
+        capture("sound-files")
     }
 
     @Test fun voice() = browse {

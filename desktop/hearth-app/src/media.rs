@@ -24,7 +24,10 @@ pub enum Kind {
     Photo,
     Gif,
     Video,
+    /// Recorded in a Hearth app.
     Voice,
+    /// A sound file someone sent.
+    Audio,
     Pdf,
     Text,
     File,
@@ -49,14 +52,14 @@ pub fn kind(a: &hearth_core::models::Attachment) -> Kind {
         Kind::Sticker
     } else if mime == "image/gif" {
         Kind::Gif
-    } else if mime.starts_with("image/svg") {
-        Kind::File
+    } else if matches!(mime.as_str(), "image/heic" | "image/heif" | "image/avif") {
+        Kind::File // nothing in the app draws these
     } else if mime.starts_with("image/") {
         Kind::Photo
     } else if mime.starts_with("video/") {
         Kind::Video
     } else if mime.starts_with("audio/") {
-        Kind::Voice
+        if a.is_voice() { Kind::Voice } else { Kind::Audio }
     } else if mime == "application/pdf" || name.ends_with(".pdf") {
         Kind::Pdf
     } else if mime.starts_with("text/") || mime == "application/json" || [".txt", ".md", ".log", ".csv", ".json"].iter().any(|e| name.ends_with(e)) {

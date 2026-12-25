@@ -516,10 +516,10 @@ private fun preview(room: Room, last: Message?, meId: String, typingNames: List<
         last.attachments.isNotEmpty() -> {
             val a = last.attachments.first()
             val mime = mimeOf(a)
-            val kind = when {
-                mime.startsWith("image/") -> "Photo"
-                org.hearth.messenger.data.isVideo(a.filename, mime) -> "Video"
-                mime.startsWith("audio/") -> "Voice message"
+            val kind = when (org.hearth.messenger.ui.chat.MediaKind.of(a.filename, mime, a.size)) {
+                org.hearth.messenger.ui.chat.MediaKind.Photo, org.hearth.messenger.ui.chat.MediaKind.Sticker -> "Photo"
+                org.hearth.messenger.ui.chat.MediaKind.Video -> "Video"
+                org.hearth.messenger.ui.chat.MediaKind.Voice -> "Voice message"
                 else -> a.filename.ifBlank { "File" }
             }
             if (last.body.isNotBlank()) "$kind  ${last.body}" else kind

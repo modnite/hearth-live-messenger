@@ -1,23 +1,20 @@
 package org.hearth.messenger.ui.chat
 
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Which tab a shared thing is in, and whether the viewer opens it. */
+/** What an attachment is shown as: the cases shared with the desktop and web apps, docs/attachments/cases.json. */
 class MediaKindTest {
-    private fun is_(kind: MediaKind, name: String, mime: String) = assertEquals("$name ($mime)", kind, MediaKind.of(name, mime))
-
     @Test fun sorted() {
-        is_(MediaKind.Photo, "a.jpg", "image/jpeg")
-        is_(MediaKind.Photo, "party.gif", "image/gif")
-        is_(MediaKind.Video, "clip.mp4", "video/mp4")
-        is_(MediaKind.Voice, "voice-1.m4a", "audio/mp4")
-        is_(MediaKind.Pdf, "Menu.PDF", "application/octet-stream")
-        is_(MediaKind.Text, "list.txt", "application/octet-stream")
-        is_(MediaKind.File, "photos.zip", "application/zip")
+        for (c in Json.parseToJsonElement(File("../../docs/attachments/cases.json").readText()).jsonArray.map { it.jsonObject }) {
+            val (name, mime, kind) = listOf("name", "mime", "kind").map { c[it]!!.jsonPrimitive.content }
+            assertEquals("$name ($mime)", kind, MediaKind.of(name, mime, c["size"]!!.jsonPrimitive.long).name.lowercase())
+        }
     }
-
-    @Test fun drawingsWithScriptsAreOnlySaved() = is_(MediaKind.File, "logo.svg", "image/svg+xml")
-
-    @Test fun stickersAreNotSharedPhotos() = is_(MediaKind.Sticker, "sticker-wave.webp", "image/webp")
 }

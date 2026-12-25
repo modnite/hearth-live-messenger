@@ -1491,7 +1491,7 @@ impl App {
                 "Photo".into()
             } else if mime.starts_with("video/") {
                 "Video".into()
-            } else if mime.starts_with("audio/") {
+            } else if a.is_voice() {
                 "Voice message".into()
             } else {
                 a.filename.clone().filter(|f| !f.is_empty()).unwrap_or_else(|| "File".into())
