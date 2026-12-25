@@ -4,6 +4,7 @@ One entry per release. All dates are 2026.
 
 ## Unreleased
 - Drag files from another app onto a chat to send them (DeX, split screen, tablets). They open in the send screen first, and more can be dropped there.
+- New app icon: a butterfly with four coloured wings, on the launcher, in the status bar and when you sign in.
 - Calls have a Layout choice in the call settings, like on the computer: Grid shows everyone the same size, Focus one person large. It is remembered.
 - Mute somebody in a call for yourself with the button on their picture. Before, it was only in the menu behind a long press.
 - Photos look better: Standard sends them larger (2048 pixels) and with less compression, and the photo viewer shows them at the size of your screen, then in full when you zoom in.

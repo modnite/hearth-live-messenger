@@ -1,4 +1,4 @@
-// The Hearth installer: the hearth's flame fills with fire as it installs, and the hearth is lit when it is done.
+// The Hearth installer: the butterfly's colours fill in as it installs, and its dots bounce when it is done.
 import { CheckBox } from "std-widgets.slint";
 
 import { C, Hearth } from "hearth.slint";
@@ -77,7 +77,7 @@ export component SetupWindow inherits Window {
                     alignment: center;
                     Hearth {
                         level: root.page == 2 ? root.progress : (root.page == 3 ? 1 : (root.page >= 5 ? 0 : 0));
-                        glow: root.page == 3;
+                        lively: root.page == 3;
                     }
                 }
                 HorizontalLayout {

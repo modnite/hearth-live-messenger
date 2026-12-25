@@ -28,7 +28,7 @@ class AppIconShotTest {
             for (wall in listOf(Color(0xFFEFF3F6), Color(0xFF1B1F24))) {
                 Row(Modifier.weight(1f).fillMaxHeight().background(wall), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     for (shape in listOf(CircleShape, RoundedCornerShape(22.dp))) {
-                        Box(Modifier.size(72.dp).clip(shape).background(Color(0xFFD7E6F0))) {
+                        Box(Modifier.size(72.dp).clip(shape).background(Color.White)) {
                             Image(fg, null, Modifier.requiredSize(108.dp))
                         }
                     }
