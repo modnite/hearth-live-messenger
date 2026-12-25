@@ -113,6 +113,7 @@ pub mod session;
 pub mod stickers;
 pub mod store;
 pub mod tls;
+pub mod uploads;
 
 pub use account::{Account, AutoSignInResult, AutoSignInStatus, RememberChoice};
 pub use api::{ApiClient, UploadSource};

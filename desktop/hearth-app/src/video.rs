@@ -3,6 +3,8 @@
 //! with HDR brought down to an ordinary screen. The sound is the clock.
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::io::{Cursor, Read, Seek, SeekFrom};
+
+use crate::blob::Blob;
 use std::os::raw::{c_int, c_void};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, OnceLock};
@@ -210,7 +212,7 @@ pub struct Player {
 impl Player {
     /// Starts playing [bytes]. [show] gets every new picture (or None when only the state changed), on the player's thread.
     /// Not [playing], it waits on its first picture.
-    pub fn start(bytes: Vec<u8>, size: (u32, u32), playing: bool, show: impl Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State) + Send + 'static) -> Player {
+    pub fn start(bytes: Blob, size: (u32, u32), playing: bool, show: impl Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State) + Send + 'static) -> Player {
         let (tx, rx) = channel();
         std::thread::Builder::new()
             .name("video".into())
@@ -232,16 +234,6 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Stop);
-    }
-}
-
-/// The bytes of a video, shared by its picture and its sound.
-#[derive(Clone)]
-struct Shared(Arc<Vec<u8>>);
-
-impl AsRef<[u8]> for Shared {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
     }
 }
 
@@ -328,9 +320,8 @@ impl Clock {
 /// How far behind the clock pictures may come before the ones nothing depends on are left out.
 const LATE: f64 = 0.25;
 
-fn run(bytes: Vec<u8>, size: (u32, u32), start: bool, rx: Receiver<Cmd>, show: &dyn Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State)) -> anyhow::Result<()> {
-    let bytes = Shared(Arc::new(bytes));
-    let len = bytes.0.len() as u64;
+fn run(bytes: Blob, size: (u32, u32), start: bool, rx: Receiver<Cmd>, show: &dyn Fn(Option<SharedPixelBuffer<Rgba8Pixel>>, State)) -> anyhow::Result<()> {
+    let len = bytes.len() as u64;
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6);
     let mut file = File::open(Cursor::new(bytes.clone()), len, PICTURES, threads)?;
     let mut length = file.length();
@@ -557,7 +548,7 @@ mod tests {
                 });
                 // and through the player: it has to come to its end by itself
                 let (tx, rx) = channel();
-                let _p = Player::start(bytes.clone(), (640, 360), true, move |f, st| drop(tx.send((f.is_some(), st))));
+                let _p = Player::start(bytes.clone().into(), (640, 360), true, move |f, st| drop(tx.send((f.is_some(), st))));
                 let (mut shown, start) = (0, Instant::now());
                 loop {
                     let (f, st) = rx.recv_timeout(Duration::from_secs(5))?;

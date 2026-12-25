@@ -1,5 +1,6 @@
 package org.hearth.messenger.data
 
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,9 @@ import kotlin.coroutines.resumeWithException
 
 /** The server said no, or could not be reached. The message is meant to be shown to a person. */
 class ApiException(val status: Int, message: String) : Exception(message)
+
+/** How often in a row a step of an upload may fail before the file is given up: a little over a minute. */
+private const val UPLOAD_TRIES = 8
 
 val HearthJson = Json {
     ignoreUnknownKeys = true
@@ -68,8 +72,8 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
         else -> "Can't reach the server. Check your connection."
     }
 
-    private suspend fun execute(request: Request): String {
-        val call = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build().newCall(request)
+    private suspend fun execute(request: Request, with: OkHttpClient = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()): String {
+        val call = with.newCall(request)
         val res = call.await()
         // Reading the body is network work: off the main thread, or any response bigger than what was already buffered (a chat's history) fails.
         return withContext(Dispatchers.IO) {
@@ -279,6 +283,7 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
         post<PreviewResponse>("/api/preview", buildJsonObject { put("url", url) }).preview
 
     suspend fun upload(roomId: String, bytes: ByteArray, filename: String, mime: String, caption: String = "", envelope: String? = null, onProgress: ((Long, Long) -> Unit)? = null): Message {
+        if (bytes.size > PIECES_FROM) PieceSource(bytes).use { uploadPieces(roomId, it, filename, mime, caption, envelope, onProgress) }?.let { return it }
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
         form.addFormDataPart("clientId", newClientId())
         if (caption.isNotBlank()) form.addFormDataPart("body", caption)
@@ -297,6 +302,63 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
             return HearthJson.decodeFromString<MessageResponse>(text).message
         }
     }
+
+    /**
+     * Sends a big file in pieces: whatever stands in front of the server limits one request (Cloudflare: 100 MB), not a file, and a connection
+     * that drops costs one piece. Null: this server is too old to take them.
+     */
+    suspend fun uploadPieces(
+        roomId: String, source: PieceSource, filename: String, mime: String, caption: String = "", envelope: String? = null, onProgress: ((Long, Long) -> Unit)? = null,
+    ): Message? {
+        val opened = try {
+            post<UploadOpened>("/api/rooms/$roomId/uploads", buildJsonObject {
+                put("filename", filename); put("mime", mime); put("size", source.size); put("body", caption); put("clientId", newClientId())
+                if (envelope != null) { put("encrypted", true); put("envelope", envelope) }
+            })
+        } catch (e: ApiException) {
+            if (e.status == 404) return null
+            throw e
+        }
+        try {
+            return sendPieces("/api/uploads/${opened.id}", source, opened.chunk.coerceIn(64 * 1024, 32 * 1024 * 1024), onProgress)
+        } catch (e: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { runCatching { send("DELETE", "/api/uploads/${opened.id}") } }
+            throw e
+        }
+    }
+
+    private suspend fun sendPieces(path: String, source: PieceSource, chunk: Int, onProgress: ((Long, Long) -> Unit)?): Message {
+        val slow = client.newBuilder().callTimeout(5, TimeUnit.MINUTES).readTimeout(2, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build()
+        val total = source.size
+        var at = 0L
+        var tries = 0
+        while (true) {
+            try {
+                if (at >= total) return post<MessageResponse>("$path/finish").message
+                val piece = withContext(Dispatchers.IO) {
+                    try { source.piece(at, chunk) } catch (e: IOException) { throw ApiException(-1, "Could not read that file.") }
+                }
+                val from = at
+                val body = piece.toRequestBody("application/octet-stream".toMediaType())
+                val counted = if (onProgress == null) body else CountingBody(body) { sent, _ -> onProgress(from + sent, total) }
+                val next = HearthJson.decodeFromString<UploadAt>(execute(Request.Builder().url(url("$path?offset=$at")).put(counted).build(), slow)).received
+                if (next <= at || next > total) throw ApiException(-1, "The upload failed.")
+                at = next
+                tries = 0
+            } catch (e: ApiException) {
+                val passing = e.status == 0 || e.status >= 500 && e.status != 507 || e.status == 408 || e.status == 409 || e.status == 429
+                if (!passing || tries >= UPLOAD_TRIES) throw e
+                android.util.Log.i("Upload", "a piece at $at of $total did not arrive (${e.status})")
+                kotlinx.coroutines.delay(minOf(retryStep shl minOf(tries, 4), 15 * retryStep))
+                tries++
+                // What did get there, when the server can say so.
+                try { at = get<UploadAt>(path).received.coerceIn(0, total) } catch (e: ApiException) { if (e.status == 404) throw e }
+            }
+        }
+    }
+
+    /** The first wait after a lost piece, in milliseconds; it doubles from there. Shorter in tests. */
+    internal var retryStep = 1000L
 
     // ------------------------------------------------------------------ stickers kept on the server
     /** The whole sticker picker for this account: installed packs, favourites, recents and its own stickers. */
@@ -378,6 +440,31 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
             val buffered = counting.buffer()
             inner.writeTo(buffered)
             buffered.flush()
+        }
+    }
+
+    /** An attachment straight into a file, for the ones too big to hold in memory. */
+    suspend fun downloadAttachmentTo(id: String, file: java.io.File, onProgress: ((Long, Long) -> Unit)? = null) {
+        val res = client.newCall(Request.Builder().url(url("/api/attachments/$id")).build()).await()
+        withContext(Dispatchers.IO) {
+            res.use {
+                val body = it.body
+                if (!it.isSuccessful || body == null) throw ApiException(it.code, "Could not download that file.")
+                val total = body.contentLength()
+                file.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    val from = body.byteStream()
+                    var done = 0L
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val n = from.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        done += n
+                        onProgress?.invoke(done, if (total > 0L) total else 0L)
+                    }
+                }
+            }
         }
     }
 

@@ -6,6 +6,7 @@ mod alarm;
 mod app;
 mod attention;
 mod backup;
+mod blob;
 mod calls;
 mod clipboard;
 mod convo;
@@ -148,6 +149,7 @@ fn main() -> anyhow::Result<()> {
         }
         w.run()?;
     } else if front::claim() {
+        blob::clean();
         app::run()?;
     }
     rt.shutdown_timeout(std::time::Duration::from_secs(2));

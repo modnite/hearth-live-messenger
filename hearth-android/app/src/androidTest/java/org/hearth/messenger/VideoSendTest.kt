@@ -38,7 +38,7 @@ class VideoSendTest {
 
     private fun send(what: String, q: Quality, cut: Clip? = null): Seen {
         val p: Prepared = runBlocking { MediaCompressor(context).prepare(Uri.fromFile(clip), "clip.mp4", "video/mp4", q, cut) }!!
-        val f = File(context.cacheDir, "seen.mp4").also { it.writeBytes(p.bytes) }
+        val f = File(context.cacheDir, "seen.mp4").also { p.file.copyTo(it, overwrite = true); p.file.delete() }
         return look(f).also { Log.i("VideoSendTest", "$what: ${it.bytes / 1024} KB ${it.w}x${it.h} ${it.ms} ms sound=${it.sound}") }
     }
 

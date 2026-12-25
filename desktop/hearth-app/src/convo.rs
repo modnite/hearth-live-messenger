@@ -917,6 +917,9 @@ impl Conv {
         let session = app.session()?;
         let room = self.room_id.clone();
         let a = a.clone();
+        if a.size > PICTURE_MAX {
+            return None;
+        }
         app.pictures.get(&format!("att:{id}"), 900, move || async move { session.download_attachment(&room, &a).await.ok().flatten() })
     }
 
@@ -1817,6 +1820,9 @@ pub async fn room_changed(s: hearth_core::session::Session, room: String, failed
     }
 }
 
+/// A bigger picture is not loaded by itself, only when it is opened.
+pub const PICTURE_MAX: i64 = 200 << 20;
+
 thread_local! {
     /// Files being fetched: attachment id -> how far, 0 to 1 (UI thread).
     static DOWNLOADS: RefCell<HashMap<String, f32>> = RefCell::default();
@@ -1859,7 +1865,7 @@ pub fn open_file(app: &App, room_id: &str, a: CoreAttachment, save: bool) {
         let key = a.id.clone().unwrap_or_default();
         show_download(&room, &key, Some(0.0));
         let mut shown = Instant::now();
-        let r = s.download_attachment_with(&room, &a, |done, total| {
+        let r = crate::blob::fetch(&s, &room, &a, |done, total| {
             if shown.elapsed().as_millis() >= 100 {
                 shown = Instant::now();
                 show_download(&room, &key, Some(download_fraction(done, total, a.size)));

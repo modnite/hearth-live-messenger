@@ -188,7 +188,7 @@ impl Target {
             Target::Dav { d, http } => {
                 let r = dav_auth(http.get(dav_url(d, Some(name))), d).send().await.map_err(net_err)?;
                 dav_check(r.status(), "fetch that backup")?;
-                crate::api::stream_to_file(r, path).await.map(|_| ()).map_err(|e| BackupError::new(format!("Could not fetch that backup: {e}")))
+                crate::api::stream_to_file(r, path, |_| {}).await.map(|_| ()).map_err(|e| BackupError::new(format!("Could not fetch that backup: {e}")))
             }
             Target::S3(s) => s.get(name, path).await,
             Target::Ftp(d) => {
@@ -487,7 +487,7 @@ impl S3Target {
     pub async fn get(&self, name: &str, path: &Path) -> BackupResult<()> {
         let rb = self.request(Method::GET, &format!("{}{name}", self.prefix), &[], &sigv4::sha256_hex(&[]))?;
         let r = Self::check(rb.send().await.map_err(net_err)?, "fetch that backup").await?;
-        crate::api::stream_to_file(r, path).await.map(|_| ()).map_err(|e| BackupError::new(format!("Could not fetch that backup: {e}")))
+        crate::api::stream_to_file(r, path, |_| {}).await.map(|_| ()).map_err(|e| BackupError::new(format!("Could not fetch that backup: {e}")))
     }
 
     pub async fn delete(&self, name: &str) -> BackupResult<()> {

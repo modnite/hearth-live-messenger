@@ -208,7 +208,7 @@ impl ApiClient {
         self.inner.base.join(path).map_err(|e| Error::InvalidArgument(format!("bad path {path}: {e}")))
     }
 
-    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
+    pub(crate) fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
         let mut rb = self.inner.http.request(method, self.url(path)?);
         if let Some(c) = self.session_cookie_value() {
             rb = rb.header(COOKIE, format!("{COOKIE_NAME}={c}"));
@@ -251,7 +251,7 @@ impl ApiClient {
         Error::Api(ApiError::from_response(status.as_u16(), &text, status.canonical_reason(), retry))
     }
 
-    async fn send<T: DeserializeOwned + Default>(&self, rb: RequestBuilder, timeout: Duration) -> Result<T> {
+    pub(crate) async fn send<T: DeserializeOwned + Default>(&self, rb: RequestBuilder, timeout: Duration) -> Result<T> {
         let resp = self.execute(rb, timeout).await?;
         let text = resp.text().await?;
         if text.trim().is_empty() {
@@ -270,7 +270,7 @@ impl ApiClient {
         self.send(self.request(Method::GET, path)?, JSON_TIMEOUT).await
     }
 
-    async fn post<T: DeserializeOwned + Default>(&self, path: &str, payload: &Value) -> Result<T> {
+    pub(crate) async fn post<T: DeserializeOwned + Default>(&self, path: &str, payload: &Value) -> Result<T> {
         self.send(self.request(Method::POST, path)?.json(payload), JSON_TIMEOUT).await
     }
 
@@ -290,7 +290,7 @@ impl ApiClient {
         self.send(self.request(Method::DELETE, path)?, JSON_TIMEOUT).await
     }
 
-    async fn delete_unit(&self, path: &str) -> Result<()> {
+    pub(crate) async fn delete_unit(&self, path: &str) -> Result<()> {
         self.send_unit(self.request(Method::DELETE, path)?).await
     }
 
@@ -324,7 +324,7 @@ impl ApiClient {
         env.room.ok_or_else(|| Error::InvalidOperation("the server answered without the chat".into()))
     }
 
-    fn message(env: MessageEnvelope) -> Result<Message> {
+    pub(crate) fn message(env: MessageEnvelope) -> Result<Message> {
         env.message.ok_or_else(|| Error::InvalidOperation("the server answered without the message".into()))
     }
 
@@ -702,13 +702,23 @@ impl ApiClient {
         caption: Option<&str>,
         encrypted: bool,
         envelope: Option<&str>,
+        progress: crate::uploads::Progress<'_>,
     ) -> Result<Message> {
+        let content = content.into();
+        let size = content.size().await?;
+        if size > crate::uploads::PIECES_FROM {
+            let envelope = envelope.filter(|_| encrypted);
+            let parcel = crate::uploads::Parcel { room_id, content: &content, file_name, mime, caption, envelope };
+            if let Some(m) = self.upload_in_pieces(parcel, size, progress).await? {
+                return Ok(m);
+            }
+        }
         let mut fields: Vec<(&str, Option<String>)> = vec![("body", caption.map(str::to_string))];
         if encrypted {
             fields.push(("encrypted", Some("1".into())));
             fields.push(("envelope", envelope.map(str::to_string)));
         }
-        Self::message(self.upload(&format!("api/rooms/{}/attachments", escape(room_id)), content.into(), file_name, mime, &fields).await?)
+        Self::message(self.upload(&format!("api/rooms/{}/attachments", escape(room_id)), content, file_name, mime, &fields).await?)
     }
 
     /// A chat's pictures and files, newest first, with the message and author of each.
@@ -764,7 +774,20 @@ impl ApiClient {
     pub async fn download_to_file(&self, relative_path: &str, to: &Path) -> Result<u64> {
         let rb = self.request(Method::GET, relative_path.trim_start_matches('/'))?;
         let resp = self.execute(rb, UPLOAD_TIMEOUT).await?;
-        stream_to_file(resp, to).await
+        stream_to_file(resp, to, |_| {}).await
+    }
+
+    /// An attachment straight into a file, for the ones too big to hold in memory. `progress` as in [`Self::download_attachment_with`].
+    pub async fn attachment_to_file(&self, attachment_id: &str, to: &Path, mut progress: impl FnMut(u64, Option<u64>)) -> Result<u64> {
+        let rb = self.request(Method::GET, &format!("api/attachments/{}", escape(attachment_id)))?;
+        // As long as it keeps coming: a big file on a slow line takes hours.
+        let resp = self.execute(rb, Duration::from_secs(12 * 3600)).await?;
+        let total = resp.content_length();
+        let got = stream_to_file(resp, to, |n| progress(n, total)).await?;
+        if total.is_some_and(|t| t != got) {
+            return Err(Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        Ok(got)
     }
 
     // ---------------------------------------------------------------- calls
@@ -831,7 +854,7 @@ impl ApiClient {
     pub async fn get_server_backup(&self, name: &str, to: &Path) -> Result<u64> {
         let rb = self.request(Method::GET, &format!("api/backup/files/{}", escape(name)))?;
         let resp = self.execute(rb, UPLOAD_TIMEOUT).await?;
-        stream_to_file(resp, to).await
+        stream_to_file(resp, to, |_| {}).await
     }
 
     pub async fn delete_server_backup(&self, name: &str) -> Result<()> {
@@ -857,7 +880,7 @@ impl ApiClient {
     }
 }
 
-pub(crate) async fn stream_to_file(resp: Response, to: &Path) -> Result<u64> {
+pub(crate) async fn stream_to_file(resp: Response, to: &Path, mut progress: impl FnMut(u64)) -> Result<u64> {
     let mut file = tokio::fs::File::create(to).await?;
     let mut stream = resp.bytes_stream();
     let mut total = 0u64;
@@ -865,6 +888,7 @@ pub(crate) async fn stream_to_file(resp: Response, to: &Path) -> Result<u64> {
         let chunk = chunk?;
         total += chunk.len() as u64;
         file.write_all(&chunk).await?;
+        progress(total);
     }
     file.flush().await?;
     Ok(total)

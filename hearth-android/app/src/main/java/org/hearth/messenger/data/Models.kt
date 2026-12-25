@@ -334,3 +334,10 @@ data class PinHistoryItem(val message: Message, val closedAt: Long = 0)
 
 @Serializable
 data class PinHistoryResponse(val items: List<PinHistoryItem> = emptyList(), val closed: List<String> = emptyList())
+
+/** The server's answers while a file is sent in pieces. */
+@Serializable
+data class UploadOpened(val id: String, val chunk: Int = 8 * 1024 * 1024)
+
+@Serializable
+data class UploadAt(val received: Long = 0)

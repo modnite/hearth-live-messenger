@@ -1,10 +1,12 @@
 //! The send window (ui/send.slint), the same as Android's SendScreen: what was picked or pasted waits here for a caption, and photos can be
 //! cropped, drawn on, written on and partly hidden, videos cut and silenced. The original files are never touched.
 use crate::app::{friendly, ui};
+use crate::blob::Blob;
 use crate::photo_draw as pd;
 use crate::photo_edit::*;
 use crate::video::{Cmd, Player, State};
 use crate::{SendCell, SendWindow};
+use hearth_core::api::UploadSource;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -27,10 +29,10 @@ enum Source {
 }
 
 impl Source {
-    fn read(&self) -> std::io::Result<Vec<u8>> {
+    fn read(&self) -> std::io::Result<Blob> {
         match self {
-            Source::File(p) => std::fs::read(p),
-            Source::Bytes(b) => Ok(b.to_vec()),
+            Source::File(p) => Blob::read(p),
+            Source::Bytes(b) => Ok(b.clone().into()),
         }
     }
 }
@@ -343,7 +345,7 @@ impl Sender {
         }
     }
 
-    fn start_video(self: &Rc<Self>, id: u64, bytes: Vec<u8>, look: Option<crate::video_cut::Look>) {
+    fn start_video(self: &Rc<Self>, id: u64, bytes: Blob, look: Option<crate::video_cut::Look>) {
         let me = self.id;
         let new = {
             let mut lot = self.lot.borrow_mut();
@@ -738,26 +740,43 @@ impl Sender {
                     let name = g.name.clone();
                     let words = Some(caption.as_str()).filter(|c| i == 0 && !c.is_empty());
                     let made = tokio::task::spawn_blocking(move || g.make()).await.unwrap_or_else(|_| Err("it could not be prepared.".into()));
+                    // A big file goes in pieces, and says how far it is.
+                    let shown = std::sync::atomic::AtomicBool::new(false);
+                    let progress = |done: u64, size: u64| {
+                        shown.store(true, std::sync::atomic::Ordering::Relaxed);
+                        notice(&room, format!("Sending {name}: {}%", done * 100 / size.max(1)));
+                    };
                     let r = match made {
-                        Ok((Source::File(p), name, mime)) => s.send_file(&room, p, &name, &mime, words).await.map_err(|e| friendly(&e)),
-                        Ok((Source::Bytes(b), name, mime)) => s.send_file(&room, Arc::unwrap_or_clone(b), &name, &mime, words).await.map_err(|e| friendly(&e)),
+                        Ok((source, name, mime)) => {
+                            let content: UploadSource = match source {
+                                Source::File(p) => p.into(),
+                                Source::Bytes(b) => Arc::unwrap_or_clone(b).into(),
+                            };
+                            s.send_file_with(&room, content, &name, &mime, words, &progress).await.map_err(|e| friendly(&e))
+                        }
                         Err(e) => Err(e),
                     };
+                    if shown.into_inner() {
+                        notice(&room, String::new());
+                    }
                     match r {
                         Ok(_) => crate::sounds::play(crate::sounds::Kind::Out),
-                        Err(why) => {
-                            let room = room.clone();
-                            ui(move |app| {
-                                if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                                    c.win.set_notice(format!("{name} was not sent: {why}").into());
-                                }
-                            });
-                        }
+                        Err(why) => notice(&room, format!("{name} was not sent: {why}")),
                     }
                 }
             });
         });
     }
+}
+
+/// The strip above the chat's messages.
+fn notice(room: &str, words: String) {
+    let room = room.to_string();
+    ui(move |app| {
+        if let Some(c) = app.convs.borrow().get(&room).cloned() {
+            c.win.set_notice(words.into());
+        }
+    });
 }
 
 enum How {
