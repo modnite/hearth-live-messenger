@@ -9,6 +9,7 @@ One entry per release. All dates are 2026.
 - Screenshots stay sharp: with HD on they go as they are instead of being turned into a JPEG.
 - Calls come back quickly when the phone goes from wifi to mobile data or the other way, with a sharp picture. If the line is gone for longer, the call keeps trying for ten minutes.
 - On a slow connection your camera sends one clearer picture, where before it dropped to a small, blocky one.
+- Sharing your screen on a slow connection stays smooth: while a video or a game is on it the picture gets smaller, where before only a few pictures a second got through.
 - Fixed: a call could reconnect for no reason when the other person was muted.
 
 ## 1.23.0 (25 Dec)

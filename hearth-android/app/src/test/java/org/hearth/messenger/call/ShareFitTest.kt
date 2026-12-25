@@ -1,0 +1,29 @@
+package org.hearth.messenger.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShareFitTest {
+    private fun ShareFit.run(n: Int, captured: Double, sent: Double) = (1..n).map { step(captured, sent) }
+    private val twoThirds = 2.0 / 3
+
+    @Test fun aGoodLineIsLeftAlone() = assertTrue(ShareFit().run(60, 30.0, 29.0).all { it == 1.0 })
+
+    @Test fun choppyPicturesGetSmallerAndLargerAgain() {
+        val f = ShareFit()
+        assertEquals(listOf(1.0, 1.0, twoThirds), f.run(3, 30.0, 5.0))
+        assertEquals(listOf(twoThirds, 0.5), f.run(2, 30.0, 12.0))
+        assertEquals(List(14) { 0.5 } + twoThirds, f.run(15, 30.0, 29.0))
+        // It doesn't fit: back, and twice as long until the next try.
+        assertEquals(listOf(twoThirds, 0.5), f.run(2, 30.0, 12.0))
+        assertEquals(List(29) { 0.5 } + twoThirds, f.run(30, 30.0, 29.0))
+    }
+
+    @Test fun aPageThatStandsStillGoesOutWhole() {
+        val f = ShareFit()
+        f.run(5, 30.0, 5.0)
+        assertEquals(1.0, f.step(1.0, 1.0), 0.0)
+        assertTrue(ShareFit().run(20, 3.0, 0.0).all { it == 1.0 })
+    }
+}
