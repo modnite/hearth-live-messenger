@@ -294,6 +294,7 @@ class CallController(private val app: HearthApp) {
             ),
         )
         val r = LiveKit.create(app, share, LiveKitOverrides(
+            okHttpClient = okhttp3.OkHttpClient.Builder().socketFactory(sockets).build(),
             audioOptions = AudioOptions(
                 audioHandler = audio,
                 // By default the phone's own echo canceller and noise suppressor do the work, as they always did. Settings can switch to WebRTC's
@@ -323,6 +324,7 @@ class CallController(private val app: HearthApp) {
         },
     )
 
+    private val sockets = CallSockets()
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
     /** Keeps Wi-Fi out of power-save while a call is up, so voice packets arrive as they are sent instead of in clumps. */
@@ -604,37 +606,7 @@ class CallController(private val app: HearthApp) {
                 app.scope.launch { for (wait in listOf(700L, 1500L, 3500L)) { delay(wait); if (room === r && _state.value.phase == Phase.Connected) enforceRoute() } }
                 push()
                 startHeartbeat(roomId)
-                receiveJob?.cancel()
-                receiveJob = app.scope.launch {
-                    while (isActive && room === r) {
-                        delay(3_000)
-                        for (p in r.remoteParticipants.values.toList()) {
-                            val pub = p.getTrackPublication(Track.Source.MICROPHONE) as? io.livekit.android.room.track.RemoteTrackPublication ?: continue
-                            val track = pub.track as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
-                            val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Exception) { null } ?: continue
-                            if (room !== r) return@launch
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            val recentSpeech = p.isSpeaking || lastSpeech[p.identity?.value]?.let { now - it < 1_500 } == true
-                            val bytes = report.statsMap.values.filter { it.type == "inbound-rtp" }.sumOf { (it.members["bytesReceived"] as? Number)?.toLong() ?: 0L }
-                            val eligible = recentSpeech && !pub.muted && p.identity?.value !in mutedForMe.value
-                            if (receiveHealth.stalled(pub.sid, bytes, eligible, now)) {
-                                repairing.add(pub.sid)
-                                try {
-                                    Log.w("Call", "repair stalled receiver ${pub.sid}: remote speech with no received-byte progress")
-                                    pub.setSubscribed(false)
-                                    delay(250)
-                                    if (room === r && p.getTrackPublication(Track.Source.MICROPHONE) === pub) pub.setSubscribed(true)
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    Log.w("Call", "receiver repair failed for ${pub.sid}", e)
-                                } finally { repairing.remove(pub.sid) }
-                            }
-                        }
-                    }
-                }
+                watchReceivers(r)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w("Call", "connect failed", e)
@@ -642,6 +614,41 @@ class CallController(private val app: HearthApp) {
                 hangup()
                 _state.update { it.copy(phase = Phase.Failed, error = e.message ?: "Could not connect the call.") }
                 runCatching { app.realtime.leaveCall(roomId) }
+            }
+        }
+    }
+
+    /** A voice that is talking but not arriving is subscribed to again. */
+    private fun watchReceivers(r: Room) {
+        receiveJob?.cancel()
+        receiveJob = app.scope.launch {
+            while (isActive && room === r) {
+                delay(3_000)
+                for (p in r.remoteParticipants.values.toList()) {
+                    val pub = p.getTrackPublication(Track.Source.MICROPHONE) as? io.livekit.android.room.track.RemoteTrackPublication ?: continue
+                    val track = pub.track as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
+                    val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) { null } ?: continue
+                    if (room !== r) return@launch
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val recentSpeech = p.isSpeaking || lastSpeech[p.identity?.value]?.let { now - it < 1_500 } == true
+                    val bytes = report.statsMap.values.filter { it.type == "inbound-rtp" }.sumOf { (it.members["bytesReceived"] as? Number)?.toLong() ?: 0L }
+                    val eligible = recentSpeech && !pub.muted && p.identity?.value !in mutedForMe.value
+                    if (receiveHealth.stalled(pub.sid, bytes, eligible, now)) {
+                        repairing.add(pub.sid)
+                        try {
+                            Log.w("Call", "repair stalled receiver ${pub.sid}: remote speech with no received-byte progress")
+                            pub.setSubscribed(false)
+                            delay(250)
+                            if (room === r && p.getTrackPublication(Track.Source.MICROPHONE) === pub) pub.setSubscribed(true)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w("Call", "receiver repair failed for ${pub.sid}", e)
+                        } finally { repairing.remove(pub.sid) }
+                    }
+                }
             }
         }
     }
@@ -679,7 +686,31 @@ class CallController(private val app: HearthApp) {
     private suspend fun publishCamera() {
         val track = cameraTrack ?: return
         val lp = room?.localParticipant ?: return
+        uplink = Uplink(CAMERA_BITRATES)
         lp.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA))
+    }
+
+    private var uplink = Uplink(CAMERA_BITRATES)
+
+    /** Looks at the line of my camera and sends it the way the line can take, without stopping the camera. */
+    private suspend fun fitCameraToLine(r: Room) {
+        val track = cameraTrack ?: return
+        if (r.state != Room.State.CONNECTED || r.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track !== track) return
+        val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
+        val stats = report.statsMap.values
+        val available = stats.filter { it.type == "candidate-pair" }.mapNotNull { (it.members["availableOutgoingBitrate"] as? Number)?.toLong() }.maxOrNull()
+        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }
+            .map { Uplink.Size(it.members["rid"] == "f", (it.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0, it.members["qualityLimitationReason"] as? String) }
+        val before = uplink.sending
+        val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
+        if (now == before || room !== r || cameraTrack !== track) return
+        Log.i("Call", "upload of about ${(available ?: 0) / 1000} kbit/s, sending ${if (now == Uplink.Sending.One) "one picture that adapts" else "every size"}")
+        val lp = r.localParticipant
+        lp.unpublishTrack(track, stopOnUnpublish = false)
+        val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA)
+        lp.publishVideoTrack(track, if (now == Uplink.Sending.One) options.copy(simulcast = false, videoEncoding = io.livekit.android.room.track.VideoEncoding(CAMERA_BITRATE, 30)) else options)
+        // Switched off in the meantime: nothing may stay behind.
+        if (cameraTrack !== track) runCatching { lp.unpublishTrack(track) }
     }
 
     private fun startHeartbeat(roomId: String) {
@@ -707,6 +738,8 @@ class CallController(private val app: HearthApp) {
 
     fun hangup() {
         watchJob?.cancel(); watchJob = null
+        rejoinJob?.cancel(); rejoinJob = null; rejoining = false
+        network?.stop(); network = null
         lostAt = 0L
         stopMicrophoneMeter()
         tileFit.clear()
@@ -816,22 +849,21 @@ class CallController(private val app: HearthApp) {
         }
         if (event is RoomEvent.Reconnected) {
             receiveHealth.clear(); checkRemoteAudio("reconnected")
+            pulse.reset(android.os.SystemClock.elapsedRealtime())
+            uplink.newLine(android.os.SystemClock.elapsedRealtime() / 1000)
+            event.room.setReconnectionType(io.livekit.android.room.ReconnectType.DEFAULT)
             _state.update { it.copy(reconnecting = false) }
         }
         if (event is RoomEvent.Reconnecting) _state.update { it.copy(reconnecting = true) }
         if (event is RoomEvent.TrackE2EEStateEvent) android.util.Log.d("HearthE2EE", "track ${event.publication.sid} ${event.participant.identity} -> ${event.state}")
         when (event) {
-            is RoomEvent.Disconnected -> if (_state.value.phase == Phase.Connected && (lostAt != 0L || !networkUp())) {
-                // LiveKit ran out of its own retries during an outage: not the end of the call. The watchdog rejoins once the network is back,
-                // until the give-up time.
+            is RoomEvent.Disconnected -> if (_state.value.phase == Phase.Connected) {
+                if (event.reason in FINAL) { hangup(); return }
+                // LiveKit ran out of its own retries: not the end of the call. The watchdog joins again once the network is back.
                 if (lostAt == 0L) lostAt = android.os.SystemClock.elapsedRealtime()
                 _state.update { it.copy(reconnecting = true) }
-                Log.w("Call", "room disconnected during an outage; waiting to rejoin")
+                Log.w("Call", "room disconnected (${event.reason}); waiting to rejoin")
                 if (watchJob?.isActive != true) watchConnection()
-                return
-            } else if (_state.value.phase == Phase.Connected) {
-                // The server or network ended it: say so, then clean up.
-                hangup()
                 return
             }
             is RoomEvent.TrackSubscribed -> {
@@ -858,7 +890,11 @@ class CallController(private val app: HearthApp) {
     }
 
     private var watchJob: kotlinx.coroutines.Job? = null
-    @Volatile private var rejoining = false
+    private var rejoinJob: Job? = null
+    private var rejoining = false
+    private var network: CallNetwork? = null
+    private var pulse = Pulse()
+    private var movedAt = 0L
     /** When the call last lost its connection; kept across a rejoin so the give-up time counts the whole outage. 0 while fine. */
     private var lostAt = 0L
     private var rejoinedAt = 0L
@@ -868,45 +904,63 @@ class CallController(private val app: HearthApp) {
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }.getOrDefault(true)
 
-    /** Bytes received so far on everyone's unmuted microphone (Opus keeps sending small packets even in silence), or null when nobody's is on. */
-    private suspend fun inboundAudioBytes(r: Room): Long? {
-        var total = 0L; var any = false
-        for (p in r.remoteParticipants.values.toList()) {
-            val pub = p.getTrackPublication(Track.Source.MICROPHONE) as? io.livekit.android.room.track.RemoteTrackPublication ?: continue
-            if (pub.muted) continue
-            val track = pub.track as? io.livekit.android.room.track.RemoteAudioTrack ?: continue
-            val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: continue
-            any = true
-            total += report.statsMap.values.filter { it.type == "inbound-rtp" }.sumOf { (it.members["bytesReceived"] as? Number)?.toLong() ?: 0L }
+    /** What went over the call's connections so far, or null when it can't be read. */
+    private suspend fun traffic(r: Room): Traffic? {
+        var total: Traffic? = null
+        for (ask in listOf(r::getPublisherRTCStats, r::getSubscriberRTCStats)) {
+            val report = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<livekit.org.webrtc.RTCStatsReport?> { c ->
+                    runCatching { ask { if (c.isActive) c.resumeWith(Result.success(it)) } }.onFailure { if (c.isActive) c.resumeWith(Result.success(null)) }
+                }
+            } ?: continue
+            for (s in report.statsMap.values) if (s.type == "candidate-pair") {
+                fun count(name: String) = (s.members[name] as? Number)?.toLong() ?: 0L
+                val t = total ?: Traffic(0, 0, 0)
+                total = Traffic(t.received + count("bytesReceived"), t.answers + count("responsesReceived"), t.sent + count("bytesSent"))
+            }
         }
-        return if (any) total else null
+        return total
     }
 
     /**
-     * Watches the call for the whole time it is up. LiveKit's own state alone is not enough: a soft reconnect can stall while the room still says
-     * CONNECTED, so a call also counts as lost when the phone has no network, or when nothing arrives on anyone's microphone for 6 s. While lost
+     * Moves the call over to the network the phone has now. The old socket is closed, which makes LiveKit repair the call at once instead of when it
+     * notices. It is a new connection, not a repair of the old one: after a repair the server goes on believing the line to be as slow as in the
+     * old network's last moments, and pictures stay tiny for minutes.
+     */
+    private fun moveOver(why: String, silent: Long) {
+        val r = room ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (rejoining || _state.value.phase != Phase.Connected || r.state != Room.State.CONNECTED || now - movedAt < 10_000) return
+        movedAt = now
+        Log.w("Call", "$why, moving the call over (silent for $silent ms)")
+        r.setReconnectionType(io.livekit.android.room.ReconnectType.FORCE_FULL_RECONNECT)
+        app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { sockets.closeAll() }
+    }
+
+    /**
+     * Watches the call for the whole time it is up. LiveKit's own state alone is not enough: a repair can stall while the room still says
+     * CONNECTED, so a call also counts as lost when the phone has no network, or when nothing arrives any more (see [Pulse]). While lost
      * the screen says "Reconnecting…"; if it is still lost 15 s on with the network up, the room is left and joined again with a new token; after
      * [GIVE_UP_MS] the call ends.
      */
     private fun watchConnection() {
         val r = room ?: return
         watchJob?.cancel()
+        pulse = Pulse()
+        if (network == null) network = CallNetwork(app) { app.scope.launch { moveOver("the network changed", 0) } }.also { it.start() }
         watchJob = app.scope.launch {
-            var lastBytes = -1L; var bytesSince = 0L
             while (isActive && room === r && _state.value.phase == Phase.Connected) {
+                val silent = pulse.look(android.os.SystemClock.elapsedRealtime(), traffic(r))
                 val now = android.os.SystemClock.elapsedRealtime()
-                val bytes = inboundAudioBytes(r)
-                val silentWire = if (bytes == null) { lastBytes = -1L; false } else {
-                    if (bytes != lastBytes) { lastBytes = bytes; bytesSince = now }
-                    now - bytesSince >= 6_000
-                }
                 val net = networkUp()
                 // CONNECTING is the first moment of a join (or a rejoin), not a loss.
-                val ok = (r.state == Room.State.CONNECTED || r.state == Room.State.CONNECTING) && net && !silentWire
+                val ok = (r.state == Room.State.CONNECTED || r.state == Room.State.CONNECTING) && net && silent < SILENT_MS
                 if (ok) {
                     if (lostAt != 0L) { lostAt = 0L; _state.update { it.copy(reconnecting = false) } }
+                    runCatching { fitCameraToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
                 } else {
-                    if (lostAt == 0L) { lostAt = now; _state.update { it.copy(reconnecting = true) }; Log.w("Call", "connection lost: state=${r.state} net=$net silent=$silentWire") }
+                    if (lostAt == 0L) { lostAt = now; _state.update { it.copy(reconnecting = true) }; Log.w("Call", "connection lost: state=${r.state} net=$net silent=$silent") }
+                    if (net && silent >= SILENT_MS) moveOver("nothing arrives", silent)
                     when {
                         now - lostAt > GIVE_UP_MS -> { Log.w("Call", "giving up after ${GIVE_UP_MS / 1000} s"); hangup(); return@launch }
                         net && now - rejoinedAt > 15_000 && (now - lostAt > 15_000 || r.state == Room.State.DISCONNECTED) -> { rejoin("lost for ${(now - lostAt) / 1000} s with the network up"); return@launch }
@@ -917,47 +971,68 @@ class CallController(private val app: HearthApp) {
         }
     }
 
-    /** Leaves the stuck room and joins the same call again with a fresh token, keeping the microphone and camera as they were. */
+    /**
+     * Leaves the stuck room and joins the same call again with a fresh token, keeping the microphone and camera as they were. A try that fails is
+     * followed by another: the call goes on for the others, so it only ends here when I leave, am no longer in the chat, or after [GIVE_UP_MS].
+     */
     private fun rejoin(reason: String) {
         if (rejoining) return
         val roomId = _state.value.roomId ?: return
         val wasCam = _state.value.camOn
         rejoining = true
-        rejoinedAt = android.os.SystemClock.elapsedRealtime()
+        val since = if (lostAt != 0L) lostAt else android.os.SystemClock.elapsedRealtime()
         Log.w("Call", "rejoin: $reason")
-        app.scope.launch {
-            try {
-                receiveJob?.cancel(); receiveJob = null
-                stopMicrophoneMeter(); receiveHealth.clear(); repairing.clear()
-                stopCamera()
-                job?.cancel()
-                val old = room
-                room = null
-                runCatching { old?.disconnect() }; runCatching { old?.release() }
-                _state.update { it.copy(reconnecting = true, camOn = wasCam) }
-                // The chat connection from before the outage is probably dead too: the call join below must not be lost on it.
-                app.realtime.renew()
-                val token = app.api.callToken(roomId, app.store.deviceId)
-                val r = ensureRoom()
-                keyProvider?.let { provider ->
-                    val key = app.e2ee.mediaKey(roomId) ?: error("The call's key is not available.")
-                    provider.setSharedKey(android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP))
+        rejoinJob = app.scope.launch {
+            var tries = 0
+            while (isActive) {
+                try {
+                    joinAgain(roomId, wasCam)
+                    rejoining = false
+                    lostAt = 0L
+                    _state.update { it.copy(reconnecting = false) }
+                    rebuild()
+                    watchConnection()
+                    return@launch
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.w("Call", "rejoin failed (try ${++tries})", e)
+                    val refused = e is org.hearth.messenger.data.ApiException && (e.status == 403 || e.status == 404)
+                    if (refused || android.os.SystemClock.elapsedRealtime() - since > GIVE_UP_MS) { hangup(); return@launch }
                 }
-                r.connect(token.url, token.token, fastAudio())
-                if (_state.value.micOn) r.localParticipant.setMicrophoneEnabled(true)
-                if (wasCam) { startCamera(); publishCamera() }
-                app.realtime.joinCall(roomId)
-                _state.update { it.copy(reconnecting = false) }
-                routeApplied = false
-                refreshOutputs(); applyDefaultRoute()
-                rebuild()
-                watchConnection()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w("Call", "rejoin failed", e)
-                hangup()
-            } finally { rejoining = false }
+                delay(minOf(1_000L shl minOf(tries - 1, 4), 10_000L))
+                while (!networkUp()) {
+                    if (android.os.SystemClock.elapsedRealtime() - since > GIVE_UP_MS) { hangup(); return@launch }
+                    delay(500)
+                }
+            }
         }
+    }
+
+    private suspend fun joinAgain(roomId: String, wasCam: Boolean) {
+        rejoinedAt = android.os.SystemClock.elapsedRealtime()
+        receiveJob?.cancel(); receiveJob = null
+        stopMicrophoneMeter(); receiveHealth.clear(); repairing.clear()
+        stopCamera()
+        job?.cancel()
+        val old = room
+        room = null
+        runCatching { old?.disconnect() }; runCatching { old?.release() }
+        _state.update { it.copy(reconnecting = true, camOn = wasCam) }
+        // The chat connection from before the outage is probably dead too: the call join below must not be lost on it.
+        app.realtime.renew()
+        val token = app.api.callToken(roomId, app.store.deviceId)
+        val r = ensureRoom()
+        keyProvider?.let { provider ->
+            val key = app.e2ee.mediaKey(roomId) ?: error("The call's key is not available.")
+            provider.setSharedKey(android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP))
+        }
+        r.connect(token.url, token.token, fastAudio())
+        if (_state.value.micOn) r.localParticipant.setMicrophoneEnabled(true)
+        if (wasCam) { startCamera(); publishCamera() }
+        app.realtime.joinCall(roomId)
+        watchReceivers(r)
+        routeApplied = false
+        refreshOutputs(); applyDefaultRoute()
     }
 
     private fun stopMicrophoneMeter() {
@@ -1081,7 +1156,18 @@ class CallController(private val app: HearthApp) {
 
     companion object {
         private const val BACKGROUND_FAILED = "Your background isn't working, so your camera is off. Turn the background off to get the camera back."
-        private const val GIVE_UP_MS = 60_000L
+        private const val GIVE_UP_MS = 600_000L
+        /** Nothing heard for this long is a dead line. */
+        private const val SILENT_MS = 5_000L
+        /** What LiveKit sends 720p with, and all its sizes together (1700 + 450 + 160 kbit/s). */
+        private const val CAMERA_BITRATE = 1_700_000
+        private const val CAMERA_BITRATES = 2_310_000L
+        /** The call was ended on purpose: it was closed, I was taken out of it, or I joined it somewhere else. */
+        private val FINAL = setOf(
+            io.livekit.android.events.DisconnectReason.CLIENT_INITIATED, io.livekit.android.events.DisconnectReason.DUPLICATE_IDENTITY,
+            io.livekit.android.events.DisconnectReason.PARTICIPANT_REMOVED, io.livekit.android.events.DisconnectReason.ROOM_DELETED,
+            io.livekit.android.events.DisconnectReason.ROOM_CLOSED,
+        )
         const val ACTION_MUTE = "org.hearth.messenger.CALL_MUTE"
         const val ACTION_HANGUP = "org.hearth.messenger.CALL_HANGUP"
     }
