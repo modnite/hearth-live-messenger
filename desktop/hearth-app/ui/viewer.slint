@@ -63,6 +63,7 @@ export component ViewerWindow inherits Window {
     callback seek(float);
     callback shown-size(length, length);
     callback open-elsewhere();
+    callback zoomed(float);
 
     property <float> zoom: 1;
     property <length> pan-x: 0;
@@ -73,7 +74,7 @@ export component ViewerWindow inherits Window {
     property <bool> over: !root.is-video || root.controls || !root.playing || root.loading || root.error != "";
     property <length> top: 64px;
     property <length> bottom: root.strip.length > 1 ? 70px : 0px;
-    property <length> room-h: root.height - top - bottom;
+    out property <length> room-h: root.height - top - bottom;
 
     title: "Hearth";
     background: black;
@@ -84,7 +85,8 @@ export component ViewerWindow inherits Window {
     min-height: 240px;
 
     changed width => { root.shown-size(self.width, self.height); }
-    changed height => { root.shown-size(self.width, self.height); }
+    changed room-h => { root.shown-size(self.width, self.height); }
+    changed zoom => { root.zoomed(self.zoom); }
 
     keys := FocusScope {
         key-pressed(e) => {

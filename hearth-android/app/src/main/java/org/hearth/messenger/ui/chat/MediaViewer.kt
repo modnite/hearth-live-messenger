@@ -88,6 +88,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.size.Scale
+import coil.request.CachePolicy
+import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
@@ -362,7 +365,9 @@ private fun PhotoPage(a: Attachment, roomId: String, here: Boolean, onTap: () ->
         failed = sealed == null
     }
     val data: Any? = if (a.encrypted != 0) sealed else app.store.server + "/api/attachments/" + a.id
-    val request = remember(data, tries) { ImageRequest.Builder(context).data(data).size(Size(2560, 2560)).crossfade(true).build() }
+    // Made for the screen it is on (a bigger one would be shrunk again while drawing, which looks rough), and in full once it is zoomed into.
+    val screen = context.resources.displayMetrics
+    val request = remember(data, tries, screen.widthPixels, screen.heightPixels) { ImageRequest.Builder(context).data(data).size(Size(screen.widthPixels, screen.heightPixels)).scale(Scale.FIT).crossfade(true).build() }
     val painter = rememberAsyncImagePainter(request)
     val broken = failed || (data != null && painter.state is AsyncImagePainter.State.Error)
 
@@ -418,7 +423,12 @@ private fun PhotoPage(a: Attachment, roomId: String, here: Boolean, onTap: () ->
     ) {
         if (broken) ViewerNote(if (a.encrypted != 0) "This was sent encrypted, and this phone doesn't have the key yet." else "It could not be downloaded.", "Try again") { tries++ }
         else {
-            Image(painter, a.filename, Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y), contentScale = ContentScale.Fit)
+            val zoomed = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
+            Image(painter, a.filename, zoomed, contentScale = ContentScale.Fit)
+            if (scale > 1f) {
+                val full = remember(data, tries) { ImageRequest.Builder(context).data(data).size(Size(4096, 4096)).memoryCachePolicy(CachePolicy.DISABLED).build() }
+                AsyncImage(full, null, zoomed, contentScale = ContentScale.Fit)
+            }
             if (data == null || painter.state is AsyncImagePainter.State.Loading) HearthSpinner(size = 36.dp, color = Color.White, track = Color.White.copy(alpha = 0.2f))
         }
     }

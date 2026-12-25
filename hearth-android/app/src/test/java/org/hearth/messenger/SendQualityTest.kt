@@ -62,15 +62,15 @@ class SendQualityTest {
                 app.repo.sendUri("r1", uri, "", q)
                 val b = got.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!
                 println("SENT $q: ${b.size / 1024} KB ${size(b)} (original ${original.size / 1024} KB ${size(original)})")
-                if (q == Quality.Standard) { assertEquals(1600, size(b).first); assertTrue(b.size < original.size / 2) }
-                if (q == Quality.HD) assertTrue(size(b).first > 1600)
+                if (q == Quality.Standard) { assertEquals(2048, size(b).first); assertTrue(b.size < original.size / 2) }
+                if (q == Quality.HD) assertTrue(size(b).first > 2048)
             }
             // An edited photo goes as edited, at the size its quality says.
             val item = Outgoing.of(app, uri)
             item.ready(1f, 0.75f)
             item.live = item.live!!.cropTo(1f)
             app.repo.sendOutgoing(app, "r1", item, "", Quality.Standard, android.graphics.Typeface.DEFAULT, {}) { _, _ -> }
-            assertEquals(1600 to 1600, size(got.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!))
+            assertEquals(2048 to 2048, size(got.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!))
         }
         server.shutdown()
     }
