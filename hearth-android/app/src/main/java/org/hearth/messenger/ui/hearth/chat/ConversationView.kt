@@ -323,17 +323,14 @@ fun MessageBar(
     }
 }
 
-/** The round nudge button beside the mic: every tap nudges, however fast they come. */
+/** The nudge button beside the mic, just the face with nothing around it: every tap nudges, however fast they come. */
 @Composable
 private fun NudgeButton(onNudge: () -> Unit, enabled: Boolean, tall: androidx.compose.ui.unit.Dp, size: androidx.compose.ui.unit.Dp) {
     Box(
         Modifier.size(size + 6.dp, tall).clickable(enabled = enabled, onClick = onNudge),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(size).clip(CircleShape).background(H.Surface).border(1.dp, H.InputLine, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { Icon(org.hearth.messenger.ui.hearth.NudgeIcon, "Nudge", tint = H.Section, modifier = Modifier.size(22.dp * org.hearth.messenger.ui.hearth.NUDGE_SCALE)) }
+        Icon(org.hearth.messenger.ui.hearth.NudgeIcon, "Nudge", tint = H.Section, modifier = Modifier.size(22.dp * org.hearth.messenger.ui.hearth.NUDGE_SCALE))
     }
 }
 

@@ -2,9 +2,10 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.23.0 (25 Dec)
 - Nudge as often and as fast as you like: no more 3 second wait, and every one counts. A flood of them no longer slows the app down.
 - Fixed a crash when the app is left while a backup runs and the backup ends, or you come back, in the same moment.
+- The nudge button in the message box is just the face, without a circle around it.
 
 ## 1.22.1 (23 Dec)
 - With a mouse, the wheel over the strip of pictures in the media viewer moves through them.
