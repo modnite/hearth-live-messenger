@@ -185,7 +185,7 @@ impl Options {
                 switch("enter-sends", "Enter sends", p.enter_sends),
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
                 switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
-                switch("send-hd", "Send photos in HD", p.send_hd),
+                switch("send-hd", "Send photos and videos in HD", p.send_hd),
                 switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
                 // Bulk purge of my pinned history; the first click asks, the second clears.
                 if self.fields.borrow().contains_key("clear-pins:armed") {

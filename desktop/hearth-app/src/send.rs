@@ -26,6 +26,24 @@ const RATIOS: [Option<f32>; 4] = [None, Some(1.0), Some(4.0 / 3.0), Some(16.0 / 
 enum Source {
     File(PathBuf),
     Bytes(Arc<Vec<u8>>),
+    /// made for sending, and deleted once nothing needs it any more
+    Made(Arc<Made>),
+}
+
+struct Made(PathBuf);
+
+impl Made {
+    fn new() -> std::io::Result<Made> {
+        let dir = crate::blob::folder();
+        std::fs::create_dir_all(&dir)?;
+        Ok(Made(dir.join(format!("send-{}-{}.mp4", std::process::id(), next_id()))))
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl Source {
@@ -33,6 +51,7 @@ impl Source {
         match self {
             Source::File(p) => Blob::read(p),
             Source::Bytes(b) => Ok(b.clone().into()),
+            Source::Made(m) => Blob::read(&m.0),
         }
     }
 }
@@ -424,7 +443,7 @@ impl Sender {
         w.set_name(x.name.as_str().into());
         w.set_loading((x.photo || x.video) && x.small.is_none());
         w.set_can_edit(x.editable());
-        w.set_show_hd(lot.items.iter().any(|x| x.photo && x.mime != "image/gif"));
+        w.set_show_hd(lot.items.iter().any(|x| x.photo && x.mime != "image/gif" || x.video));
         w.set_can_undo(x.history.can_undo());
         w.set_can_redo(x.history.can_redo());
         w.set_can_cut(x.film.is_some());
@@ -723,9 +742,10 @@ impl Sender {
             .into_iter()
             .map(|x| {
                 let how = match &x.film {
-                    Some(f) if f.cut() => How::Cut(f.from, f.to, f.mute),
+                    Some(f) if f.cut() => How::Cut(f.from, f.to, f.mute, hd),
                     _ if x.photo && !x.live.untouched() => How::Edited(Box::new(x.live.clone()), hd),
                     _ if x.photo => How::Photo(hd),
+                    _ if x.video => How::Video(hd),
                     _ => How::AsIs,
                 };
                 Going { source: x.source, name: x.name, mime: x.mime, how }
@@ -739,7 +759,21 @@ impl Sender {
                 for (i, g) in items.into_iter().enumerate() {
                     let name = g.name.clone();
                     let words = Some(caption.as_str()).filter(|c| i == 0 && !c.is_empty());
-                    let made = tokio::task::spawn_blocking(move || g.make()).await.unwrap_or_else(|_| Err("it could not be prepared.".into()));
+                    let (to, what) = (room.clone(), name.clone());
+                    let made = tokio::task::spawn_blocking(move || {
+                        let at = Cell::new(None);
+                        let made = g.make(&|done| {
+                            let now = (done * 100.0) as u32;
+                            if at.replace(Some(now)) != Some(now) {
+                                notice(&to, format!("Compressing {what}: {now}%"));
+                            }
+                        });
+                        if at.get().is_some() {
+                            notice(&to, String::new());
+                        }
+                        made
+                    })
+                    .await.unwrap_or_else(|_| Err("it could not be prepared.".into()));
                     // A big file goes in pieces, and says how far it is.
                     let shown = std::sync::atomic::AtomicBool::new(false);
                     let progress = |done: u64, size: u64| {
@@ -748,8 +782,14 @@ impl Sender {
                     };
                     let r = match made {
                         Ok((source, name, mime)) => {
+                            // a file made for this has to stay until it is sent
+                            let _made = match &source {
+                                Source::Made(m) => Some(m.clone()),
+                                _ => None,
+                            };
                             let content: UploadSource = match source {
                                 Source::File(p) => p.into(),
+                                Source::Made(m) => m.0.clone().into(),
                                 Source::Bytes(b) => Arc::unwrap_or_clone(b).into(),
                             };
                             s.send_file_with(&room, content, &name, &mime, words, &progress).await.map_err(|e| friendly(&e))
@@ -783,7 +823,8 @@ enum How {
     AsIs,
     Photo(bool),
     Edited(Box<PhotoEdit>, bool),
-    Cut(f64, f64, bool),
+    Video(bool),
+    Cut(f64, f64, bool, bool),
 }
 
 struct Going {
@@ -796,7 +837,7 @@ struct Going {
 impl Going {
     /// What really goes: its bytes, name and kind. An edit that fails is an error, never the original instead: something may have been cut off
     /// or covered for a reason.
-    fn make(self) -> Result<(Source, String, String), String> {
+    fn make(self, compressing: &dyn Fn(f64)) -> Result<(Source, String, String), String> {
         let read = || self.source.read().map_err(|_| "it can't be read any more.".to_string());
         let jpeg = |b: Vec<u8>| {
             let stem = self.name.rsplit_once('.').map_or(self.name.as_str(), |n| n.0);
@@ -810,8 +851,19 @@ impl Going {
                 }
             }
             How::Edited(e, hd) => return pd::render(&read()?, e, *hd).map(jpeg).ok_or_else(|| "it could not be edited.".into()),
-            How::Cut(from, to, mute) => {
-                let b = crate::video_cut::cut(&read()?, *from, *to, *mute).map_err(|e| {
+            // One that can't be opened, or comes out no smaller, goes as it is.
+            How::Video(hd) => {
+                let b = read()?;
+                if let Some(m) = self.smaller(&b, *hd, None, false, compressing) {
+                    return Ok(m);
+                }
+            }
+            How::Cut(from, to, mute, hd) => {
+                let b = read()?;
+                if let Some(m) = self.smaller(&b, *hd, Some((*from, *to)), *mute, compressing) {
+                    return Ok(m);
+                }
+                let b = crate::video_cut::cut(&b, *from, *to, *mute).map_err(|e| {
                     log::warn!("cut: {e:#}");
                     "it could not be cut.".to_string()
                 })?;
@@ -819,6 +871,29 @@ impl Going {
             }
         }
         Ok((self.source, self.name, self.mime))
+    }
+
+    /// A video brought down to the chosen quality, as Android does it (MediaCompressor.kt). None when that would not help or did not work.
+    fn smaller(&self, b: &[u8], hd: bool, part: Option<(f64, f64)>, mute: bool, compressing: &dyn Fn(f64)) -> Option<(Source, String, String)> {
+        match crate::video::shrinks(b, hd) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => {
+                log::warn!("compress {}: {e:#}", self.mime);
+                return None;
+            }
+        }
+        let made = Made::new().map_err(|e| log::warn!("compress: {e}")).ok()?;
+        if let Err(e) = crate::video::shrink(b, hd, part, mute, &made.0, compressing) {
+            log::warn!("compress {}: {e:#}", self.mime);
+            return None;
+        }
+        let size = std::fs::metadata(&made.0).map_or(0, |m| m.len());
+        if size == 0 || (part.is_none() && size >= b.len() as u64) {
+            return None;
+        }
+        let stem = self.name.rsplit_once('.').map_or(self.name.as_str(), |n| n.0);
+        Some((Source::Made(Arc::new(made)), format!("{stem}.mp4"), "video/mp4".into()))
     }
 }
 
@@ -1175,7 +1250,7 @@ mod tests {
 
     fn going(bytes: &[u8], name: &str, how: How) -> Result<(Vec<u8>, String, String), String> {
         let mime = mime_guess::from_path(name).first_or_octet_stream().to_string();
-        Going { source: Source::Bytes(Arc::new(bytes.to_vec())), name: name.into(), mime, how }.make().map(|(s, n, m)| (s.read().unwrap().to_vec(), n, m))
+        Going { source: Source::Bytes(Arc::new(bytes.to_vec())), name: name.into(), mime, how }.make(&|_| {}).map(|(s, n, m)| (s.read().unwrap().to_vec(), n, m))
     }
 
     /// What really goes for each choice, and that an edit that can't be made never lets the original go.
@@ -1200,6 +1275,27 @@ mod tests {
         assert_eq!(size(&square), (1600, 1600));
         assert_eq!(going(b"GIF89a...", "a.gif", How::Photo(false)).unwrap().0, b"GIF89a...");
         assert!(going(b"broken", "a.jpg", How::Edited(Box::new(e), true)).is_err());
-        assert!(going(b"broken", "a.mp4", How::Cut(0.0, 1.0, true)).is_err());
+        assert_eq!(going(b"broken", "a.mp4", How::Video(false)).unwrap().0, b"broken");
+        assert!(going(b"broken", "a.mp4", How::Cut(0.0, 1.0, true, false)).is_err());
+    }
+
+    /// A real video (HEARTH_VIDEOS, see video.rs): whole and cut it goes smaller, and the file made for it is gone once it is sent.
+    #[test]
+    fn a_video_goes_smaller() {
+        let Ok(dir) = std::env::var("HEARTH_VIDEOS") else { return };
+        let from = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.is_file()).max_by_key(|p| std::fs::metadata(p).unwrap().len()).unwrap();
+        let size = std::fs::metadata(&from).unwrap().len();
+        for how in [How::Video(false), How::Cut(0.5, 2.0, true, false)] {
+            let far = Cell::new(0.0);
+            let g = Going { source: Source::File(from.clone()), name: "a.b.mov".into(), mime: "video/quicktime".into(), how };
+            let (s, name, mime) = g.make(&|d| far.set(d)).unwrap();
+            assert_eq!((name.as_str(), mime.as_str()), ("a.b.mp4", "video/mp4"));
+            assert!(far.get() > 0.5, "it says how far it is");
+            let Source::Made(m) = &s else { panic!("nothing was made") };
+            let at = m.0.clone();
+            assert!(std::fs::metadata(&at).unwrap().len() * 2 < size);
+            drop(s);
+            assert!(!at.exists());
+        }
     }
 }

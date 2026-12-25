@@ -35,3 +35,20 @@ HM void hm_free_picture(HmPicture *p);
 /* Draws a picture upright, as large as fits w x h but never above its own size. rgba holds w * h * 4 bytes; the size drawn comes back
  * in w and h, the rows are packed. 0 when it worked. */
 HM int hm_draw(HmFile *f, const HmPicture *p, uint8_t *rgba, int *w, int *h);
+
+/* ------------------------------------------------- making a video smaller (shrink.c, not on Android) */
+
+typedef int (*HmWrite)(void *io, const uint8_t *from, int n); /* writes all of it; below 0 when it fails */
+typedef int (*HmStep)(void *who, double done);                /* 0 to 1, now and then; anything but 0 stops the work */
+
+typedef struct HmShrink {
+    int side;        /* the shortest side at most, in pixels; never made larger */
+    int bits;        /* for the pictures, per second */
+    int sound_bits;
+    int threads;
+    double from, to; /* the part that is wanted, in seconds; to = 0: to the end */
+} HmShrink;
+
+/* Writes the video as an MP4 every client plays: H.264, upright, ordinary light, at most 60 pictures a second, with AAC sound. The sound may be
+ * NULL. Both files are read from where the part starts. 0 when it worked, 1 when it was stopped, below 0 when it failed. */
+HM int hm_shrink(HmFile *video, HmFile *sound, const HmShrink *how, void *out, HmWrite write, HmSeek seek, HmStep step, void *who);

@@ -36,7 +36,7 @@ pub struct Prefs {
     pub call_background: String, // "off", "blur" or "remove": the room behind me in calls
     pub call_colour: i32,      // which of the colours stands behind me with "remove"
     pub call_fit: bool,        // people's video shown whole (Fit) instead of filling its tile (Fill)
-    pub send_hd: bool,         // photos go in HD unless told otherwise (Android's switch)
+    pub send_hd: bool,         // photos and videos go in HD unless told otherwise (Android's switch)
     pub update_notify: bool,   // "Tell me about updates" (Android's switch)
     pub crash_reports: bool,   // "Send crash reports" (Android's switch)
     pub status: String,        // the last one picked here, which the sign-in form offers again
