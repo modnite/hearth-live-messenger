@@ -459,8 +459,9 @@ pub fn from_html(html: &str) -> Option<String> {
         }
         let tag_ahead = rest.starts_with('<') && rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
         if !tag_ahead {
-            let e = rest[1.min(rest.len())..].find('<').map(|e| e + 1).unwrap_or(rest.len());
-            let e = if rest.is_char_boundary(e) { e } else { rest.len() };
+            // from the second letter on (a lone '<' is text); the first can be several bytes long, such as a space that does not break
+            let first = rest.chars().next().map_or(0, char::len_utf8);
+            let e = rest[first..].find('<').map_or(rest.len(), |e| e + first);
             let t = entities(&rest[..e]);
             rest = &rest[e..];
             if skip.is_some() {
@@ -676,5 +677,28 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+    }
+
+    /// Whatever is pasted or received, nothing here may panic: pieces of markup and long letters in every order.
+    #[test]
+    fn any_text_is_survived() {
+        const BITS: [&str; 40] = [
+            "\u{a0}", "é", "“", "😀", "İ", "\u{2028}", "a", " ", "\n", "\r\n", "\t", "<", ">", "&", ";", "&nbsp;", "&#160;", "&é;", "<br>", "<p>", "</p>",
+            "<b>", "</b>", "<a href=\"https://é.com/ü\">", "<a href=é>", "<a href=", "</a>", "<li>", "<ul>", "</ul>", "<pre>", "<!--", "-->", "**", "_", "`", "[", "](", ")", "1. ",
+        ];
+        let mut seed = 7u64;
+        for _ in 0..60_000 {
+            let mut t = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                t.push_str(BITS[(seed >> 33) as usize % BITS.len()]);
+            }
+            let ran = std::panic::catch_unwind(|| {
+                from_html(&t);
+                parse(&t);
+                strip(&t);
+            });
+            assert!(ran.is_ok(), "panicked on {t:?}");
+        }
     }
 }
