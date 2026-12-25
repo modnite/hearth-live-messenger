@@ -1,4 +1,4 @@
-// The splash: shown the moment Hearth is opened, until the app's own window is up. The flame lights, then glows.
+// The splash: shown the moment Hearth is opened, until the app's own window is up. The butterfly's colours fill in, then its dots bounce.
 import { C, Hearth } from "../../hearth-setup/ui/hearth.slint";
 
 export component Splash inherits Window {
@@ -23,7 +23,7 @@ export component Splash inherits Window {
             spacing: 14px;
             HorizontalLayout {
                 alignment: center;
-                Hearth { level: root.level; glow: root.level >= 1; }
+                Hearth { level: root.level; lively: root.level >= 1; }
             }
             HorizontalLayout {
                 alignment: center;
