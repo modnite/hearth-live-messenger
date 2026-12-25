@@ -278,17 +278,26 @@ export component CallWindow inherits Window {
     property <int> cols: n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
     property <int> rows: ceil(n / cols);
     property <length> gap: 10px;
+    // how big the tiles are, so that the pictures can be made in that size (calls.rs)
+    property <length> cell-w: (stage-w - (cols - 1) * gap) / cols;
+    property <length> cell-h: (stage-h - (rows - 1) * gap) / max(1, rows);
+    property <length> strip-w: n > 1 ? min(180px, stage-w * 0.24) : 0;
+    out property <length> grid-w: n == 1 ? min(cell-w, 420px) : cell-w;
+    out property <length> grid-h: n == 1 ? min(cell-h, 300px) : min(cell-h, cell-w * 0.75);
+    out property <length> large-w: stage-w - strip-w - (n > 1 ? gap : 0);
+    out property <length> large-h: stage-h;
+    out property <length> small-w: strip-w;
+    out property <length> small-h: strip-w * 0.62;
 
     if !root.focus-layout: Rectangle {
         x: stage-x;
         y: stage-y;
         width: stage-w;
         height: stage-h;
-        property <length> cw: (self.width - (root.cols - 1) * root.gap) / root.cols;
-        property <length> ch: (self.height - (root.rows - 1) * root.gap) / max(1, root.rows);
         // a single tile stays a modest card, centred
-        property <length> tw: root.n == 1 ? min(cw, 420px) : cw;
-        property <length> th: root.n == 1 ? min(ch, 300px) : min(ch, cw * 0.75);
+        property <length> cw: root.cell-w;
+        property <length> tw: root.grid-w;
+        property <length> th: root.grid-h;
         for t[i] in root.tiles: Tile {
                 fit: root.fit-video;
             t: t;
@@ -309,7 +318,7 @@ export component CallWindow inherits Window {
         y: stage-y;
         width: stage-w;
         height: stage-h;
-        property <length> strip-w: root.n > 1 ? min(180px, self.width * 0.24) : 0;
+        property <length> strip-w: root.strip-w;
         Tile {
                 fit: root.fit-video;
             t: root.tiles[min(root.focus-index, root.n - 1)];

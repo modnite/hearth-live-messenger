@@ -5,6 +5,9 @@ One entry per release. All dates are 2026.
 ## Unreleased
 - Photos look better: Standard sends them larger (2048 pixels) and with less compression, and the photo viewer shows them at the size of your screen, then in full when you zoom in.
 - Screenshots stay sharp: with HD on they go as they are instead of being turned into a JPEG.
+- Calls come back quickly when the phone goes from wifi to mobile data or the other way, with a sharp picture. If the line is gone for longer, the call keeps trying for ten minutes.
+- On a slow connection your camera sends one clearer picture, where before it dropped to a small, blocky one.
+- Fixed: a call could reconnect for no reason when the other person was muted.
 
 ## 1.23.0 (25 Dec)
 - Nudge as often and as fast as you like: no more 3 second wait, and every one counts. A flood of them no longer slows the app down.

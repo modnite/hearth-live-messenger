@@ -481,6 +481,15 @@ impl CallCtl {
     }
 
     fn pull_pictures(&self) {
+        // Pictures are made in the size they are shown in: the window itself scales by leaving out pixels.
+        let scale = self.win.window().scale_factor();
+        let (large, focus) = (self.win.get_focus_layout(), self.win.get_focus_index().max(0) as usize);
+        let px = |w: f32, h: f32| ((w * scale).round() as u32, (h * scale).round() as u32);
+        let shown = |i: usize| match large {
+            true if i == focus.min(self.tiles.row_count().saturating_sub(1)) => px(self.win.get_large_w(), self.win.get_large_h()),
+            true => px(self.win.get_small_w(), self.win.get_small_h()),
+            false => px(self.win.get_grid_w(), self.win.get_grid_h()),
+        };
         for i in 0..self.tiles.row_count() {
             let Some(mut t) = self.tiles.row_data(i) else { continue };
             let want = self.parts.borrow().iter().any(|p| p.id == t.id.as_str() && p.has_video);
@@ -493,6 +502,9 @@ impl CallCtl {
             }
             // My own camera is kept under hearth_call::LOCAL, not under my call identity.
             let key = if t.is_local { hearth_call::LOCAL } else { t.id.as_str() };
+            if !t.is_local {
+                self.engine.set_shown(key, shown(i), !(t.is_screen || self.win.get_fit_video()));
+            }
             let Some(pic) = self.engine.picture(key) else { continue };
             let seen = self.serials.borrow().get(t.id.as_str()).copied();
             if seen == Some(pic.serial) {

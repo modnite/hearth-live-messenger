@@ -17,6 +17,7 @@
 mod audio;
 mod background;
 mod camera;
+mod line;
 #[cfg(windows)]
 mod dshow;
 #[cfg(windows)]
@@ -28,6 +29,7 @@ mod route;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
+mod uplink;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -55,6 +57,7 @@ use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::webrtc::native::yuv_helper;
+use livekit::webrtc::video_frame::native::VideoFrameBufferExt as _;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
     I420Buffer, RtcVideoSource, VideoFormatType, VideoFrame, VideoResolution, VideoRotation,
@@ -69,6 +72,8 @@ use audio::CallAudio;
 pub use background::Background;
 use background::BackgroundFilter;
 use camera::Camera;
+use line::{own_address, Line, Moves, Traffic};
+use uplink::{Sending, Uplink};
 use livekit::webrtc::audio_source::RtcAudioSource;
 use model::user_of;
 
@@ -77,51 +82,8 @@ pub const LOCAL: &str = "local";
 
 /// How long one attempt to reach the call server may take.
 const CONNECT_LIMIT: Duration = Duration::from_secs(20);
-/// Nothing arriving for this long means the line is dead (the network's own check-ups come every few seconds).
-const SILENT_LIMIT: Duration = Duration::from_secs(7);
-/// A call that was lost for this long is joined again.
-const REJOIN_AFTER: Duration = Duration::from_secs(15);
-
-/// Everything that arrived over the call's connections: packets, and the answers to the network's own check-ups,
-/// which keep coming when nobody speaks. `None` when there is nothing to measure yet.
-fn received(publisher: &[RtcStats], subscriber: &[RtcStats]) -> Option<u64> {
-    let mut any = false;
-    let mut total = 0u64;
-    for s in publisher.iter().chain(subscriber) {
-        if let RtcStats::CandidatePair(p) = s {
-            any = true;
-            total += p.candidate_pair.bytes_received + p.candidate_pair.responses_received;
-        }
-    }
-    any.then_some(total)
-}
-
-/// Tells a live connection from a dead one.
-struct Line {
-    received: Option<u64>,
-    changed: Instant,
-    lost_since: Option<Instant>,
-}
-
-impl Line {
-    fn new(now: Instant) -> Line {
-        Line { received: None, changed: now, lost_since: None }
-    }
-
-    /// (lost, time to join again)
-    fn look(&mut self, received: Option<u64>, connected: bool, now: Instant) -> (bool, bool) {
-        if received.is_none() || received != self.received {
-            self.received = received;
-            self.changed = now;
-        }
-        if connected && now.duration_since(self.changed) < SILENT_LIMIT {
-            self.lost_since = None;
-            return (false, false);
-        }
-        let since = *self.lost_since.get_or_insert(now);
-        (true, now.duration_since(since) >= REJOIN_AFTER)
-    }
-}
+/// One attempt to move the call to another network gets this long before the next.
+const MOVE_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct State {
@@ -143,6 +105,8 @@ struct State {
     /// Width, height and pictures per second.
     cam_size: (u32, u32, u32),
     cam_publishing: bool,
+    /// The camera goes out as one picture that adapts to a slow line, not in several sizes.
+    cam_single: bool,
     video_readers: HashMap<String, JoinHandle<()>>,
     events_task: Option<JoinHandle<()>>,
     mic_device: Option<String>,
@@ -163,6 +127,8 @@ struct Inner {
     events: broadcast::Sender<CallEvent>,
     state: Mutex<State>,
     pictures: Mutex<HashMap<String, Picture>>,
+    /// How big each picture is shown, in screen pixels, and whether it fills that space.
+    shown: Mutex<HashMap<String, ((u32, u32), bool)>>,
     /// What happens to the room behind me, and the filter doing it (kept only while it is wanted).
     background: Mutex<Background>,
     filter: Mutex<Option<BackgroundFilter>>,
@@ -186,6 +152,7 @@ impl CallEngine {
                 events,
                 state: Mutex::new(State { mic_on: true, cam_on: true, ..Default::default() }),
                 pictures: Mutex::new(HashMap::new()),
+                shown: Mutex::new(HashMap::new()),
                 background: Mutex::new(Background::Off),
                 filter: Mutex::new(None),
                 background_broke: AtomicBool::new(false),
@@ -205,6 +172,15 @@ impl CallEngine {
     /// The latest picture of one person (LOCAL for this device's camera).
     pub fn picture(&self, id: &str) -> Option<Picture> {
         self.inner.pictures.lock().get(id).cloned()
+    }
+
+    /// The size a picture is shown in; it is then made in that size, smoothly. `fill`: it fills the space and is cut
+    /// at the edges, otherwise it is seen whole.
+    pub fn set_shown(&self, id: &str, size: (u32, u32), fill: bool) {
+        let mut shown = self.inner.shown.lock();
+        if shown.get(id) != Some(&(size, fill)) {
+            shown.insert(id.to_string(), (size, fill));
+        }
     }
 
     pub fn mic_on(&self) -> bool {
@@ -310,6 +286,7 @@ impl CallEngine {
             s.generation += 1;
             generation = s.generation;
             s.leaving = false;
+            s.cam_single = false;
             s.mic_on = mic;
             s.cam_on = cam;
         }
@@ -426,14 +403,19 @@ impl CallEngine {
     }
 
     /// Watches the connection for as long as the room is up. The library notices a dead line late, and its own
-    /// repair can stall, so the call also counts as lost when nothing at all arrives any more; still lost
-    /// [`REJOIN_AFTER`] later, it asks for a new join.
+    /// repair can stall, so the call also counts as lost when nothing at all arrives any more; still lost a while
+    /// later, it asks for a new join. When the computer moves to another network the call moves over at once.
     async fn watch_connection(&self, room: Arc<Room>, generation: u64) {
         let mut line = Line::new(Instant::now());
+        let mut moves = Moves::new(own_address());
+        let mut moved_at: Option<Instant> = None;
+        let mut uplink = Uplink::new(Instant::now());
+        let mut cam_was_on = false;
         let mut lost = false;
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            let received = tokio::time::timeout(Duration::from_secs(2), room.get_stats()).await.ok().and_then(|r| r.ok()).and_then(|s| received(&s.publisher_stats, &s.subscriber_stats));
+            let stats = tokio::time::timeout(Duration::from_secs(2), room.get_stats()).await.ok().and_then(|r| r.ok());
+            let traffic = stats.as_ref().and_then(|s| Traffic::of(&s.publisher_stats, &s.subscriber_stats));
             {
                 let s = self.inner.state.lock();
                 if s.generation != generation || s.leaving {
@@ -444,7 +426,9 @@ impl CallEngine {
             if state == ConnectionState::Disconnected {
                 return; // the event loop deals with it
             }
-            let (now_lost, rejoin) = line.look(received, state == ConnectionState::Connected, Instant::now());
+            let now = Instant::now();
+            let connected = state == ConnectionState::Connected;
+            let (now_lost, rejoin) = line.look(traffic, connected, now);
             if now_lost != lost {
                 lost = now_lost;
                 log::info!("call: connection {} ({state:?})", if lost { "lost" } else { "back" });
@@ -454,7 +438,66 @@ impl CallEngine {
                 self.emit(CallEvent::RejoinNeeded("nothing arrived for too long".into()));
                 return;
             }
+            let address = own_address();
+            let moved = moves.look(address);
+            if connected && (moved || (lost && address.is_some())) && moved_at.is_none_or(|t| now.duration_since(t) >= MOVE_AGAIN_AFTER) {
+                moved_at = Some(now);
+                log::info!("call: {}, moving the call over", if moved { "another network" } else { "nothing arrives" });
+                uplink.new_line(now);
+                let room = room.clone();
+                self.inner.rt.spawn(async move {
+                    // A new connection, not a repair of the old one: after a repair the server goes on believing the
+                    // line to be as slow as in the old network's last moments, and pictures stay tiny for minutes.
+                    if let Err(e) = room.simulate_scenario(livekit::SimulateScenario::FullReconnect).await {
+                        log::warn!("call: could not move over: {e}");
+                    }
+                });
+                continue;
+            }
+            if let (Some(stats), true, false) = (&stats, connected, lost) {
+                self.fit_camera_to_line(&room, &stats.publisher_stats, &mut uplink, &mut cam_was_on, now);
+            }
         }
+    }
+
+    /// Looks at the line of my camera and sends it the way the line can take. The camera itself keeps running.
+    fn fit_camera_to_line(&self, room: &Room, stats: &[RtcStats], uplink: &mut Uplink, cam_was_on: &mut bool, now: Instant) {
+        let (size, sid) = {
+            let s = self.inner.state.lock();
+            (s.cam_size, s.cam_track.as_ref().map(|t| t.sid().to_string()))
+        };
+        if sid.is_none() {
+            *cam_was_on = false;
+            return;
+        }
+        if !std::mem::replace(cam_was_on, true) {
+            uplink.new_line(now);
+        }
+        let options = camera_options(size.0, size.1, size.2, false);
+        let need: u64 = options.video_encoding.iter().map(|e| e.max_bitrate).chain(options.simulcast_layers.iter().flatten().map(|p| p.encoding.max_bitrate)).sum();
+        let mut available: Option<f64> = None;
+        let mut sizes = Vec::new();
+        for s in stats {
+            match s {
+                RtcStats::CandidatePair(p) if p.candidate_pair.available_outgoing_bitrate > 0.0 => {
+                    available = Some(available.unwrap_or(0.0).max(p.candidate_pair.available_outgoing_bitrate));
+                }
+                // My shared screen goes out in one size and has no name.
+                RtcStats::OutboundRtp(o) if o.stream.kind == "video" && !o.outbound.rid.is_empty() => {
+                    sizes.push((o.outbound.rid == "f", o.outbound.frames_per_second, o.outbound.quality_limitation_reason));
+                }
+                _ => {}
+            }
+        }
+        let held_back = uplink::held_back(&sizes);
+        let before = uplink.sending();
+        let sending = uplink.look(now, need as f64, available, held_back, room.remote_participants().len() == 1);
+        if sending == before {
+            return;
+        }
+        log::info!("call: upload of about {:.0} kbit/s, sending {}", available.unwrap_or(0.0) / 1000.0, if sending == Sending::One { "one picture that adapts" } else { "every size" });
+        self.inner.state.lock().cam_single = sending == Sending::One;
+        self.ensure_camera_published();
     }
 
     async fn event_loop(&self, mut rx: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>, generation: u64) {
@@ -567,9 +610,15 @@ impl CallEngine {
                 if w == 0 || h == 0 {
                     continue;
                 }
-                let mut rgba = vec![0u8; (w * h * 4) as usize];
+                let size = me.inner.shown.lock().get(&id).and_then(|(space, fill)| shown_size((w, h), *space, *fill));
+                let (tw, th) = size.unwrap_or((w, h));
+                let mut rgba = vec![0u8; (tw * th * 4) as usize];
                 // libyuv's "ABGR" is R,G,B,A in memory: exactly RGBA bytes.
-                frame.buffer.to_argb(VideoFormatType::ABGR, &mut rgba, w * 4, w as i32, h as i32);
+                match size {
+                    Some(_) => frame.buffer.to_i420().scale(tw as i32, th as i32).to_argb(VideoFormatType::ABGR, &mut rgba, tw * 4, tw as i32, th as i32),
+                    None => frame.buffer.to_argb(VideoFormatType::ABGR, &mut rgba, w * 4, w as i32, h as i32),
+                }
+                let (w, h) = (tw, th);
                 me.inner.pictures.lock().insert(id.clone(), Picture::new(w, h, rgba));
             }
         });
@@ -761,9 +810,9 @@ impl CallEngine {
     }
 
     async fn publish_camera(&self) {
-        let (room, size) = {
+        let (room, size, single) = {
             let s = self.inner.state.lock();
-            (s.room.clone(), s.cam_size)
+            (s.room.clone(), s.cam_size, s.cam_single)
         };
         let Some(room) = room else {
             self.inner.state.lock().cam_publishing = false;
@@ -772,7 +821,7 @@ impl CallEngine {
         self.unpublish_camera(&room).await;
         let source = NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false);
         let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
-        let options = camera_options(size.0, size.1, size.2);
+        let options = camera_options(size.0, size.1, size.2, single);
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
         let kept = {
             let mut s = self.inner.state.lock();
@@ -1227,9 +1276,24 @@ fn picture_key(identity: &str, source: TrackSource) -> String {
     }
 }
 
+/// The size to make a picture in for the space it is shown in; `None` when it stays as it is.
+fn shown_size((w, h): (u32, u32), space: (u32, u32), fill: bool) -> Option<(u32, u32)> {
+    // past this the rest is left to the window, so that a huge screen doesn't cost more than it shows
+    const MOST: f64 = 1920.0 * 1200.0;
+    if w == 0 || h == 0 || space.0 == 0 || space.1 == 0 {
+        return None;
+    }
+    let (w, h) = (w as f64, h as f64);
+    let (x, y) = (space.0 as f64 / w, space.1 as f64 / h);
+    let by = if fill { x.max(y) } else { x.min(y) }.min((MOST / (w * h)).sqrt());
+    let size = (((w * by).round() as u32).max(2), ((h * by).round() as u32).max(2));
+    (size != (w as u32, h as u32)).then_some(size)
+}
+
 /// How the camera is sent. LiveKit's own settings send no more than 30 pictures a second, and only 15
 /// or 20 in the small versions a receiver with less room gets. Here every version has the camera's rate.
-fn camera_options(width: u32, height: u32, rate: u32) -> TrackPublishOptions {
+/// `single`: only the full version, which then adapts to a slow line (see uplink.rs).
+fn camera_options(width: u32, height: u32, rate: u32, single: bool) -> TrackPublishOptions {
     // a cap at exactly the camera's rate would drop pictures that come a little early
     let cap = rate as f64 * 1.25;
     // twice the pictures need less than twice the data: they differ less
@@ -1243,7 +1307,7 @@ fn camera_options(width: u32, height: u32, rate: u32) -> TrackPublishOptions {
     TrackPublishOptions {
         source: TrackSource::Camera,
         video_codec: VideoCodec::VP8,
-        simulcast: true,
+        simulcast: !single,
         video_encoding: Some(full.encoding),
         simulcast_layers: Some(small),
         ..Default::default()
@@ -1294,50 +1358,26 @@ mod tests {
     }
 
     #[test]
+    fn pictures_are_made_in_the_size_they_are_shown_in() {
+        // filling a square: the sides are cut off later
+        assert_eq!(shown_size((640, 360), (720, 720), true), Some((1280, 720)));
+        assert_eq!(shown_size((640, 360), (720, 720), false), Some((720, 405)));
+        assert_eq!(shown_size((1280, 720), (180, 112), true), Some((199, 112)));
+        assert_eq!(shown_size((640, 360), (640, 360), true), None);
+        assert_eq!(shown_size((640, 360), (0, 0), true), None);
+        let (w, h) = shown_size((640, 360), (3840, 2160), true).unwrap();
+        assert!(w * h <= 1920 * 1201);
+    }
+
+    #[test]
     fn every_version_has_the_cameras_rate() {
         for (rate, most) in [(30, 3_000_000), (60, 4_242_640)] {
-            let o = camera_options(1280, 720, rate);
+            let o = camera_options(1280, 720, rate, false);
             assert_eq!(o.video_encoding.as_ref().unwrap().max_bitrate, most);
             let encodings = livekit::options::compute_video_encodings(1280, 720, &o);
             assert_eq!(encodings.len(), 3);
             assert!(encodings.iter().all(|e| e.max_framerate.unwrap() > rate as f64), "{encodings:?}");
         }
-    }
-
-    #[test]
-    fn a_quiet_call_is_not_a_lost_one() {
-        let t = Instant::now();
-        let at = |s: u64| t + Duration::from_secs(s);
-        let mut l = Line::new(t);
-        // the network's check-ups arrive every 3 s, nobody speaks
-        for s in 1..60 {
-            assert_eq!(l.look(Some(s / 3), true, at(s)), (false, false), "second {s}");
-        }
-    }
-
-    #[test]
-    fn a_dead_line_is_noticed_and_joined_again() {
-        let t = Instant::now();
-        let at = |s: u64| t + Duration::from_secs(s);
-        let mut l = Line::new(t);
-        assert_eq!(l.look(Some(100), true, at(1)), (false, false));
-        assert_eq!(l.look(Some(100), true, at(7)), (false, false));
-        assert_eq!(l.look(Some(100), true, at(8)), (true, false));
-        assert_eq!(l.look(Some(100), true, at(22)), (true, false));
-        assert_eq!(l.look(Some(100), true, at(23)), (true, true));
-        // back before that: nothing to do
-        let mut l = Line::new(t);
-        l.look(Some(100), true, at(1));
-        assert!(l.look(Some(100), true, at(9)).0);
-        assert_eq!(l.look(Some(101), true, at(10)), (false, false));
-    }
-
-    #[test]
-    fn a_repair_that_never_ends_is_given_up() {
-        let t = Instant::now();
-        let mut l = Line::new(t);
-        assert_eq!(l.look(None, false, t), (true, false));
-        assert_eq!(l.look(None, false, t + Duration::from_secs(15)), (true, true));
     }
 
     #[tokio::test]
@@ -1385,5 +1425,68 @@ mod tests {
         println!("sent {rate}, got {:.1} a second at {size:?}", n as f64 / 10.0);
         a.leave().await;
         b.leave().await;
+    }
+
+    /// One side of a call, to be watched on a slow or changing network: LK_URL, TOKEN and SECS in the environment, a
+    /// `livekit-server --dev` running, and the test program started once per side (in a network namespace of its own,
+    /// to slow it down or move it). WIDE can name a file with a 1400x720 picture (RGBA) to send.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a LiveKit server"]
+    async fn one_side() {
+        struct Print;
+        impl log::Log for Print {
+            fn enabled(&self, _: &log::Metadata) -> bool {
+                true
+            }
+            fn log(&self, r: &log::Record) {
+                if r.target().starts_with("hearth_call") {
+                    println!("   # {}", r.args());
+                }
+            }
+            fn flush(&self) {}
+        }
+        let _ = log::set_logger(&Print);
+        log::set_max_level(log::LevelFilter::Info);
+        let secs: u64 = std::env::var("SECS").unwrap().parse().unwrap();
+        let call = CallEngine::new();
+        let mut events = call.subscribe();
+        call.join(&std::env::var("LK_URL").unwrap(), &std::env::var("TOKEN").unwrap(), true, false, None).await.unwrap();
+        call.inner.state.lock().cam_on = true;
+        let feeder = call.clone();
+        std::thread::spawn(move || {
+            let wide: Vec<u8> = std::env::var("WIDE").ok().and_then(|f| std::fs::read(f).ok()).unwrap_or_else(|| {
+                (0..1400u32 * 720).flat_map(|i| { let (x, y) = (i % 1400, i / 1400); [(x ^ y) as u8, (x / 3) as u8, (y / 3 + x / 7) as u8, 255] }).collect()
+            });
+            let start = Instant::now();
+            for n in 0..30 * secs {
+                let shift = (60.0 + 59.0 * (n as f64 / 15.0).sin()) as usize;
+                let rgba: Vec<u8> = (0..720).flat_map(|y| { let at = (y * 1400 + shift) * 4; &wide[at..at + 1280 * 4] }).copied().collect();
+                feeder.on_camera_picture(Picture::new(1280, 720, rgba), 30);
+                std::thread::sleep((start + Duration::from_secs_f64((n + 1) as f64 / 30.0)).saturating_duration_since(Instant::now()));
+            }
+        });
+        let start = Instant::now();
+        let (mut last, mut n) = (0, 0);
+        for s in 0..secs {
+            let mut size = None;
+            while start.elapsed() < Duration::from_secs(s + 1) {
+                for (k, p) in call.inner.pictures.lock().iter().filter(|(k, _)| *k != LOCAL) {
+                    let _ = k;
+                    size = Some((p.width, p.height));
+                    if p.serial != last {
+                        (last, n) = (p.serial, n + 1);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            while let Ok(e) = events.try_recv() {
+                if matches!(e, CallEvent::Connection(_) | CallEvent::RejoinNeeded(_) | CallEvent::Failed(_)) {
+                    println!("   # {e:?}");
+                }
+            }
+            println!("{s:3}s got {n:2} pictures {size:?}");
+            n = 0;
+        }
+        call.leave().await;
     }
 }
