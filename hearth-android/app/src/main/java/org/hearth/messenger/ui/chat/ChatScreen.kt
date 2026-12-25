@@ -992,10 +992,10 @@ internal suspend fun openFile(context: Context, a: Attachment, roomId: String, f
     val relay = Transfers.start(a.id)
     try {
         runCatching {
-            val bytes = clearBytes(app, a, roomId, relay::report) ?: error("This phone doesn't have the key for that file yet.")
             val dir = File(context.cacheDir, "shared").also { it.mkdirs() }
             val file = File(dir, a.filename.ifBlank { a.id }.replace('/', '_'))
-            file.writeBytes(bytes)
+            if (a.encrypted == 0) app.api.downloadAttachmentTo(a.id, file, relay::report)
+            else file.writeBytes(clearBytes(app, a, roomId, relay::report) ?: error("This phone doesn't have the key for that file yet."))
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
             val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, realMime(app, a).ifBlank { "*/*" })
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

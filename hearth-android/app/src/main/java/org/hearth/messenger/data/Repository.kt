@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -363,8 +365,35 @@ class Repository(
             null
         } else null
         if (prepared == null && clip != null) throw ApiException(0, "The video could not be trimmed on this phone, so it was not sent.")
-        if (prepared != null) { sendBytes(roomId, prepared.bytes, prepared.name, prepared.mime, caption, onProgress); return }
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw ApiException(0, "Could not read that file.")
+        if (prepared != null) {
+            try { sendSource(roomId, PieceSource(prepared.file), prepared.name, prepared.mime, caption, onProgress) } finally { prepared.file.delete() }
+            return
+        }
+        val length = withContext(Dispatchers.IO) { runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L }
+        val open = { resolver.openInputStream(uri) ?: throw java.io.IOException("no stream") }
+        if (length > 0) { sendSource(roomId, PieceSource(length, open), name, mime, caption, onProgress); return }
+        // An app that hands over a stream without its length: through a file of our own, so nothing big has to fit in memory.
+        val copy = java.io.File(context.cacheDir, "send-" + System.nanoTime() + ".tmp")
+        try {
+            withContext(Dispatchers.IO) {
+                try { open().use { from -> copy.outputStream().use { from.copyTo(it) } } } catch (e: java.io.IOException) { throw ApiException(0, "Could not read that file.") }
+            }
+            sendSource(roomId, PieceSource(copy), name, mime, caption, onProgress)
+        } finally {
+            copy.delete()
+        }
+    }
+
+    private suspend fun sendSource(roomId: String, source: PieceSource, name: String, mime: String, caption: String, onProgress: ((Long, Long) -> Unit)?) = source.use {
+        val encrypted = room(roomId)?.encrypted == true
+        if (encrypted && source.size > SEALED_MAX) throw ApiException(0, "Files in an encrypted chat can be up to 200 MB.")
+        if (!encrypted && source.size > PIECES_FROM) {
+            api.uploadPieces(roomId, source, name, mime, caption, null, onProgress)?.let { applyMessage(it, mine = true); return@use }
+            if (source.size > SEALED_MAX) throw ApiException(0, "This server takes files up to 200 MB.")
+        }
+        val bytes = withContext(Dispatchers.IO) {
+            try { source.piece(0, source.size.toInt()) } catch (e: java.io.IOException) { throw ApiException(0, "Could not read that file.") }
+        }
         sendBytes(roomId, bytes, name, mime, caption, onProgress)
     }
 

@@ -255,6 +255,7 @@ pub fn thumb(app: &App, room: &str, m: &MediaItem) -> Thumb {
         let _slot = SLOTS.get_or_init(|| Arc::new(Semaphore::new(4))).clone().acquire_owned().await;
         let got = match kind(&a) {
             Kind::Video => video_thumb(&s, &room, &a).await,
+            _ if a.size > crate::convo::PICTURE_MAX => None,
             _ => match s.download_attachment(&room, &a).await {
                 Ok(Some(b)) => tokio::task::spawn_blocking(move || crate::viewer::decode_photo(&b, SIDE * 2).map(|p| (square(&p), 0.0))).await.ok().flatten(),
                 _ => None,

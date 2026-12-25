@@ -729,6 +729,10 @@ impl HistoryArchive {
         for (done, (a, room_id)) in media.iter().enumerate() {
             progress(&format!("Saving pictures and files ({} of {total})…", done + 1));
             let id = a.id.clone().unwrap_or_default();
+            if a.size > Self::MEDIA_LIMIT as i64 {
+                skipped.push(format!("{id}: larger than {} MB", Self::MEDIA_LIMIT / 1024 / 1024));
+                continue;
+            }
             let bytes = self.session.download_attachment(room_id, a).await.ok().flatten();
             let Some(bytes) = bytes else {
                 skipped.push(format!("{id}: could not be downloaded"));

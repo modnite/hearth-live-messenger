@@ -629,12 +629,29 @@ impl Session {
 
     /// Sends a file. In an encrypted chat the bytes are sealed first, so the server only stores ciphertext.
     pub async fn send_file(&self, room_id: &str, content: impl Into<UploadSource>, file_name: &str, mime: &str, caption: Option<&str>) -> Result<Message> {
+        self.send_file_with(room_id, content, file_name, mime, caption, &|_, _| {}).await
+    }
+
+    /// The same, telling `progress` how far a big file has come.
+    pub async fn send_file_with(
+        &self,
+        room_id: &str,
+        content: impl Into<UploadSource>,
+        file_name: &str,
+        mime: &str,
+        caption: Option<&str>,
+        progress: crate::uploads::Progress<'_>,
+    ) -> Result<Message> {
         let room = self.find_room(room_id);
         let mut message = if !room.map(|r| r.encrypted).unwrap_or(false) {
-            self.inner.api.upload_attachment(room_id, content, file_name, mime, caption, false, None).await?
+            self.inner.api.upload_attachment(room_id, content, file_name, mime, caption, false, None, progress).await?
         } else {
             let e = self.e2ee().filter(|e| e.ready()).ok_or_else(Self::not_ready)?;
-            let data = content.into().read_all().await?;
+            let content = content.into();
+            if content.size().await? > crate::uploads::SEALED_MAX {
+                return Err(Error::InvalidOperation("files in an encrypted chat can be up to 200 MB".into()));
+            }
+            let data = content.read_all().await?;
             let (sealed, envelope) = e.seal_file(room_id, &data, Some(mime).filter(|m| !m.is_empty()))?;
             // A caption in an encrypted chat is sealed like any message text.
             let caption = match caption {
@@ -643,7 +660,7 @@ impl Session {
             };
             self.inner
                 .api
-                .upload_attachment(room_id, sealed, file_name, "application/octet-stream", caption.as_deref(), true, Some(&envelope))
+                .upload_attachment(room_id, sealed, file_name, "application/octet-stream", caption.as_deref(), true, Some(&envelope), progress)
                 .await?
         };
         self.unseal(&mut message);

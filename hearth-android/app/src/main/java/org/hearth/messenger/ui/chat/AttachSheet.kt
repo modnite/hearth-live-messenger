@@ -89,7 +89,7 @@ internal fun AttachSheet(
                     if (!hd) Button(onClick = {}) { Text("Standard", fontSize = 13.sp) } else OutlinedButton(onClick = { prefs.setSendHd(false) }) { Text("Standard", fontSize = 13.sp) }
                     Text("Default follows Settings, Chats and calls", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 }
-                Text("One file per message, up to 200 MB. Add a caption and choose per file on the preview after you pick.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("One file per message, up to 2 GB. Add a caption and choose per file on the preview after you pick.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(8.dp))
         }
