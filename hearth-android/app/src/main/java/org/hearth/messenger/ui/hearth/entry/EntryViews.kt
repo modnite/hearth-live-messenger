@@ -33,7 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -182,11 +182,11 @@ fun SignInView(
     }
 }
 
-/** The Hearth app mark: the launcher's speech bubble and flame on a sky-blue tile. */
+/** The Hearth app mark: the launcher's butterfly on a white tile. */
 @Composable
 fun AppMark(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF7CC4EC), Color(0xFF2F9AD0)))), contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
+    Box(modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize().scale(1.4f))
     }
 }
 

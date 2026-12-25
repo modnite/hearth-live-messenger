@@ -1,8 +1,15 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- The themed (single colour) launcher icon: the arch with the flame cut out, on its hearthstone. -->
-    <group android:scaleX="2.6" android:scaleY="2.6" android:translateX="22.8" android:translateY="20.6">
-        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M5,19 V11.5 A7,7 0 0 1 19,11.5 V19 Z M12,10.3 C12,10.3 9.3,12.8 9.3,15.1 C9.3,16.6 10.5,17.7 12,17.7 C13.5,17.7 14.7,16.6 14.7,15.1 C14.7,13.9 14.1,13 13.4,12.3 C13.4,13.3 12.9,13.8 12.4,13.8 C12.7,12.7 12.4,11.4 12,10.3 Z" />
-        <path android:fillColor="#FFFFFFFF" android:pathData="M4,20.2 H20 A1,1 0 0 1 21,21.2 A1,1 0 0 1 20,22.2 H4 A1,1 0 0 1 3,21.2 A1,1 0 0 1 4,20.2 Z" />
+    <!-- The themed (single colour) launcher icon. Made by tools/app-icon/make.mjs; change it there. -->
+    <group android:translateX="48" android:translateY="57" android:rotation="20" android:scaleX="0.288" android:scaleY="0.288">
+        <group android:scaleX="-0.86" android:scaleY="0.94">
+            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z M35.4,-46 A7.6,7.6 0 1 1 50.6,-46 A7.6,7.6 0 1 1 35.4,-46Z M56,-52 A7,7 0 1 1 70,-52 A7,7 0 1 1 56,-52Z M74.7,-43 A6.3,6.3 0 1 1 87.3,-43 A6.3,6.3 0 1 1 74.7,-43Z" />
+            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z" />
+        </group>
+        <group>
+            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z" />
+            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z" />
+        </group>
+        <path android:fillColor="#FFFFFFFF" android:pathData="M0,-40 C9,-40 11,-24 10.4,-8 C9.6,14 5,60 0,60 C-5,60 -9.6,14 -10.4,-8 C-11,-24 -9,-40 0,-40Z M-12,-45 A12,12 0 1 1 12,-45 A12,12 0 1 1 -12,-45Z" />
     </group>
 </vector>

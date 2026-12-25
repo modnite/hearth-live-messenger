@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -140,9 +141,9 @@ fun LoginScreen() {
                     Modifier.size(104.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(Color.White)
                         .border(4.dp, Color(0xFF3FB53F), androidx.compose.foundation.shape.RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
-                ) { Icon(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.ic_stat_hearth), null, tint = Color(0xFF2F93C4), modifier = Modifier.size(64.dp)) }
+                ) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(132.dp)) }
                 else {
-                // The speech bubble with its flame, on its own in the accent colour.
+                // The butterfly, on its own in the accent colour.
                 Icon(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.ic_stat_hearth), null, tint = if (hybrid) Color.White else MaterialTheme.colorScheme.primary, modifier = Modifier.size(96.dp))
                 }
                 Spacer(Modifier.height(20.dp))
