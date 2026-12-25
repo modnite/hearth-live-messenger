@@ -11,6 +11,8 @@ use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::prelude::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 
+use crate::model::Picture;
+
 /// Android's three: (label, frames a second, bits a second).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareQuality {
@@ -232,6 +234,12 @@ fn shrink(data: &[u8], stride: usize, w: usize, h: usize) -> Option<Thumb> {
 const MAX_W: u32 = 1920;
 const MAX_H: u32 = 1080;
 
+/// The sharer's own view: the window is drawn without the graphics card, so it gets fewer and
+/// smaller pictures than the others do.
+const PREVIEW_W: u32 = 1280;
+const PREVIEW_H: u32 = 720;
+const PREVIEW_EVERY: Duration = Duration::from_millis(66);
+
 pub struct ScreenShare {
     stop: Arc<AtomicBool>,
 }
@@ -239,19 +247,21 @@ pub struct ScreenShare {
 impl ScreenShare {
     /// Starts capturing on its own thread. `ended` runs once if the capture cannot start or the
     /// person stops it outside the app (the portal's or the system's own Stop). `showing` runs
-    /// once the first picture is there (on Wayland: after the person picked a screen).
+    /// once the first picture is there (on Wayland: after the person picked a screen). `preview`
+    /// gets what the others see, smaller and less often, for the sharer's own call window.
     pub fn start(
         source: NativeVideoSource,
         quality: ShareQuality,
         pick: Option<SharePick>,
         showing: impl FnOnce() + Send + 'static,
+        preview: impl FnMut(Picture, &AtomicBool) + Send + 'static,
         ended: impl FnOnce(Option<String>) + Send + 'static,
     ) -> ScreenShare {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         std::thread::Builder::new()
             .name("screen-share".into())
-            .spawn(move || run(source, quality, pick, flag, showing, ended))
+            .spawn(move || run(source, quality, pick, flag, showing, preview, ended))
             .expect("screen share thread");
         ScreenShare { stop }
     }
@@ -267,7 +277,7 @@ impl Drop for ScreenShare {
     }
 }
 
-fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePick>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, ended: impl FnOnce(Option<String>)) {
+fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePick>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, mut preview: impl FnMut(Picture, &AtomicBool) + Send + 'static, ended: impl FnOnce(Option<String>)) {
     #[cfg(target_os = "linux")]
     if let Err(why) = linux::ready() {
         log::warn!("screen share: {why}");
@@ -281,7 +291,10 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
     let kind = if portal { DesktopCaptureSourceType::Generic } else { source_type(picked.map_or(ShareKind::Screen, |p| p.kind)) };
     #[cfg(not(target_os = "linux"))]
     let kind = source_type(picked.map_or(ShareKind::Screen, |p| p.kind));
-    let sender = Arc::new(parking_lot::Mutex::new(Sender::new(source, showing)));
+    let sender = Arc::new(parking_lot::Mutex::new(Sender::new(source, showing, {
+        let stop = stop.clone();
+        move |p| preview(p, &stop)
+    })));
     let period = Duration::from_micros(1_000_000 / quality.fps() as u64);
     #[cfg(windows)]
     if let Some(p) = picked.filter(|p| p.kind == ShareKind::Window) {
@@ -349,18 +362,20 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
 }
 
 /// Turns captured pictures into the call's video.
-struct Sender<F: FnOnce()> {
+struct Sender<F: FnOnce(), P: FnMut(Picture)> {
     source: NativeVideoSource,
     showing: Option<F>,
     started: Instant,
     /// The last picture, sent dimmed while the window is minimised.
     last: Option<VideoFrame<I420Buffer>>,
     paused: Option<Instant>,
+    preview: P,
+    previewed: Option<Instant>,
 }
 
-impl<F: FnOnce()> Sender<F> {
-    fn new(source: NativeVideoSource, showing: F) -> Self {
-        Sender { source, showing: Some(showing), started: Instant::now(), last: None, paused: None }
+impl<F: FnOnce(), P: FnMut(Picture)> Sender<F, P> {
+    fn new(source: NativeVideoSource, showing: F, preview: P) -> Self {
+        Sender { source, showing: Some(showing), started: Instant::now(), last: None, paused: None, preview, previewed: None }
     }
 
     /// `data` is B,G,R,A.
@@ -388,8 +403,13 @@ impl<F: FnOnce()> Sender<F> {
             buffer
         };
         self.paused = None;
-        let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: self.time(), frame_metadata: None, buffer };
+        let mut frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: self.time(), frame_metadata: None, buffer };
         self.source.capture_frame(&frame);
+        // a little early is fine, or a 15 a second share would lose every other picture
+        if self.previewed.is_none_or(|at| at.elapsed() >= PREVIEW_EVERY * 3 / 4) {
+            self.previewed = Some(Instant::now());
+            (self.preview)(small(&mut frame.buffer));
+        }
         self.last = Some(frame);
     }
 
@@ -408,11 +428,32 @@ impl<F: FnOnce()> Sender<F> {
         self.paused = Some(Instant::now());
         frame.timestamp_us = time;
         self.source.capture_frame(frame);
+        (self.preview)(small(&mut frame.buffer));
     }
 
     fn time(&self) -> i64 {
         self.started.elapsed().as_micros() as i64 + 1
     }
+}
+
+/// The sharer's own copy of a picture that is sent.
+fn small(buffer: &mut I420Buffer) -> Picture {
+    let (w, h) = (buffer.width(), buffer.height());
+    let scale = (PREVIEW_W as f64 / w as f64).min(PREVIEW_H as f64 / h as f64);
+    if scale < 1.0 {
+        let to = |n: u32| (((n as f64 * scale) as i32) & !1).max(2);
+        return rgba(&buffer.scale(to(w), to(h)));
+    }
+    rgba(buffer)
+}
+
+fn rgba(buffer: &I420Buffer) -> Picture {
+    let (w, h) = (buffer.width(), buffer.height());
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    let ((sy, su, sv), (y, u, v)) = (buffer.strides(), buffer.data());
+    // libyuv's "ABGR" is R,G,B,A in memory
+    yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut out, w * 4, w as i32, h as i32);
+    Picture::new(w, h, out)
 }
 
 /// Darkens a picture and draws two white bars on a dark disc in its middle.
@@ -455,7 +496,7 @@ enum Grabbed {
 /// Shares a window without the yellow border. Gives up on windows that stay black and on ones
 /// that take too long to draw.
 #[cfg(windows)]
-fn grab_window<F: FnOnce()>(id: u64, period: Duration, stop: &AtomicBool, sender: &parking_lot::Mutex<Sender<F>>) -> Grabbed {
+fn grab_window<F: FnOnce(), P: FnMut(Picture)>(id: u64, period: Duration, stop: &AtomicBool, sender: &parking_lot::Mutex<Sender<F, P>>) -> Grabbed {
     let mut grabber = crate::win::Grabber::new(id);
     let begun = Instant::now();
     let mut good = false;

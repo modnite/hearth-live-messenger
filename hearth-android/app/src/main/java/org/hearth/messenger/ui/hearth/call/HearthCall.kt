@@ -256,18 +256,20 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
     }
     val notice = notices.firstOrNull()
 
-    // Someone sharing a screen: it gets its own tile, shown large unless a tile was picked.
-    val sharers = others.filter { it.screen != null }
+    // Someone sharing a screen: it gets its own tile, shown large unless a tile was picked. My own share has a tile too, but it only gets
+    // large when it is tapped: with the whole phone shared, it mostly shows this call again.
+    val theirs = others.filter { it.screen != null }
+    val sharers = theirs + state.people.filter { it.isLocal && it.screen != null }
     val group = others.size >= 2
     val focus = rememberFocus(others, needCamera = false)
     val featured = pinned?.takeIf { id -> id == me?.identity || state.people.any { it.identity == id } || sharers.any { SCREEN + it.identity == id } }
-        ?: sharers.firstOrNull()?.let { SCREEN + it.identity }
+        ?: theirs.firstOrNull()?.let { SCREEN + it.identity }
         ?: focus?.identity ?: me?.identity
     // In a group the pictures are fitted or filled together; in a one-to-one call the large picture says what the button does.
-    if (group || sharers.isNotEmpty()) SideEffect { controller.shownFit.value = controller.gridFit() }
+    if (group || theirs.isNotEmpty()) SideEffect { controller.shownFit.value = controller.gridFit() }
 
     val people = buildList {
-        for (s in sharers) add(CallParticipant(SCREEN + s.identity, "${s.name}'s screen"))
+        for (s in sharers) add(CallParticipant(SCREEN + s.identity, if (s.isLocal) "Your screen" else "${s.name}'s screen"))
         for (p in state.people) {
             val micOn = if (p.isLocal) state.micOn else p.micOn
             add(
@@ -322,7 +324,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             } else {
                 val person = state.people.firstOrNull { it.identity == tile.id }
                 if (person != null) {
-                    PersonVideo(controller, person, tile.picture, big = big && !group && sharers.isEmpty())
+                    PersonVideo(controller, person, tile.picture, big = big && !group && theirs.isEmpty())
                     // Flipping the camera lives on your own picture, so the button row stays uncrowded.
                     if (person.isLocal && person.camOn && state.lenses.size > 1) Box(
                         Modifier.align(Alignment.TopEnd).padding(6.dp).size(if (big) 40.dp else 32.dp).clip(CircleShape)
@@ -381,9 +383,11 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
 @Composable
 private fun ScreenVideo(controller: CallController, sharer: CallPerson) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        val wide = maxWidth.value / maxHeight.value < sharer.screenRatio
-        val shape = if (wide) Modifier.fillMaxWidth().aspectRatio(sharer.screenRatio) else Modifier.fillMaxHeight().aspectRatio(sharer.screenRatio)
-        key(sharer.screen) { VideoView(controller.room, sharer.screen, shape, fill = false) }
+        // The announced size is what was asked for; an upright phone's pictures have another shape.
+        var ratio by remember(sharer.screen) { mutableStateOf(sharer.screenRatio) }
+        val wide = maxWidth.value / maxHeight.value < ratio
+        val shape = if (wide) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxHeight().aspectRatio(ratio)
+        key(sharer.screen) { VideoView(controller.room, sharer.screen, shape, fill = false, onRatio = { if (it > 0f) ratio = it }) }
     }
 }
 
