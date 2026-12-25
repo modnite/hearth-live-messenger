@@ -2,7 +2,10 @@
 
 One entry per release. All dates are 2026.
 
-## Unreleased
+## 1.25.0 (25 Dec)
+- Voice notes can be turned off in Settings. It counts for your account, on every device: the button stays Send, and nobody can send you one.
+- While you share your screen, the share button lets you pick something else without ending the share.
+- Doodles, HD and the other settings stay as you left them when a backup is restored.
 - Drag files from another app onto a chat to send them (DeX, split screen, tablets). They open in the send screen first, and more can be dropped there.
 - New app icon: a butterfly with four coloured wings, on the launcher, in the status bar and when you sign in.
 - Calls have a Layout choice in the call settings, like on the computer: Grid shows everyone the same size, Focus one person large. It is remembered.
@@ -13,6 +16,11 @@ One entry per release. All dates are 2026.
 - On a slow connection your camera sends one clearer picture, where before it dropped to a small, blocky one.
 - Sharing your screen on a slow connection stays smooth: while a video or a game is on it the picture gets smaller, where before only a few pictures a second got through.
 - Fixed: a call could reconnect for no reason when the other person was muted.
+
+## 1.24.0 (25 Dec)
+- Send files up to 2 GB, in pieces.
+- Sound files get their own player instead of showing up as voice notes.
+- You can see your own screen share in a "Your screen" tile during a call.
 
 ## 1.23.0 (25 Dec)
 - Nudge as often and as fast as you like: no more 3 second wait, and every one counts. A flood of them no longer slows the app down.
