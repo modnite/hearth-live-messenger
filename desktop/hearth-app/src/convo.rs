@@ -1980,7 +1980,6 @@ pub fn find_links(text: &str) -> Vec<(usize, usize)> {
 /// Pasting text copied from a page or a document keeps its formatting, and a copied picture opens in the send window; false leaves the
 /// paste to the text field.
 pub fn wire_paste(win: &ConversationWindow, room: &str) {
-    #[cfg(target_os = "linux")]
     crate::files::takes_drops(win, room);
     let (w, id) = (win.as_weak(), room.to_string());
     win.on_paste_picture(move || {

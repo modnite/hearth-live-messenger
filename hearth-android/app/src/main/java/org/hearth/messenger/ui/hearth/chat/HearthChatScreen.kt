@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContent
+import org.hearth.messenger.ui.send.takesDroppedFiles
 import org.hearth.messenger.ui.back
 import org.hearth.messenger.ui.send.sendOutgoing
 import org.hearth.messenger.ui.hearth.sky
@@ -565,7 +566,8 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val wallModifier = Modifier.drawBehind { hearthWallpaper(wallChoice, wallDoodles, wallPhoto, wallDim, wallInk) }
 
     // Keyboard (DeX, desktop windows): Ctrl+F searches this chat, Esc leaves the search.
-    BoxWithConstraints(Modifier.fillMaxSize().background(H.Wall).onPreviewKeyEvent { e ->
+    val dropped = Modifier.takesDroppedFiles { outgoing = it }
+    BoxWithConstraints(Modifier.fillMaxSize().then(dropped).background(H.Wall).onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) false
         else if (e.isCtrlPressed && e.key == Key.F) { searching = true; true }
         else if (e.key == Key.Escape && searching) { searching = false; searchQuery = ""; true }
