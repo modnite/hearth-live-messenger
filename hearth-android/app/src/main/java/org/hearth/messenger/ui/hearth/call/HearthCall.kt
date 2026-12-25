@@ -236,6 +236,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
     var shareQuality by remember { mutableStateOf(controller.shareQuality) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var pinned by remember { mutableStateOf<String?>(null) }
+    val gridChosen by controller.gridLayout.collectAsState()
     val shareLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data
         if (r.resultCode == Activity.RESULT_OK && data != null) controller.startScreen(data)
@@ -265,6 +266,9 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
     val featured = pinned?.takeIf { id -> id == me?.identity || state.people.any { it.identity == id } || sharers.any { SCREEN + it.identity == id } }
         ?: theirs.firstOrNull()?.let { SCREEN + it.identity }
         ?: focus?.identity ?: me?.identity
+    // A new share takes the large place again, also after the last one was left for the grid.
+    var shareLeft by remember(theirs.firstOrNull()?.identity) { mutableStateOf(false) }
+    val grid = showsGrid(gridChosen, pinned = pinned != null && featured == pinned, sharing = theirs.isNotEmpty(), shareLeft = shareLeft)
     // In a group the pictures are fitted or filled together; in a one-to-one call the large picture says what the button does.
     if (group || theirs.isNotEmpty()) SideEffect { controller.shownFit.value = controller.gridFit() }
 
@@ -276,7 +280,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
                 CallParticipant(
                     id = p.identity, name = if (p.isLocal) "You" else p.name,
                     speaking = p.speaking && micOn, muted = !micOn, cameraOff = !p.camOn, isLocal = p.isLocal,
-                    picture = pictureOf(users[p.userId], server, p.name), mutedForMe = p.mutedByMe,
+                    picture = pictureOf(users[p.userId], server, p.name), mutedForMe = p.mutedByMe, canMuteForMe = !p.isLocal,
                 ),
             )
         }
@@ -300,6 +304,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
                 else -> null
             },
             featuredId = featured,
+            grid = grid,
         ),
         onBack = onMinimize,
         onDismissNotice = {
@@ -317,7 +322,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
         onSettings = { settings = true },
         onLeave = { controller.hangup(); onMinimize() },
         video = { tile ->
-            val big = tile.id == featured
+            val big = !grid && tile.id == featured
             if (tile.id.startsWith(SCREEN)) {
                 val sharer = sharers.firstOrNull { SCREEN + it.identity == tile.id }
                 if (sharer != null) ScreenVideo(controller, sharer)
@@ -334,7 +339,11 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
                 }
             }
         },
-        onTileClick = { t -> pinned = if (featured == t.id) null else t.id },
+        onTileClick = { t ->
+            if (grid || featured != t.id) pinned = t.id
+            else { pinned = null; shareLeft = true } // with Grid chosen, back to it
+        },
+        onMuteForMe = { t -> controller.toggleMuteFor(t.id) },
         onTileLongClick = { t -> menuFor = t.id },
     )
 
@@ -349,7 +358,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             CallSettingsState(
                 sharingScreen = state.screenOn, qualities = qualities.map { "${it.label} \u00B7 ${it.note}" }, quality = shareQuality.ordinal, qualityLabel = shareQuality.label,
                 lenses = state.lenses.map { CameraLens(it.id, lensWord(it), it.front) }, lensId = state.lens?.id,
-                background = background, colour = colour, mirror = mirrorSelf, fitVideo = shownFit, extraEcho = echo,
+                background = background, colour = colour, mirror = mirrorSelf, fitVideo = shownFit, extraEcho = echo, grid = grid,
             ),
             onShareScreen = {
                 settings = false
@@ -363,14 +372,15 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             onMirror = app.prefs::setMirrorSelfPicture,
             onFit = { controller.setFit(it) },
             onExtraEcho = controller::setExtraEcho,
+            onGrid = { on -> controller.setGrid(on); if (on) { pinned = null; shareLeft = true } },
             onDismiss = { settings = false },
         )
     }
     menuFor?.let { id ->
         val person = state.people.firstOrNull { it.identity == id }
         val items = buildList {
-            if (featured != id) add(MenuItem("Show large") { pinned = id })
-            if (person != null && !person.isLocal) add(MenuItem(if (person.mutedByMe) "Hear ${person.name} again" else "Mute ${person.name} for me") { controller.toggleMuteFor(person.identity) })
+            if (grid || featured != id) add(MenuItem("Show large") { pinned = id })
+            if (person != null && !person.isLocal) add(MenuItem(if (person.mutedByMe) "Unmute for me" else "Mute for me") { controller.toggleMuteFor(person.identity) })
             if (person != null && person.isLocal && state.camOn && state.lenses.size > 1) state.lenses.forEach { l ->
                 add(MenuItem(lensWord(l), checked = state.lens?.id == l.id) { controller.selectLens(l) })
             }

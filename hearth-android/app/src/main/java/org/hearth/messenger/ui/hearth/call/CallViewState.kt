@@ -18,6 +18,8 @@ data class CallParticipant(
     val picture: Picture = Picture(),
     /** Silenced on this phone only (they are not told). */
     val mutedForMe: Boolean = false,
+    /** Someone else's own tile: it has the button that silences them on this phone. Not you, and not a shared screen. */
+    val canMuteForMe: Boolean = false,
 )
 
 /** One camera the phone can use ("Front", "Main", "Wide"). [front] says which way it faces. */
@@ -60,6 +62,8 @@ data class InCallState(
     val status: String? = null,
     /** The tile shown large; null picks whoever speaks. */
     val featuredId: String? = null,
+    /** Everyone the same size instead of one tile large. */
+    val grid: Boolean = false,
 ) {
     val connected: Int get() = participants.size
     val elapsedText: String
@@ -68,6 +72,24 @@ data class InCallState(
             val h = s / 3600; val m = (s / 60) % 60; val sec = s % 60
             return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
         }
+}
+
+/**
+ * Whether the tiles stand in a grid. With Grid chosen, a tile that was tapped ([pinned]) and a screen somebody starts sharing still get the
+ * large place; [shareLeft] says the person went back to the grid while that screen was shared.
+ */
+fun showsGrid(gridChosen: Boolean, pinned: Boolean, sharing: Boolean, shareLeft: Boolean): Boolean = gridChosen && !pinned && (!sharing || shareLeft)
+
+/** How many columns give [n] people the largest pictures in a space of this shape. Phones send upright pictures, so a tile counts by its shorter side. */
+fun gridColumns(n: Int, width: Float, height: Float, gap: Float = 8f): Int {
+    var best = 1
+    var most = 0f
+    for (c in 1..n.coerceAtLeast(1)) {
+        val rows = (n + c - 1) / c
+        val size = minOf((width - gap * (c - 1)) / c, (height - gap * (rows - 1)) / rows)
+        if (size > most + 0.5f) { most = size; best = c }
+    }
+    return best
 }
 
 /** What the Settings button in a call opens. */
@@ -84,6 +106,8 @@ data class CallSettingsState(
     val colour: Int = 0,
     val mirror: Boolean = true,
     val fitVideo: Boolean = false,
+    /** The layout showing now: a shared screen or a picked tile is large also when Grid is the choice. */
+    val grid: Boolean = false,
     val extraEcho: Boolean = false,
 )
 

@@ -3,6 +3,8 @@
 One entry per release. All dates are 2026.
 
 ## Unreleased
+- Calls have a Layout choice in the call settings, like on the computer: Grid shows everyone the same size, Focus one person large. It is remembered.
+- Mute somebody in a call for yourself with the button on their picture. Before, it was only in the menu behind a long press.
 - Photos look better: Standard sends them larger (2048 pixels) and with less compression, and the photo viewer shows them at the size of your screen, then in full when you zoom in.
 - Screenshots stay sharp: with HD on they go as they are instead of being turned into a JPEG.
 
