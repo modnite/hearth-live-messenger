@@ -168,6 +168,7 @@ export component CallWindow inherits Window {
     in-out property <int> quality-index: 1;
     in-out property <string> quality-label: "Everyday";
     callback toggle-screen();
+    callback stop-sharing();
     // the picker for what to share (not on Wayland, where the desktop has its own)
     in-out property <bool> share-open: false;
     in-out property <bool> share-windows: false;        // the Windows tab
@@ -240,6 +241,18 @@ export component CallWindow inherits Window {
             if !root.connected: HearthSpinner { size: 13px; colour: T.call-soft; }
             Text { text: root.state-line; color: T.call-soft; font-size: T.body; }
         }
+    }
+
+    // as on the web and Android
+    if root.sharing: Rectangle {
+        x: root.width - self.width - 16px;
+        y: 18px;
+        width: sst.preferred-width + 32px;
+        height: 34px;
+        border-radius: 17px;
+        background: ssa.has-hover ? #285d7c : #1f4a63;
+        sst := Text { text: "Stop sharing"; color: #cfe8f7; font-size: T.body; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        ssa := TouchArea { mouse-cursor: pointer; clicked => { root.stop-sharing(); } }
     }
 
     if root.notice != "": Rectangle {

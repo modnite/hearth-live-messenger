@@ -161,8 +161,7 @@ impl CallCtl {
         });
         on!(on_toggle_screen, |c, app| {
             let _ = &app;
-            let on = !c.win.get_sharing();
-            if on && !hearth_call::share_picked_by_desktop() {
+            if !hearth_call::share_picked_by_desktop() {
                 if c.win.get_share_open() {
                     c.win.set_share_open(false);
                 } else {
@@ -170,16 +169,24 @@ impl CallCtl {
                 }
                 return;
             }
-            c.win.set_sharing(on);
+            // while sharing, the desktop asks for something else to share instead
+            c.win.set_sharing(true);
             let e = c.engine.clone();
-            tokio::spawn(async move { e.set_screen(on).await });
+            tokio::spawn(async move { e.set_screen(true).await });
+        });
+        on!(on_stop_sharing, |c, app| {
+            let _ = &app;
+            c.win.set_share_open(false);
+            c.win.set_sharing(false);
+            let e = c.engine.clone();
+            tokio::spawn(async move { e.set_screen(false).await });
         });
         on!(on_share, |c, app, window, i| {
             let _ = &app;
             let kind = if window { ShareKind::Window } else { ShareKind::Screen };
             let pick = c.choices.borrow().iter().filter(|p| p.kind == kind).nth(i.max(0) as usize).copied();
             c.win.set_share_open(false);
-            if let (Some(pick), false) = (pick, c.win.get_sharing()) {
+            if let Some(pick) = pick {
                 c.win.set_sharing(true);
                 let e = c.engine.clone();
                 tokio::spawn(async move { e.share(Some(pick)).await });

@@ -436,7 +436,10 @@ class CallController(private val app: HearthApp) {
         get() = ShareQuality.entries.firstOrNull { it.name == viewPrefs.getString("shareQuality", null) } ?: ShareQuality.Everyday
         set(v) { viewPrefs.edit().putString("shareQuality", v.name).apply() }
 
-    /** [permission] is what the system's "start recording or casting" dialog returned. */
+    /**
+     * [permission] is what the system's "start recording or casting" dialog returned. While sharing, the newly picked app or screen takes the
+     * old one's place. The system allows one capture at a time, so the old one ends first and the others see the share go and come back.
+     */
     fun startScreen(permission: android.content.Intent) {
         if (_state.value.phase != Phase.Connected) return
         val q = shareQuality
@@ -450,6 +453,7 @@ class CallController(private val app: HearthApp) {
         sharingStarting = true
         CallService.start(app)
         app.scope.launch {
+            if (_state.value.screenOn) runCatching { room?.localParticipant?.setScreenShareEnabled(false) }
             kotlinx.coroutines.delay(350) // let the service take its new type before the capture begins
             val ok = runCatching { room?.localParticipant?.setScreenShareEnabled(true, io.livekit.android.room.track.screencapture.ScreenCaptureParams(permission)) }.isSuccess
             sharingStarting = false

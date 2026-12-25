@@ -70,11 +70,19 @@ async fn run() {
         }
         Err(_) => engine.set_screen(true).await,
     }
+    // THEN=<window title part> is shared instead half way
+    let mut then = std::env::var("THEN").ok();
+    let half = Instant::now() + Duration::from_secs(secs / 2);
     let own = format!("{}{}", hearth_call::SCREEN, engine_id(&tb));
     let until = Instant::now() + Duration::from_secs(secs);
     let (mut last, mut n) = (None, 0u32);
     while Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(10)).await;
+        if let Some(want) = then.take_if(|_| Instant::now() >= half) {
+            let pick = tokio::task::spawn_blocking(move || choose(&want)).await.unwrap();
+            println!("B: sharing {pick:?} instead");
+            engine.share(pick).await;
+        }
         if let Some(p) = engine.picture(&own) {
             n += (last.as_ref().map(|l: &hearth_call::Picture| l.serial) != Some(p.serial)) as u32;
             last = Some(p);

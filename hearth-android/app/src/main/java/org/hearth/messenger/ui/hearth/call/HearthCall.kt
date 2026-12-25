@@ -353,8 +353,8 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             ),
             onShareScreen = {
                 settings = false
-                if (state.screenOn) controller.stopScreen()
-                else shareLauncher.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
+                // Also while sharing: it asks again, and closing it changes nothing. "Stop sharing" is on the call itself.
+                shareLauncher.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
             },
             onQuality = { controller.shareQuality = qualities[it]; shareQuality = qualities[it] },
             onLens = { id -> state.lenses.firstOrNull { it.id == id }?.let(controller::selectLens) },

@@ -150,6 +150,11 @@ struct State {
     camera_device: Option<String>,
     screen: Option<screen::ScreenShare>,
     screen_track: Option<LocalVideoTrack>,
+    /// Where the shared pictures go. It stays when something else is shared instead, so for the
+    /// others the picture just changes.
+    screen_source: Option<(NativeVideoSource, ShareQuality)>,
+    /// What was picked instead, until its first picture is there.
+    screen_next: Option<screen::ScreenShare>,
     screen_starting: bool,
     share_quality: Option<ShareQuality>,
 }
@@ -974,7 +979,9 @@ impl CallEngine {
             s.cam_size = (0, 0, 0);
             s.mic_track = None;
             s.screen = None;
+            s.screen_next = None;
             s.screen_track = None;
+            s.screen_source = None;
             (s.room.take(), std::mem::take(&mut s.video_readers), s.events_task.take())
         };
         for (_, h) in readers {
@@ -1004,7 +1011,7 @@ impl CallEngine {
     }
 
     /// Starts or stops sharing the screen (the first whole screen; on Wayland the desktop's own
-    /// picker asks for a screen or a window).
+    /// picker asks for a screen or a window). On while sharing: see `share`.
     pub async fn set_screen(&self, on: bool) {
         if on {
             self.share(None).await;
@@ -1013,8 +1020,12 @@ impl CallEngine {
         }
     }
 
-    /// Shares what was picked from `share_choices`.
+    /// Shares what was picked from `share_choices`. Already sharing: this takes its place once its
+    /// first picture is there. Until then, and when nothing comes of it, the old share goes on.
     pub async fn share(&self, pick: Option<SharePick>) {
+        if self.share_instead(pick) {
+            return;
+        }
         let (room, q) = {
             let mut s = self.inner.state.lock();
             if s.screen.is_some() || s.screen_starting {
@@ -1045,25 +1056,63 @@ impl CallEngine {
             self.emit(CallEvent::Failed(format!("Your screen could not be shared ({e}).")));
             return;
         }
-        let me = self.clone();
-        let rt = self.inner.rt.clone();
-        let share = screen::ScreenShare::start(source, q, pick, || {}, self.own_screen(&room), move |why| {
-            rt.spawn(async move {
-                me.stop_screen().await;
-                if let Some(msg) = why {
-                    me.emit(CallEvent::Failed(msg));
-                }
-            });
-        });
+        let kept = source.clone();
         {
+            // Under the lock, so it can't end before it is stored.
             let mut s = self.inner.state.lock();
             s.screen_starting = false;
-            s.screen = Some(share);
+            s.screen = Some(screen::ScreenShare::start(source, q, pick, |_| {}, self.own_screen(&room), self.share_ended()));
             s.screen_track = Some(track);
+            s.screen_source = Some((kept, q));
         }
         log::info!("screen share: started ({})", q.label());
         self.report_local();
         self.report_participants();
+    }
+
+    /// Something else in the place of what is shared now. False when nothing is.
+    fn share_instead(&self, pick: Option<SharePick>) -> bool {
+        // Under the lock, so the new share can't show or end before it is stored.
+        let mut s = self.inner.state.lock();
+        let (Some(room), Some((source, q)), true) = (s.room.clone(), s.screen_source.clone(), s.screen.is_some()) else { return false };
+        if pick.is_none() && s.screen_next.is_some() {
+            return true; // the desktop is already asking
+        }
+        let me = self.clone();
+        let showing = move |id: u64| {
+            let mut s = me.inner.state.lock();
+            if s.screen_next.as_ref().is_some_and(|n| n.id() == id) {
+                // the old one stops as it is dropped
+                s.screen = s.screen_next.take();
+                log::info!("screen share: now something else");
+            }
+        };
+        s.screen_next = Some(screen::ScreenShare::start(source, q, pick, showing, self.own_screen(&room), self.share_ended()));
+        true
+    }
+
+    /// For when a share ends by itself or can't start. One that was only waiting to take over, or
+    /// was already replaced, doesn't end what is shared now.
+    fn share_ended(&self) -> impl FnOnce(u64, Option<String>) + Send + 'static {
+        let me = self.clone();
+        let rt = self.inner.rt.clone();
+        move |id, why| {
+            rt.spawn(async move {
+                let current = {
+                    let mut s = me.inner.state.lock();
+                    if s.screen_next.as_ref().is_some_and(|n| n.id() == id) {
+                        s.screen_next = None;
+                    }
+                    s.screen.as_ref().is_some_and(|c| c.id() == id)
+                };
+                if current {
+                    me.stop_screen().await;
+                }
+                if let Some(msg) = why {
+                    me.emit(CallEvent::Failed(msg));
+                }
+            });
+        }
     }
 
     /// Keeps the pictures of my own share, so I see it in the call like the others do.
@@ -1083,8 +1132,7 @@ impl CallEngine {
     /// others are only shown a shared screen once there is one.
     async fn share_picked(&self, room: Arc<Room>, source: NativeVideoSource, track: LocalVideoTrack, options: TrackPublishOptions, q: ShareQuality) {
         let (tx, picked) = tokio::sync::oneshot::channel::<()>();
-        let me = self.clone();
-        let rt = self.inner.rt.clone();
+        let kept = source.clone();
         {
             // Under the lock, so `ended` can't clean up before the share is stored.
             let mut s = self.inner.state.lock();
@@ -1093,18 +1141,11 @@ impl CallEngine {
                 source,
                 q,
                 None,
-                move || {
+                move |_| {
                     let _ = tx.send(());
                 },
                 self.own_screen(&room),
-                move |why| {
-                    rt.spawn(async move {
-                        me.stop_screen().await;
-                        if let Some(msg) = why {
-                            me.emit(CallEvent::Failed(msg));
-                        }
-                    });
-                },
+                self.share_ended(),
             ));
         }
         if picked.await.is_err() {
@@ -1116,6 +1157,7 @@ impl CallEngine {
             let current = s.screen.is_some() && s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room));
             if current && result.is_ok() {
                 s.screen_track = Some(track.clone());
+                s.screen_source = Some((kept, q));
             }
             !current
         };
@@ -1137,6 +1179,8 @@ impl CallEngine {
     async fn stop_screen(&self) {
         let (share, track, room) = {
             let mut s = self.inner.state.lock();
+            s.screen_next = None;
+            s.screen_source = None;
             (s.screen.take(), s.screen_track.take(), s.room.clone())
         };
         if let Some(sh) = share {
@@ -1154,7 +1198,10 @@ impl CallEngine {
     }
 
     fn stop_devices(&self) {
-        self.inner.state.lock().screen = None;
+        {
+            let mut s = self.inner.state.lock();
+            (s.screen, s.screen_next) = (None, None);
+        }
         self.stop_camera();
         let audio = self.inner.state.lock().audio.take();
         if let Some(a) = audio {
