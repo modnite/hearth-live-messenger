@@ -37,6 +37,7 @@
   ],
   "html": [
     ["<p>just words</p>", "(plain)"],
+    ["<p>\u00a0first</p>\n<p>\u00e9<b>two</b><br>\u201cthree\u201d</p>\n<div>\u00a0</div>\u00a0", "first\n\n\u00e9**two**\n\u201cthree\u201d"],
     ["<meta charset='utf-8'><p>Here&#39;s the list.</p><p><strong>Merged</strong></p>\n<ul>\n<li>Accent (<a href=\"https://g.com/54\">PR 54</a>).</li>\n<li><p>Two &amp; three</p></li></ul><p>Done</p>", "Here's the list.\n\n**Merged**\n\n- Accent ([PR 54](https://g.com/54)).\n- Two & three\n\nDone"],
     ["<b style=\"font-weight:normal\"><ol start=\"3\"><li>a<ul><li>b</li></ul></li><li>c</li></ol></b>", "3. a\n  - b\n4. c"],
     ["<h2>T</h2><blockquote><p>q <em>x </em>y</p></blockquote><pre><code>a\n  b</code></pre>", "## T\n\n> q _x_ y\n\n```\na\n  b\n```"],
