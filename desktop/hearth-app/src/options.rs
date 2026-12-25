@@ -181,19 +181,27 @@ impl Options {
                 }
                 items
             }
-            "Chats and calls" => vec![
-                switch("enter-sends", "Enter sends", p.enter_sends),
-                switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
-                switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
-                switch("send-hd", "Send photos and videos in HD", p.send_hd),
-                switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
-                // Bulk purge of my pinned history; the first click asks, the second clears.
-                if self.fields.borrow().contains_key("clear-pins:armed") {
-                    action("clear-pins", "Clear pinned history in every chat?", "Clear", true)
-                } else {
-                    action("clear-pins", "Pinned history", "Clear", true)
-                },
-            ],
+            "Chats and calls" => {
+                let mut items = vec![
+                    switch("enter-sends", "Enter sends", p.enter_sends),
+                    switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
+                    switch("shake", "Shake the window when someone sends a nudge", p.shake_on_nudge),
+                    switch("send-hd", "Send photos and videos in HD", p.send_hd),
+                    switch("keep-running", "Keep running in the notification area when I close the window", p.keep_running),
+                    // Bulk purge of my pinned history; the first click asks, the second clears.
+                    if self.fields.borrow().contains_key("clear-pins:armed") {
+                        action("clear-pins", "Clear pinned history in every chat?", "Clear", true)
+                    } else {
+                        action("clear-pins", "Pinned history", "Clear", true)
+                    },
+                ];
+                // Kept by the server, for every device; one too old to know about it has no switch.
+                let me = app.me();
+                if me.voice_notes_off_since.is_some() {
+                    items.insert(4, switch("voice-notes", "Voice notes", !me.voice_notes_off()));
+                }
+                items
+            }
             "Sticker packs" => vec![],
             "Notifications and sounds" => {
                 let mut items = vec![
@@ -277,6 +285,31 @@ impl Options {
     }
 
     fn switched(&self, app: &Rc<App>, key: &str, v: bool) {
+        if key == "voice-notes" {
+            let Some(s) = app.session() else { return self.show_page(app) };
+            let api = s.api().clone();
+            tokio::spawn(async move {
+                let up = hearth_core::api::ProfileUpdate { voice_notes: Some(v), ..Default::default() };
+                let r = api.update_profile(&up).await;
+                ui(move |app| {
+                    let failed = r.as_ref().err().map(friendly);
+                    if let Ok(me) = r {
+                        if let Some(u) = app.data.borrow_mut().users.get_mut(me.id.as_deref().unwrap_or("")) {
+                            u.voice_notes_off_since = me.voice_notes_off_since;
+                        }
+                        app.voice_notes_changed();
+                    }
+                    // the switch shows what the server has
+                    if let Some(o) = app.options.borrow().clone() {
+                        o.show_page(app);
+                        if let Some(e) = failed {
+                            o.win.set_status(e.into());
+                        }
+                    }
+                });
+            });
+            return;
+        }
         if key == "backup-sync" {
             if let Some(b) = app.backup.sync() {
                 b.set_enabled(v);

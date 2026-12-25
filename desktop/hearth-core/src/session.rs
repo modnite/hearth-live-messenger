@@ -943,6 +943,7 @@ impl Session {
                                 m.display_name = user.display_name.clone();
                                 m.avatar = user.avatar.clone();
                                 m.wallpaper = user.wallpaper.clone();
+                                m.voice_notes_off_since = user.voice_notes_off_since;
                             }
                         }
                     }

@@ -140,13 +140,14 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
 
     suspend fun logout() = send("POST", "/api/auth/logout", buildJsonObject {})
 
-    suspend fun updateMe(displayName: String? = null, statusMessage: String? = null): User =
+    suspend fun updateMe(displayName: String? = null, statusMessage: String? = null, voiceNotes: Boolean? = null): User =
         HearthJson.decodeFromString<UserResponse>(
             execute(
                 Request.Builder().url(url("/api/auth/me")).patch(
                     json(buildJsonObject {
                         displayName?.let { put("displayName", it) }
                         statusMessage?.let { put("statusMessage", it) }
+                        voiceNotes?.let { put("voiceNotes", it) }
                     }),
                 ).build(),
             ),

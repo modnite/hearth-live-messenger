@@ -14,6 +14,8 @@ data class User(
     val wallpaper: String? = null,
     val status: String = "offline",
     val statusMessage: String = "",
+    /** When this person switched voice notes off, null while they are on; -1 when the server does not say (see VoiceNotes.kt). */
+    val voiceNotesOffSince: Long? = -1,
 ) {
     val isOnline get() = status == "online" || status == "away" || status == "busy"
 }
