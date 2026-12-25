@@ -133,7 +133,26 @@ async function png(picture, size) {
   await page.setContent(`<style>body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${picture}`);
   return page.screenshot({ omitBackground: true });
 }
-// Windows icon file: a header, one 16-byte entry per picture, then the pictures as PNG
+// One picture as Windows wants it inside an icon file: a bitmap, bottom row first, then an empty one-bit mask.
+// Only the 256 one may be a PNG for every part of Windows to read it.
+async function bitmap(picture, size) {
+  const data = 'data:image/png;base64,' + picture.toString('base64');
+  const rgba = await page.evaluate(async ([src, n]) => {
+    const img = new Image(); img.src = src; await img.decode();
+    const c = document.createElement('canvas'); c.width = c.height = n;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return [...g.getImageData(0, 0, n, n).data];
+  }, [data, size]);
+  const head = Buffer.alloc(40), pixels = Buffer.alloc(size * size * 4), mask = Buffer.alloc(Math.ceil(size / 32) * 4 * size);
+  head.writeUInt32LE(40, 0); head.writeInt32LE(size, 4); head.writeInt32LE(size * 2, 8);
+  head.writeUInt16LE(1, 12); head.writeUInt16LE(32, 14); head.writeUInt32LE(pixels.length + mask.length, 20);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const from = 4 * (y * size + x), to = 4 * ((size - 1 - y) * size + x);
+    pixels[to] = rgba[from + 2]; pixels[to + 1] = rgba[from + 1]; pixels[to + 2] = rgba[from]; pixels[to + 3] = rgba[from + 3];
+  }
+  return Buffer.concat([head, pixels, mask]);
+}
+// Windows icon file: a header, one 16-byte entry per picture, then the pictures
 function ico(pictures) {
   const head = Buffer.alloc(6 + 16 * pictures.length);
   head.writeUInt16LE(1, 2); head.writeUInt16LE(pictures.length, 4);
@@ -149,7 +168,9 @@ function ico(pictures) {
 }
 const icons = [];
 for (const size of [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]) icons.push([size, await png(size < 20 ? tiny : size < 40 ? small : full, size)]);
-const windows = ico(icons), big = icons.at(-1)[1];
+const big = icons.at(-1)[1];
+for (const icon of icons) if (icon[0] < 256) icon[1] = await bitmap(icon[1], icon[0]);
+const windows = ico(icons);
 for (const app of ['hearth-app/ui/icons', 'hearth-launch/ui', 'hearth-setup/ui']) {
   put(here(`desktop/${app}/hearth.ico`), windows);
   put(here(`desktop/${app}/hearth-256.png`), big);
