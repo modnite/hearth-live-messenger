@@ -180,6 +180,8 @@ fn select_backend() {
         clipboard::wayland::listen_first();
         sel.with_winit_custom_application_handler(clipboard::wayland::Watch)
     };
+    #[cfg(windows)]
+    let sel = sel.with_winit_custom_application_handler(files::Drops);
     if let Err(e) = sel.select() {
         log::warn!("backend: {e}");
     }

@@ -234,13 +234,13 @@ fn paths(out: &[u8]) -> Vec<PathBuf> {
     out.split(|b| *b == b'\n').filter(|l| l.starts_with(b"/")).map(|l| std::ffi::OsStr::from_bytes(l).into()).collect()
 }
 
-#[cfg(target_os = "linux")]
 thread_local! {
     /// The open chats, for files dropped on them.
     static CHATS: std::cell::RefCell<Vec<(slint::Weak<crate::ConversationWindow>, String)>> = const { std::cell::RefCell::new(vec![]) };
+    /// Files of the drop that is arriving.
+    static ARRIVING: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(vec![]) };
 }
 
-#[cfg(target_os = "linux")]
 pub fn takes_drops(win: &crate::ConversationWindow, room: &str) {
     use slint::ComponentHandle;
     CHATS.with_borrow_mut(|l| {
@@ -249,18 +249,52 @@ pub fn takes_drops(win: &crate::ConversationWindow, room: &str) {
     });
 }
 
-/// Files dropped on the window that `is` picks: in a chat they open the send window, as the paperclip does. From any thread.
-#[cfg(target_os = "linux")]
+/// One file of a drop on Windows and X11: winit tells them one at a time (and has none on Wayland, see clipboard.rs).
+pub fn drop_event(id: slint::winit_030::winit::window::WindowId, event: &slint::winit_030::winit::event::WindowEvent) {
+    let slint::winit_030::winit::event::WindowEvent::DroppedFile(f) = event else { return };
+    let first = ARRIVING.with_borrow_mut(|l| {
+        l.push(f.clone());
+        l.len() == 1
+    });
+    if first {
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || dropped(ARRIVING.take(), move |w| w.id() == id));
+    }
+}
+
+/// Listens for dropped files on Windows; on Linux clipboard::wayland::Watch does it, as Slint takes only one listener.
+#[cfg(windows)]
+pub struct Drops;
+
+#[cfg(windows)]
+impl slint::winit_030::CustomApplicationHandler for Drops {
+    fn window_event(
+        &mut self,
+        _: &slint::winit_030::winit::event_loop::ActiveEventLoop,
+        id: slint::winit_030::winit::window::WindowId,
+        _: Option<&slint::winit_030::winit::window::Window>,
+        _: Option<&slint::Window>,
+        event: &slint::winit_030::winit::event::WindowEvent,
+    ) -> slint::winit_030::EventResult {
+        drop_event(id, event);
+        slint::winit_030::EventResult::Propagate
+    }
+}
+
+/// Files dropped on the window that `is` picks: in a chat they open the send window, as the paperclip does, and in the
+/// send window they join what waits there. From any thread.
 pub fn dropped(files: Vec<PathBuf>, is: impl Fn(&slint::winit_030::winit::window::Window) -> bool + Send + 'static) {
     use slint::winit_030::WinitWindowAccessor;
     use slint::ComponentHandle;
     let _ = slint::invoke_from_event_loop(move || {
+        let files: Vec<_> = files.into_iter().filter(|f| f.is_file()).collect();
+        if crate::send::dropped(&files, &is) {
+            return;
+        }
         let chat = CHATS.with_borrow(|l| {
             let mut open = l.iter().filter_map(|(w, room)| Some((w.upgrade()?, room.clone())));
             open.find(|(w, _)| w.window().with_winit_window(&is) == Some(true))
         });
         let Some((win, room)) = chat.filter(|(w, _)| !w.get_blocked()) else { return };
-        let files = files.into_iter().filter(|f| f.is_file()).collect();
         crate::send::open(&room, &win.get_peer_name(), crate::send::files(files), crate::prefs::Prefs::load().send_hd);
     });
 }
