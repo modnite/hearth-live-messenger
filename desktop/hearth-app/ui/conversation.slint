@@ -14,7 +14,7 @@ export struct Reaction { emoji: string, count: int, mine: bool }
 export struct PinRow { id: string, text: string, meta: string, letter: string, fill: color }
 
 export struct Attachment {
-    kind: string,       // image, video, voice, file, sticker, gif
+    kind: string,       // image, video, voice, audio, file, sticker, gif
     name: string,
     detail: string,     // size or duration
     picture: image,
@@ -249,15 +249,16 @@ component AttachmentView inherits Rectangle {
     callback menu(Point);
     callback seek(float);
     callback speed();
+    callback save();
     property <length> pic-w: min(max-w, 300px);
     width: (a.kind == "image" || a.kind == "video" || a.kind == "gif") ? (a.aspect >= 1 ? pic-w : max(120px, pic-w * a.aspect))
-        : a.kind == "sticker" ? 140px : a.kind == "voice" ? min(max-w, 300px) : min(max-w, 260px);
+        : a.kind == "sticker" ? 140px : (a.kind == "voice" || a.kind == "audio") ? min(max-w, 300px) : min(max-w, 260px);
     height: (a.kind == "image" || a.kind == "video" || a.kind == "gif") ? self.width / max(0.2, a.aspect)
-        : a.kind == "sticker" ? 140px : a.kind == "voice" ? 54px : 50px;
+        : a.kind == "sticker" ? 140px : a.kind == "voice" ? 54px : a.kind == "audio" ? 70px : 50px;
     border-radius: a.kind == "sticker" ? 0 : 12px;
     clip: true;
-    background: a.kind == "sticker" ? transparent : (a.kind == "file" || a.kind == "voice") ? (own ? H.out-top : H.bubble-in) : H.sky3;
-    border-width: (a.kind == "file" || a.kind == "voice") ? 1px : 0;
+    background: a.kind == "sticker" ? transparent : (a.kind == "file" || a.kind == "voice" || a.kind == "audio") ? (own ? H.out-top : H.bubble-in) : H.sky3;
+    border-width: (a.kind == "file" || a.kind == "voice" || a.kind == "audio") ? 1px : 0;
     border-color: own ? H.out-line : H.in-line;
     if a.has-picture: Picture {
         width: parent.width;
@@ -293,16 +294,17 @@ component AttachmentView inherits Rectangle {
         }
     }
     TouchArea {
-        mouse-cursor: a.kind == "voice" ? default : pointer;
-        clicked => { if (a.kind != "voice") { root.open(); } }
+        mouse-cursor: (a.kind == "voice" || a.kind == "audio") ? default : pointer;
+        clicked => { if (a.kind != "voice" && a.kind != "audio") { root.open(); } }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
                 root.menu({ x: self.mouse-x, y: self.mouse-y });
             }
         }
     }
-    // a voice note, as on Android: play/pause, a seek bar with the time under it, and the speed
-    if a.kind == "voice": HorizontalLayout {
+    // a voice note, as on Android: play/pause, a seek bar with the time under it, and the speed; a sound file has its name above the
+    // bar and Save in place of the speed
+    if a.kind == "voice" || a.kind == "audio": HorizontalLayout {
         property <color> ink: own ? H.out-text : H.accent;
         property <color> on-ink: own ? H.out-bottom : H.on-bar;
         padding: 8px;
@@ -322,6 +324,7 @@ component AttachmentView inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
+            if a.kind == "audio": Text { text: a.name; font-size: T.body; font-weight: 600; color: own ? H.out-text : H.text; overflow: elide; }
             seekbar := Rectangle {
                 height: 16px;
                 Rectangle { height: 4px; border-radius: 2px; background: ink.with-alpha(0.25); }
@@ -338,7 +341,18 @@ component AttachmentView inherits Rectangle {
             }
             Text { text: a.detail; font-size: T.tiny; color: (own ? H.out-text : H.text).with-alpha(0.7); }
         }
-        VerticalLayout {
+        if a.kind == "audio": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 28px;
+                border-radius: 10px;
+                background: ink.with-alpha(save-touch.has-hover ? 0.24 : 0.14);
+                Glyph { data: G.save; size: 20px; colour: ink; }
+                save-touch := TouchArea { mouse-cursor: pointer; clicked => { root.save(); } }
+            }
+        }
+        if a.kind == "voice": VerticalLayout {
             alignment: center;
             Rectangle {
                 width: sp.preferred-width + 16px;
@@ -364,6 +378,7 @@ component MessageView inherits VerticalLayout {
     callback open-attachment(int);
     callback voice-seek(int, float);
     callback voice-speed(int);
+    callback save-attachment(int);
     callback retry();
     property <length> max-w: max(160px, (list-width - 24px) * 0.78);
     spacing: 2px;
@@ -411,6 +426,7 @@ component MessageView inherits VerticalLayout {
             open => { root.open-attachment(i); }
             seek(f) => { root.voice-seek(i, f); }
             speed => { root.voice-speed(i); }
+            save => { root.save-attachment(i); }
             menu(p) => { root.menu({ x: p.x + self.x, y: p.y }); }
         }
     }
@@ -576,6 +592,7 @@ export component ConversationWindow inherits Window {
     callback mic-send();
     callback voice-seek(int, int, float);
     callback voice-speed(int, int);
+    callback save-attachment(int, int);
     callback pick-sticker(string);
     callback pick-gif(string);
     callback emoji-picked(string, int);   // the emoji, and where the caret is
@@ -920,6 +937,7 @@ export component ConversationWindow inherits Window {
                                 open-attachment(a) => { root.open-attachment(i, a); }
                                 voice-seek(a, f) => { root.voice-seek(i, a, f); }
                                 voice-speed(a) => { root.voice-speed(i, a); }
+                                save-attachment(a) => { root.save-attachment(i, a); }
                                 retry => { root.message-action(i, "retry"); }
                             }
                         }

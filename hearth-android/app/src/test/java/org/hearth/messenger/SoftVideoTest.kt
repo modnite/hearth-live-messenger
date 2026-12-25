@@ -7,7 +7,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
-import org.hearth.messenger.data.isVideo
+import org.hearth.messenger.data.realType
 import org.hearth.messenger.media.ChannelIo
 import org.hearth.messenger.media.Track
 import org.hearth.messenger.media.WebFile
@@ -27,12 +27,14 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SoftVideoTest {
+    private fun video(name: String, mime: String) = realType(name, mime, 5_000_000).startsWith("video/")
+
     @Test fun namesDecideWhenTheTypeDoesNot() {
-        assertTrue(isVideo("IMG_0012.MOV", "video/quicktime"))
-        assertTrue(isVideo("IMG_0012.MOV", "application/octet-stream"))
-        assertTrue(isVideo("film.mkv", ""))
-        assertFalse(isVideo("notes.txt", ""))
-        assertFalse(isVideo("clip.mp4.zip", "application/zip"))
+        assertTrue(video("IMG_0012.MOV", "video/quicktime"))
+        assertTrue(video("IMG_0012.MOV", "application/octet-stream"))
+        assertTrue(video("film.mkv", ""))
+        assertFalse(video("notes.txt", ""))
+        assertFalse(video("clip.mp4.zip", "application/zip"))
     }
 
     /** With the library built for this computer (HEARTH_MEDIA=<folder with libhearthmedia.so>) and a folder of videos (HEARTH_VIDEOS). */

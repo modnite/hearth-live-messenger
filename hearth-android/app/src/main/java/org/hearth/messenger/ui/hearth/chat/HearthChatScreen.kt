@@ -940,14 +940,15 @@ private fun Attachments(
     val app = context.hearth
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         for (a in m.attachments) {
-            val sealed = if (a.encrypted != 0 && a.envelope.isNotBlank()) app.e2ee.mimeOf(a.envelope) else null
+            val kind = org.hearth.messenger.ui.chat.kindOf(app, a)
             val shape = RoundedCornerShape(11.dp)
             when {
-                a.isAudio || sealed?.startsWith("audio/") == true -> VoiceBubble(a, room.id, mine)
+                kind == org.hearth.messenger.ui.chat.MediaKind.Voice -> VoiceBubble(a, room.id, mine)
+                kind == org.hearth.messenger.ui.chat.MediaKind.Audio -> org.hearth.messenger.ui.chat.AudioBubble(a, room.id, mine)
                 a.isSticker -> StickerPicture(a, room.id, onHold) { onSticker(a) }
-                a.isVideo || sealed?.let { org.hearth.messenger.data.isVideo(a.filename, it) } == true -> VideoTile(a, onHold) { onVideo(a) }
-                sealed?.startsWith("image/") == true -> EncryptedImage(a, room.id, onImage, null)
-                a.isImage -> {
+                kind == org.hearth.messenger.ui.chat.MediaKind.Video -> VideoTile(a, onHold) { onVideo(a) }
+                kind == org.hearth.messenger.ui.chat.MediaKind.Photo && a.encrypted != 0 -> EncryptedImage(a, room.id, onImage, null)
+                kind == org.hearth.messenger.ui.chat.MediaKind.Photo -> {
                     val request = remember(a.id) { ImageRequest.Builder(context).data(app.store.server + "/api/attachments/" + a.id).crossfade(true).build() }
                     Box(Modifier.width(MediaWidth).aspectRatio(ratioOf(a)).clip(shape).background(H.Wall).hearthClick({ onImage(a) }, onHold)) {
                         AsyncImage(model = request, contentDescription = a.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

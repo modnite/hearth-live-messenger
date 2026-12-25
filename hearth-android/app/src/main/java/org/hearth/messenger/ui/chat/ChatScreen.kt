@@ -987,6 +987,11 @@ private fun ForwardSheet(message: Message, onDismiss: () -> Unit, onPick: (Strin
 }
 
 /** Download an attachment and hand it to whatever app opens it. The bubble shows the transfer while it runs. */
+/** The type other apps are asked to open a file as: by its name when it was sent without one. */
+private fun openAs(name: String, mime: String): String =
+    mime.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+        ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+
 internal suspend fun openFile(context: Context, a: Attachment, roomId: String, fail: (String) -> Unit) {
     val app = context.hearth
     val relay = Transfers.start(a.id)
@@ -997,7 +1002,7 @@ internal suspend fun openFile(context: Context, a: Attachment, roomId: String, f
             if (a.encrypted == 0) app.api.downloadAttachmentTo(a.id, file, relay::report)
             else file.writeBytes(clearBytes(app, a, roomId, relay::report) ?: error("This phone doesn't have the key for that file yet."))
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, realMime(app, a).ifBlank { "*/*" })
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, openAs(a.filename, realMime(app, a)))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(Intent.createChooser(intent, a.filename).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure { fail(it.message ?: "Could not open that file.") }

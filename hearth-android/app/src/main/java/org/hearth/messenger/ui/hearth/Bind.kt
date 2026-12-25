@@ -85,11 +85,12 @@ fun previewOf(
     if (last.attachments.isNotEmpty()) {
         val a = last.attachments.first()
         val mime = mimeOf(a)
+        val sort = org.hearth.messenger.ui.chat.MediaKind.of(a.filename, mime, a.size)
         val kind = when {
             a.isSticker -> "Sticker"
-            mime.startsWith("image/") -> "Photo"
-            org.hearth.messenger.data.isVideo(a.filename, mime) -> "Video"
-            mime.startsWith("audio/") -> "Voice message"
+            sort == org.hearth.messenger.ui.chat.MediaKind.Photo -> "Photo"
+            sort == org.hearth.messenger.ui.chat.MediaKind.Video -> "Video"
+            sort == org.hearth.messenger.ui.chat.MediaKind.Voice -> "Voice message"
             else -> a.filename.ifBlank { "File" }
         }
         val text = if (last.body.isNotBlank()) "$kind  ${textOf(last.body) ?: ""}".trim() else kind

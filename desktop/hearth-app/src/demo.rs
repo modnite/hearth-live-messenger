@@ -1,5 +1,5 @@
 use crate::*;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 
 pub(crate) fn row(kind: &str, name: &str, message: &str, status: &str, count: &str) -> ListRow {
@@ -47,6 +47,16 @@ const FORMATTED: &str = "Here's the refreshed list.\n\n**Merged**\n- Android and
 
 pub(crate) fn msg(own: bool, says: &str, body: &str) -> Msg {
     Msg { id: "".into(), kind: "msg".into(), own, says: says.into(), body: body.into(), ..Default::default() }
+}
+
+fn sound(own: bool, says: &str, name: &str, playing: bool, fraction: f32, detail: &str) -> Msg {
+    let m = voice(own, says, playing, fraction, detail);
+    if let Some(mut a) = m.attachments.row_data(0) {
+        a.kind = "audio".into();
+        a.name = name.into();
+        m.attachments.set_row_data(0, a);
+    }
+    m
 }
 
 pub(crate) fn voice(own: bool, says: &str, playing: bool, fraction: f32, detail: &str) -> Msg {
@@ -102,6 +112,8 @@ pub fn demo_conv(group: bool) -> anyhow::Result<ConversationWindow> {
         replied,
         liked,
         voice(false, "Mira says:", false, 0.0, "0:14"),
+        sound(false, "Mira says:", "Midnight Train (live).flac", false, 0.0, "31.2 MB"),
+        sound(true, "You say:", "demo mix 4.wav", true, 0.36, "1:22 / 3:48"),
     ];
     let msgs = if std::env::args().any(|a| a == "--formatted") {
         let show = |mut m: Msg| {

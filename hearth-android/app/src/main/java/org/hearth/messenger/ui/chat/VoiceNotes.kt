@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
@@ -168,7 +170,14 @@ fun RecordingBar(recorder: VoiceRecorder, onCancel: () -> Unit, onSend: () -> Un
  * was shared it takes the whole width, and [from] (who and when) stands beside the length.
  */
 @Composable
-fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = null) {
+fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = null) = SoundRow(a, roomId, mine, from, file = false)
+
+/** A sound file someone sent: the same player with the file's name above it, and Save in place of the speed. */
+@Composable
+fun AudioBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = null) = SoundRow(a, roomId, mine, from, file = true)
+
+@Composable
+private fun SoundRow(a: Attachment, roomId: String, mine: Boolean, from: String?, file: Boolean) {
     val context = LocalContext.current
     val app = context.hearth
     val textColor = if (mine) H.OutText else H.Text
@@ -176,7 +185,7 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = nu
     val ink = if (mine) H.OutText else H.Accent
     val onInk = if (mine) H.OutBottom else H.OnBar
     // The length before it has played: Hearth records AAC at 64 kbit/s, so the size gives it to within a second.
-    val guessMs = if (a.size > 0 && a.mime.contains("aac")) a.size * 8 * 1000 / 64_000 else 0L
+    val guessMs = if (!file && a.size > 0 && a.mime.contains("aac")) a.size * 8 * 1000 / 64_000 else 0L
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableIntStateOf(0) }
     var duration by remember { mutableIntStateOf(0) }
@@ -200,10 +209,7 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = nu
     }
 
     suspend fun prepare(): MediaPlayer? = withContext(Dispatchers.IO) {
-        runCatching {
-            var bytes = app.api.downloadAttachment(a.id)
-            if (a.encrypted != 0) bytes = app.e2ee.openFile(roomId, a.envelope, bytes) ?: return@runCatching null
-            val f = File(context.cacheDir, "play-" + a.id + ".aac").also { it.writeBytes(bytes) }
+        suspend fun open(f: File): MediaPlayer? = runCatching {
             val mp = MediaPlayer()
             mp.setDataSource(f.absolutePath)
             val ready = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -212,6 +218,12 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = nu
             mp.prepareAsync()
             // A broken file must say so, not spin forever.
             if (kotlinx.coroutines.withTimeoutOrNull(6000) { ready.await() } == true) mp else { runCatching { mp.release() }; null }
+        }.getOrNull()
+        runCatching {
+            val f = File(context.cacheDir, "play-" + a.id)
+            if (a.encrypted != 0 || f.length() != a.size) f.outputStream().use { copyTo(app, a, roomId, it) }
+            // The phone knows most kinds; the rest (WMA, AIFF, ALAC...) the app's own library turns into one it does.
+            open(f) ?: File(context.cacheDir, "play-" + a.id + ".wav").takeIf { org.hearth.messenger.media.toWav(f, it) }?.let { open(it) }
         }.getOrNull()
     }
 
@@ -249,6 +261,7 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = nu
             else Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = onInk)
         }
         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            if (file) Text(a.filename, style = H.bold.copy(color = textColor), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             // A thin seek bar: tap or drag anywhere on it to move through the message.
             var widthPx by remember { mutableIntStateOf(1) }
             val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -275,12 +288,13 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = nu
             Row(Modifier.fillMaxWidth()) {
                 if (from != null) Text(from, style = H.small, maxLines = 1, modifier = Modifier.weight(1f))
                 Text(
-                    if (error) "Could not play" else if (duration > 0) callTimer(position.toLong()) + " / " + callTimer(duration.toLong()) else if (guessMs > 0) callTimer(guessMs) else "Voice message",
+                    if (error) "Could not play" else if (duration > 0) callTimer(position.toLong()) + " / " + callTimer(duration.toLong()) else if (guessMs > 0) callTimer(guessMs) else if (file) org.hearth.messenger.ui.fileSize(a.size) else "Voice message",
                     style = H.tiny.copy(color = textColor.copy(alpha = 0.7f)),
                 )
             }
         }
-        Text(
+        if (file) SaveSound(a, roomId, ink)
+        else Text(
             (if (speed == 1f) "1" else speed.toString().removeSuffix(".0")) + "×", style = H.bold.copy(fontSize = 12.sp, color = if (mine) textColor else H.Accent),
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.14f))
                 .hearthClick({
@@ -289,6 +303,25 @@ fun VoiceBubble(a: Attachment, roomId: String, mine: Boolean, from: String? = nu
                 }).padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
+}
+
+@Composable
+private fun SaveSound(a: Attachment, roomId: String, ink: androidx.compose.ui.graphics.Color) {
+    val context = LocalContext.current
+    val save = rememberSave(roomId)
+    Box(
+        Modifier.size(width = 36.dp, height = 32.dp).clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.14f)).hearthClick({
+            save.start(context, org.hearth.messenger.data.RoomMediaItem(a.id, a.filename, a.mime, a.size, a.width, a.height, a.encrypted, a.envelope))
+        }),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (a.id) {
+            save.busy -> HearthSpinner(size = 16.dp, color = ink, track = ink.copy(alpha = 0.25f))
+            save.done -> Icon(Icons.Filled.Check, "Saved", Modifier.size(20.dp), tint = ink)
+            else -> Icon(Icons.Filled.Download, "Save", Modifier.size(20.dp), tint = ink)
+        }
+    }
+    save.failed?.let { n -> org.hearth.messenger.ui.hearth.HearthDialog(title = n, confirm = "OK", showCancel = false, onConfirm = {}, onDismiss = { save.failed = null }) }
 }
 
 /** Starting one voice message stops the one that was playing. */

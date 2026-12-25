@@ -159,11 +159,23 @@ impl Drop for File<'_> {
     }
 }
 
-/// The sound of a video as it plays, silent where it has none, so that it can be the clock from start to end.
-struct Sound {
+/// The sound of a video as it plays, silent where it has none, so that it can be the clock from start to end. A sound file ends.
+pub struct Sound {
     file: File<'static>,
     buf: Vec<i16>,
     at: usize,
+    ends: bool,
+}
+
+/// A sound file from `at` seconds on, decoded as it plays (an album side would fill the memory), and how long the whole of it is.
+pub fn sound(bytes: Blob, at: f64) -> anyhow::Result<(Sound, f64)> {
+    let len = bytes.len() as u64;
+    let mut file = File::open(Cursor::new(bytes), len, SOUND, 1)?;
+    let length = file.length();
+    if at > 0.0 {
+        file.seek(at);
+    }
+    Ok((Sound { file, buf: vec![], at: 0, ends: true }, length))
 }
 
 impl Iterator for Sound {
@@ -172,6 +184,14 @@ impl Iterator for Sound {
         if self.at >= self.buf.len() {
             self.buf.resize(2048, 0);
             let n = unsafe { (self.file.lib.sound)(self.file.at, self.buf.as_mut_ptr(), 1024) }.max(0) as usize;
+            if self.ends {
+                if n == 0 {
+                    self.buf.clear();
+                    self.at = 0;
+                    return None;
+                }
+                self.buf.truncate(n * 2);
+            }
             self.buf[n * 2..].fill(0);
             self.at = 0;
         }
@@ -350,7 +370,7 @@ fn run(bytes: Blob, size: (u32, u32), start: bool, rx: Receiver<Cmd>, show: &dyn
     let sink = match (&out, sound) {
         (Some((_, handle)), Some(file)) => rodio::Sink::try_new(handle).ok().map(|s| {
             s.pause();
-            s.append(Sound { file, buf: vec![], at: 0 });
+            s.append(Sound { file, buf: vec![], at: 0, ends: false });
             s
         }),
         _ => None,

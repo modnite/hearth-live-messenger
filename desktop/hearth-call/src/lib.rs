@@ -831,9 +831,9 @@ impl CallEngine {
     }
 
     fn report_participants(&self) {
-        let (room, speaking, muted, cam_on, mic_on) = {
+        let (room, speaking, muted, cam_on, mic_on, sharing) = {
             let s = self.inner.state.lock();
-            (s.room.clone(), s.speaking.clone(), s.muted_for_me.clone(), s.cam_on && s.camera.is_some(), s.mic_on)
+            (s.room.clone(), s.speaking.clone(), s.muted_for_me.clone(), s.cam_on && s.camera.is_some(), s.mic_on, s.screen_track.is_some())
         };
         let mut list = Vec::new();
         if let Some(room) = room {
@@ -848,8 +848,22 @@ impl CallEngine {
                 muted_for_me: false,
                 is_local: true,
                 is_screen: false,
-                id,
+                id: id.clone(),
             });
+            // My own share has a tile too, as on the web.
+            if sharing {
+                list.push(CallParticipant {
+                    user_id: user_of(&id),
+                    name: local.name(),
+                    has_video: true,
+                    mic_on: true,
+                    speaking: false,
+                    muted_for_me: false,
+                    is_local: true,
+                    is_screen: true,
+                    id: format!("{SCREEN}{id}"),
+                });
+            }
             let mut remotes: Vec<_> = room.remote_participants().into_values().collect();
             remotes.sort_by_key(|p| p.identity().to_string());
             for p in remotes {
@@ -1008,7 +1022,7 @@ impl CallEngine {
         }
         let me = self.clone();
         let rt = self.inner.rt.clone();
-        let share = screen::ScreenShare::start(source, q, pick, || {}, move |why| {
+        let share = screen::ScreenShare::start(source, q, pick, || {}, self.own_screen(&room), move |why| {
             rt.spawn(async move {
                 me.stop_screen().await;
                 if let Some(msg) = why {
@@ -1024,6 +1038,20 @@ impl CallEngine {
         }
         log::info!("screen share: started ({})", q.label());
         self.report_local();
+        self.report_participants();
+    }
+
+    /// Keeps the pictures of my own share, so I see it in the call like the others do.
+    fn own_screen(&self, room: &Room) -> impl FnMut(Picture, &AtomicBool) + Send + 'static {
+        let key = picture_key(&room.local_participant().identity().to_string(), TrackSource::Screenshare);
+        let me = self.clone();
+        move |picture, stopped| {
+            let mut pictures = me.inner.pictures.lock();
+            // `stop_screen` sets this before it removes the last picture, so none can come after
+            if !stopped.load(Ordering::SeqCst) {
+                pictures.insert(key.clone(), picture);
+            }
+        }
     }
 
     /// Wayland: the desktop asks what to share, which can take a while or be cancelled, so the
@@ -1043,6 +1071,7 @@ impl CallEngine {
                 move || {
                     let _ = tx.send(());
                 },
+                self.own_screen(&room),
                 move |why| {
                     rt.spawn(async move {
                         me.stop_screen().await;
@@ -1077,6 +1106,7 @@ impl CallEngine {
             }
         }
         self.report_local();
+        self.report_participants();
     }
 
     async fn stop_screen(&self) {
@@ -1087,8 +1117,13 @@ impl CallEngine {
         if let Some(sh) = share {
             sh.stop();
         }
-        if let (Some(t), Some(room)) = (track, room) {
-            let _ = room.local_participant().unpublish_track(&t.sid()).await;
+        if let Some(room) = room {
+            let key = picture_key(&room.local_participant().identity().to_string(), TrackSource::Screenshare);
+            self.inner.pictures.lock().remove(&key);
+            self.report_participants();
+            if let Some(t) = track {
+                let _ = room.local_participant().unpublish_track(&t.sid()).await;
+            }
         }
         self.report_local();
     }

@@ -14,7 +14,7 @@ export struct ShCell {
 }
 
 export struct ShRow {
-    kind: string,       // month, cells, file, voice
+    kind: string,       // month, cells, file, voice, audio
     y: length,
     h: length,
     label: string,
@@ -189,7 +189,7 @@ export component SharedWindow inherits Window {
                                 }
                             }
                         }
-                        if r.kind == "voice": HorizontalLayout {
+                        if r.kind == "voice" || r.kind == "audio": HorizontalLayout {
                             padding-left: 4px;
                             padding-right: 6px;
                             spacing: 12px;
@@ -208,7 +208,8 @@ export component SharedWindow inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
-                                spacing: 2px;
+                                spacing: r.kind == "audio" ? 0 : 2px;
+                                if r.kind == "audio": Text { text: r.name; overflow: elide; color: H.text; font-weight: 600; font-size: 13px; }
                                 Rectangle {
                                     height: 16px;
                                     Rectangle { height: 4px; border-radius: 2px; background: H.accent.with-alpha(0.25); }
@@ -228,8 +229,19 @@ export component SharedWindow inherits Window {
                                     Text { text: r.time; color: H.text-soft; font-size: T.small; }
                                 }
                             }
+                            if r.kind == "audio": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 10px;
+                                    background: sound-save.has-hover ? T.glow-strong : transparent;
+                                    Glyph { data: G.save; size: 20px; colour: H.section; }
+                                    sound-save := TouchArea { mouse-cursor: pointer; clicked => { root.save-item(r.item); } }
+                                }
+                            }
                         }
-                        if r.kind == "file" || r.kind == "voice": Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
+                        if r.kind == "file" || r.kind == "voice" || r.kind == "audio": Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
                     }
                 }
                 if root.loading: HearthSpinner {

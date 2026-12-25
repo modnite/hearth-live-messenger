@@ -310,7 +310,7 @@ fun rememberSave(roomId: String): Save {
 }
 
 /** A plain file goes straight from the server to where it is saved; only a sealed one has to be held whole to be opened. */
-private suspend fun copyTo(app: HearthApp, a: Attachment, roomId: String, out: OutputStream) {
+internal suspend fun copyTo(app: HearthApp, a: Attachment, roomId: String, out: OutputStream) {
     if (a.encrypted != 0) out.write(clearBytes(app, a, roomId) ?: error("no key"))
     else {
         val request = okhttp3.Request.Builder().url(app.store.server + "/api/attachments/" + a.id).build()

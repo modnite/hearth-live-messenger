@@ -11,10 +11,12 @@ import org.hearth.messenger.HearthApp
 import org.hearth.messenger.data.Attachment
 import org.hearth.messenger.data.Message
 import org.hearth.messenger.data.RoomMediaItem
+import org.hearth.messenger.data.isRecording
+import org.hearth.messenger.data.realType
 
-/** What a shared thing is, and so where it is listed and how it opens. The desktop app sorts them the same way (media.rs). */
+/** What a shared thing is, and so where it is listed and how it opens: Voice was recorded in Hearth, Audio is a sound file. The desktop app sorts them the same way (media.rs). */
 enum class MediaKind {
-    Photo, Video, Voice, Pdf, Text, File, Sticker;
+    Photo, Video, Voice, Audio, Pdf, Text, File, Sticker;
 
     /** What the viewer moves through. */
     val visual get() = this == Photo || this == Video
@@ -23,15 +25,14 @@ enum class MediaKind {
     val document get() = this == Pdf || this == Text
 
     companion object {
-        fun of(name: String, mime: String): MediaKind {
+        fun of(name: String, mime: String, size: Long): MediaKind {
             val n = name.lowercase()
-            val m = mime.lowercase()
+            val m = realType(name, mime, size)
             return when {
                 n.startsWith("sticker-") && m.startsWith("image/") -> Sticker
-                m.startsWith("image/svg") -> File
                 m.startsWith("image/") -> Photo
-                org.hearth.messenger.data.isVideo(name, mime) -> Video
-                m.startsWith("audio/") -> Voice
+                m.startsWith("video/") -> Video
+                m.startsWith("audio/") -> if (isRecording(name)) Voice else Audio
                 m == "application/pdf" || n.endsWith(".pdf") -> Pdf
                 m.startsWith("text/") || m == "application/json" || listOf(".txt", ".md", ".log", ".csv", ".json").any { n.endsWith(it) } -> Text
                 else -> File
@@ -40,11 +41,11 @@ enum class MediaKind {
     }
 }
 
-/** What a sealed file really is: the real type is kept inside its envelope. */
+/** The type a file was sent with; a sealed file keeps it inside its envelope. */
 fun realMime(app: HearthApp, a: Attachment): String =
     (if (a.encrypted != 0 && a.envelope.isNotBlank()) app.e2ee.mimeOf(a.envelope) else null) ?: a.mime
 
-fun kindOf(app: HearthApp, a: Attachment): MediaKind = MediaKind.of(a.filename, realMime(app, a))
+fun kindOf(app: HearthApp, a: Attachment): MediaKind = MediaKind.of(a.filename, realMime(app, a), a.size)
 
 /** An attachment of a message, as the room's media list has it. */
 fun Message.shared(a: Attachment) = RoomMediaItem(a.id, a.filename, a.mime, a.size, a.width, a.height, a.encrypted, a.envelope, createdAt, id, userId)
