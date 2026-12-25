@@ -130,6 +130,7 @@ library! {
     pa_proplist_new: fn() -> Ptr;
     pa_proplist_free: fn(Ptr);
     pa_proplist_sets: fn(Ptr, *const c_char, *const c_char) -> c_int;
+    pa_proplist_gets: fn(Ptr, *const c_char) -> *const c_char;
     pa_context_new_with_proplist: fn(Ptr, *const c_char, Ptr) -> Ptr;
     pa_context_connect: fn(Ptr, *const c_char, c_int, *const c_void) -> c_int;
     pa_context_disconnect: fn(Ptr);
@@ -176,16 +177,8 @@ fn text(p: *const c_char) -> String {
 
 // ---------------------------------------------------------------------------- the connection
 
-/// One real microphone or speaker.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Device {
-    /// The server's own name: stays the same across restarts and re-plugging.
-    pub id: String,
-    /// What the desktop's sound settings call it.
-    pub name: String,
-    /// False when nothing is plugged into it (an empty jack or HDMI port).
-    pub plugged: bool,
-}
+/// One real microphone or speaker. The id is the server's own name: it stays the same across restarts and re-plugging.
+pub use crate::route::Device;
 
 type Changed = Box<dyn Fn() + Send + Sync>;
 
@@ -239,7 +232,19 @@ extern "C" fn device_found(_: Ptr, info: *const DeviceInfo, eol: c_int, data: Pt
     let ports = if info.ports.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(info.ports, info.n_ports as usize) } };
     let plugged = ports.is_empty() || ports.iter().any(|p| unsafe { (**p).available } != PORT_AVAILABLE_NO);
     let name = Some(text(info.description)).filter(|d| !d.is_empty()).unwrap_or_else(|| id.clone());
-    out.push(Device { id, name, plugged });
+    let prop = |key: &CStr| match lib() {
+        Some(lib) if !info.proplist.is_null() => text(unsafe { (lib.pa_proplist_gets)(info.proplist, key.as_ptr()) }),
+        _ => String::new(),
+    };
+    // A headset's microphone and speakers have the same address here (Bluetooth) or serial or path (USB); its names change with its mode.
+    let family = [c"device.string", c"api.bluez5.address", c"device.serial", c"device.bus_path"].iter().map(|k| prop(k));
+    let bluetooth = prop(c"device.bus") == "bluetooth" || prop(c"device.api").starts_with("bluez");
+    let family = match bluetooth {
+        true => family.take(2).find(|v| !v.is_empty()),
+        false => family.skip(2).find(|v| !v.is_empty()),
+    };
+    let headset = bluetooth || matches!(prop(c"device.form_factor").as_str(), "headset" | "headphone" | "hands-free");
+    out.push(Device { family: family.unwrap_or_else(|| id.clone()), id, name, plugged, headset, hands_free: false });
 }
 
 impl Pulse {
