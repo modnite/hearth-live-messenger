@@ -10,15 +10,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const option = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 // ---- the drawing, in the butterfly's own space: body upright at x = 0, right wing drawn, left one mirrored ----
-const TILE = '#FFFFFF', BODY = { top: '#4E6C88', low: '#1A2733', y: [-40, 60] }, HEAD = { top: '#7C9BB8', low: '#2F4358', y: [-57, -33] };
+const TILE = '#FFFFFF', BODY = { top: '#4E6C88', low: '#1A2733', y: [-35, 60] }, HEAD = { top: '#7C9BB8', low: '#2F4358', y: [-60, -36] };
 const UPPER = 'M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z';
 const LOWER = 'M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z';
-const TORSO = 'M0,-40 C9,-40 11,-24 10.4,-8 C9.6,14 5,60 0,60 C-5,60 -9.6,14 -10.4,-8 C-11,-24 -9,-40 0,-40Z';
+const TORSO = 'M0,-35 C7.5,-35 10.8,-23 10.4,-8 C9.8,14 5,60 0,60 C-5,60 -9.8,14 -10.4,-8 C-10.8,-23 -7.5,-35 0,-35Z';
 const circle = (x, y, r) => `M${x - r},${y} A${r},${r} 0 1 1 ${x + r},${y} A${r},${r} 0 1 1 ${x - r},${y}Z`;
-// a body and the head that sits on it: [body, head]
-const THIN = [TORSO, circle(0, -45, 12)];
+// a body and the head that just touches it: [body, head]
+const THIN = [TORSO, circle(0, -48, 12)];
 // for tiny sizes: a thicker body, bigger dots and a butterfly that fills more of the tile
-const THICK = ['M0,-34.5 A8.5,8.5 0 0 1 8.5,-26 V54 A8.5,8.5 0 0 1 -8.5,54 V-26 A8.5,8.5 0 0 1 0,-34.5Z', circle(0, -46, 14)];
+const THICK = ['M0,-34.5 A8.5,8.5 0 0 1 8.5,-26 V54 A8.5,8.5 0 0 1 -8.5,54 V-26 A8.5,8.5 0 0 1 0,-34.5Z', circle(0, -48, 13)];
 const WINGS = {
   purple: { path: UPPER, far: true, top: '#B07CFF', low: '#7A35E8', y: [-92, 2] },
   yellow: { path: LOWER, far: true, top: '#FFE04D', low: '#FFBE00', y: [9, 75] },
