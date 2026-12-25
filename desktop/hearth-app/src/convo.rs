@@ -450,6 +450,7 @@ impl Conv {
     pub fn refresh_header(&self, app: &App) {
         let Some(room) = self.room(app) else { return };
         let me = app.me_id();
+        self.win.set_voice_notes_off(app.me().voice_notes_off());
         let group = !room.is_direct();
         self.win.set_is_group(group);
         self.win.set_e2ee(room.encrypted);
@@ -714,6 +715,7 @@ impl Conv {
 
     pub fn rebuild(&self, app: &App) {
         let me = app.me_id();
+        let my_self = app.me();
         let session = app.session();
         let says_always = app.prefs.borrow().says;
         let group = self.win.get_is_group();
@@ -760,6 +762,13 @@ impl Conv {
             }
             let uid = m.user_id.clone().unwrap_or_default();
             let own = uid == me;
+            if !deleted && my_self.refuses_all_of(m) {
+                let who = app.user(&uid).or_else(|| m.user.clone()).map(|u| u.name().to_string()).unwrap_or_else(|| "Someone".into());
+                rows.push(Msg { kind: "system".into(), body: format!("{who} sent a voice note. You have voice notes turned off.").into(), ..Default::default() });
+                ids.push(None);
+                last_sender = None;
+                continue;
+            }
             // a new run (and its "says:") after a new sender, a new day or a 3 minute gap, as on Android
             let new_run = last_sender.as_deref() != Some(uid.as_str()) || m.created_at - last_at > 3 * 60_000;
             let show_name = new_run && (says_always || (group && !own));
@@ -811,7 +820,7 @@ impl Conv {
                 .clone()
                 .unwrap_or_default()
                 .iter()
-                .filter(|_| !deleted)
+                .filter(|a| !deleted && !my_self.refuses(a, m.user_id.as_deref(), m.created_at))
                 .map(|a| {
                     let kind = kind_of(a);
                     let pic = match kind {
@@ -1735,8 +1744,25 @@ impl Conv {
         }
     }
 
-    fn mic_start(&self, app: &App) {
-        if self.recorder.borrow().is_some() {
+    /// Says in the chat, as its newest line, who else has voice notes off. False when nobody has.
+    fn say_voice_notes_off(self: &Rc<Self>, app: &Rc<App>) -> bool {
+        let me = app.me_id();
+        let Some(room) = self.room(app) else { return false };
+        let others: Vec<_> = room.members.unwrap_or_default().into_iter().filter(|m| m.id.as_deref() != Some(me.as_str())).map(|m| m.id.as_deref().and_then(|id| app.user(id)).unwrap_or(m)).collect();
+        let Some(line) = hearth_core::models::voice_notes_off_line(others.iter()) else { return false };
+        // said again, the line moves down instead of piling up
+        self.extra_lines.borrow_mut().retain(|(_, text)| *text != line);
+        self.system_line(app, &line);
+        self.win.invoke_scroll_to_end();
+        true
+    }
+
+    fn mic_start(self: &Rc<Self>, app: &Rc<App>) {
+        if self.recorder.borrow().is_some() || app.me().voice_notes_off() {
+            return;
+        }
+        // in a group the others still get it
+        if self.say_voice_notes_off(app) && !self.win.get_is_group() {
             return;
         }
         let mic = app.prefs.borrow().mic.clone();

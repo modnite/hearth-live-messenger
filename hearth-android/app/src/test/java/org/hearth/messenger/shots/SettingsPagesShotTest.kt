@@ -50,7 +50,7 @@ class SettingsPagesShotTest {
     @Test fun b4() = shot("b4-chats-calls", 390, 844) {
         HearthTheme {
             ChatCallSettingsView(
-                ChatCallState(false, false, true, false, true, true, true, false, "Key 7"),
+                ChatCallState(false, false, true, false, true, true, true, false, "Key 7", voiceNotes = true),
                 n, sw, sw, sw, n, sw, sw, sw, sw, sw, n,
             )
         }

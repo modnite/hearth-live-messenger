@@ -54,9 +54,39 @@ pub struct HearthUser {
     pub wallpaper: Option<String>,
     pub status: Option<String>,
     pub status_message: Option<String>,
+    /// When this person switched voice notes off, 0 while they are on. None: the server is too old to know.
+    #[serde(deserialize_with = "said")]
+    pub voice_notes_off_since: Option<i64>,
+}
+
+/// A null the server sent, told apart from a field it does not know.
+fn said<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(Some(Option::<i64>::deserialize(d)?.unwrap_or(0)))
+}
+
+/// "Mira has voice notes turned off.", for the other people of a chat who do; None when nobody does.
+pub fn voice_notes_off_line<'a>(others: impl Iterator<Item = &'a HearthUser>) -> Option<String> {
+    let names: Vec<&str> = others.filter(|u| u.voice_notes_off()).map(|u| u.name()).collect();
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(format!("{one} has voice notes turned off.")),
+        [some @ .., last] => Some(format!("{} and {last} have voice notes turned off.", some.join(", "))),
+    }
 }
 
 impl HearthUser {
+    pub fn voice_notes_off(&self) -> bool {
+        self.voice_notes_off_since.unwrap_or(0) > 0
+    }
+    /// Whether this is a voice note that came to me while I have them off. Older ones still play.
+    pub fn refuses(&self, a: &Attachment, from: Option<&str>, at: i64) -> bool {
+        self.voice_notes_off() && from != self.id.as_deref() && at >= self.voice_notes_off_since.unwrap_or(0) && a.is_voice()
+    }
+    /// Whether a message is nothing but voice notes I don't take.
+    pub fn refuses_all_of(&self, m: &Message) -> bool {
+        let files = m.attachments.as_deref().unwrap_or_default();
+        m.body.as_deref().unwrap_or("").is_empty() && !files.is_empty() && files.iter().all(|a| self.refuses(a, m.user_id.as_deref(), m.created_at))
+    }
     pub fn is_online(&self) -> bool {
         self.status.as_deref() == Some(presence::ONLINE)
     }
@@ -775,6 +805,31 @@ pub(crate) mod tests {
         }}"#,
             message_json()
         )
+    }
+
+    #[test]
+    fn voice_notes_switched_off() {
+        let user = |s: &str| serde_json::from_str::<HearthUser>(s).unwrap();
+        assert_eq!(user(r#"{"id":"me"}"#).voice_notes_off_since, None);
+        assert_eq!(user(r#"{"id":"me","voiceNotesOffSince":null}"#).voice_notes_off_since, Some(0));
+        let me = user(r#"{"id":"me","displayName":"Me","voiceNotesOffSince":100}"#);
+        let msg = |from: &str, at: i64, name: &str, body: &str| Message {
+            user_id: Some(from.into()),
+            created_at: at,
+            body: Some(body.into()),
+            attachments: Some(vec![Attachment { filename: Some(name.into()), mime: Some("audio/aac".into()), ..Default::default() }]),
+            ..Default::default()
+        };
+        assert!(me.refuses_all_of(&msg("sam", 200, "voice-1.aac", "")));
+        assert!(!me.refuses_all_of(&msg("sam", 50, "voice-1.aac", "")));
+        assert!(!me.refuses_all_of(&msg("sam", 200, "song.aac", "")));
+        assert!(!me.refuses_all_of(&msg("sam", 200, "voice-1.aac", "listen")));
+        assert!(!me.refuses_all_of(&msg("me", 200, "voice-1.aac", "")));
+
+        let (sam, ann) = (user(r#"{"displayName":"Sam","voiceNotesOffSince":1}"#), user(r#"{"displayName":"Ann","voiceNotesOffSince":null}"#));
+        assert_eq!(voice_notes_off_line([&ann].into_iter()), None);
+        assert_eq!(voice_notes_off_line([&ann, &sam].into_iter()).unwrap(), "Sam has voice notes turned off.");
+        assert_eq!(voice_notes_off_line([&me, &sam, &sam].into_iter()).unwrap(), "Me, Sam and Sam have voice notes turned off.");
     }
 
     #[test]

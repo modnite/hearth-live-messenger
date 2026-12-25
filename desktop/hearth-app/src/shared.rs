@@ -238,6 +238,7 @@ impl Shared {
         self.columns.set(cols);
         self.win.set_cell(side);
         let tab = self.win.get_tab();
+        let me = app.me();
         let items = self.media.items.borrow();
         let mut lines: Vec<Line> = vec![];
         let mut y = 0.0;
@@ -249,7 +250,7 @@ impl Shared {
                 1 => k.document() || matches!(k, Kind::File | Kind::Audio),
                 _ => k == Kind::Voice,
             };
-            if !here {
+            if !here || me.refuses(&m.attachment, m.user_id.as_deref(), m.created_at) {
                 continue;
             }
             let label = when(m.created_at).format("%B %Y").to_string();
