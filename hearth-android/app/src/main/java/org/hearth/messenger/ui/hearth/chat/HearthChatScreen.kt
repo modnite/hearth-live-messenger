@@ -338,8 +338,13 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
 
     DisposableEffect(roomId) {
         app.repo.enterRoom(roomId)
-        app.notifier.cancelRoom(roomId)
         onDispose { app.repo.leaveRoomView(roomId) }
+    }
+    // Also each time the app comes back to this chat, not only when the chat is opened.
+    androidx.lifecycle.compose.LifecycleStartEffect(roomId) {
+        app.repo.shown(roomId)
+        app.notifier.cancelRoom(roomId)
+        onStopOrDispose { app.repo.hidden(roomId) }
     }
 
     // Tell the others while typing, and stop a few seconds after the last key.

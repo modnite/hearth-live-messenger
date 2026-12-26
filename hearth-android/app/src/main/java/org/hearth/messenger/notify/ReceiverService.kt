@@ -59,6 +59,8 @@ class ReceiverService : Service() {
                     app.api.ackNotifications(token, batch.cursor)
                     app.store.notifyCursor = batch.cursor
                 }
+                // Slower than Android's limit on updates; a chat's messages wait on the server meanwhile.
+                if (batch.events.isNotEmpty()) delay(250)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -103,13 +105,16 @@ object NotifyPump {
     fun handle(app: org.hearth.messenger.HearthApp, event: org.hearth.messenger.data.NativeEvent) {
         val payload = event.payload
         if (event.kind == "cancel") {
-            payload.roomId?.let { app.notifier.cancelRoom(it) }
+            // The server only takes back rings. The chat's unread messages keep their notification.
+            payload.roomId?.let { if (payload.tag?.startsWith("call-") == true) app.callNotifier.stop(it) else app.notifier.cancelRoom(it) }
             return
         }
-        // Looking at that chat right now: the screen already shows it.
-        if (app.repo.appVisible && payload.roomId != null && app.repo.viewingRoom == payload.roomId) return
-        // The live connection already delivered it and the app is in front.
-        if (app.repo.appVisible) return
+        // That chat is on the screen right now.
+        if (payload.roomId != null && app.repo.isOnScreen(payload.roomId)) return
+        // The app is in front: it rings and buzzes for calls and nudges itself. A message in another chat still gets its notification,
+        // because "in front" is also a call in its small floating window, or a chat window beside other apps.
+        val message = payload.tag?.startsWith("call-") != true && payload.tag?.startsWith("nudge-") != true
+        if (app.repo.appVisible && !message) return
         if (payload.tag?.startsWith("call-") == true) {
             // Calls are announced by the realtime ring while the app is alive; the call screen (CallNotifier) handles the rest.
             app.callNotifier.ring(payload)
@@ -121,7 +126,7 @@ object NotifyPump {
             app.notifier.nudge(payload)
             return
         }
-        app.notifier.message(payload, app.prefs.previews.value)
+        app.notifier.message(payload, app.prefs.previews.value, event.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis())
     }
 }
 

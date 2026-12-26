@@ -6,6 +6,9 @@ One entry per release. All dates are 2026.
 - Encrypted video calls and screen sharing are lighter too on phones whose chip can't make VP8. If the others can't show the new video, the phone goes back to the old one by itself.
 - Fixed: when someone ended a call for everyone, the phone could join it again by itself and stay in it alone.
 - Fixed: music or a video that paused for a call starts again after it, and the speaker is let go when the call ends.
+- Fixed: missing message notifications. During a call in its small floating window, and whenever Hearth was open on another screen, new messages in other chats gave none, so only the older ones stayed on the phone.
+- Fixed: a call that ended or stopped ringing took that chat's message notifications away with it.
+- Swiping a notification away clears its old messages for good, and coming back to an open chat clears its notification.
 
 ## 1.25.2 (26 Dec)
 - Fixed: someone on a slow connection got no picture of a shared screen. Now they get a smaller one.

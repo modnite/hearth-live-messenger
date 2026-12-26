@@ -18,6 +18,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             org.hearth.messenger.call.CallController.ACTION_MUTE -> { app.callController?.toggleMic(); return }
         }
         val room = intent.getStringExtra(Notifier.EXTRA_ROOM) ?: return
+        if (intent.action == Notifier.ACTION_DISMISSED) { app.notifier.dismissed(room); return }
         val pending = goAsync()
         when (intent.action) {
             Notifier.ACTION_REPLY -> {
