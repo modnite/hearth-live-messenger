@@ -203,6 +203,8 @@ pub struct SoftwareRenderer {
     pub(crate) rendering_metrics_collector: Option<Rc<RenderingMetricsCollector>>,
     #[cfg(feature = "systemfonts")]
     pub(crate) text_layout_cache: sharedparley::TextLayoutCache,
+    /// Hearth: pictures at the size they have on screen (smooth.rs)
+    pub(crate) kept: core::cell::RefCell<crate::smooth::Kept>,
 }
 
 impl Default for SoftwareRenderer {
@@ -217,6 +219,7 @@ impl Default for SoftwareRenderer {
             repaint_buffer_type: Default::default(),
             #[cfg(feature = "systemfonts")]
             text_layout_cache: Default::default(),
+            kept: Default::default(),
         }
     }
 }

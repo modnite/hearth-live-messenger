@@ -3,12 +3,167 @@
 
 //! Added by Hearth: smooth scaling for pictures. The renderer picks one source pixel per screen pixel, which leaves photos grainy and
 //! small text in screenshots broken. Here every screen pixel is the average of the source pixels it covers, and an enlarged picture is
-//! blended between its pixels.
+//! blended between its pixels. That is slow, so a scaled picture is kept (`Kept`) and copied for as long as it is on screen: without it,
+//! scrolling a chat smoothed every photo and avatar again for each step.
 
-use super::Fixed;
 use super::draw_functions::{PremultipliedRgbaColor, TargetPixel};
+use super::scene::{SceneTexture, SceneTextureExtra, SharedBufferData};
+use super::target_pixel_buffer::{DrawTextureArgs, TextureDataContainer};
+use super::{Fixed, PhysicalRect, RenderingRotation};
 use alloc::vec::Vec;
-use i_slint_core::graphics::TexturePixelFormat;
+use i_slint_core::graphics::{SharedImageBuffer, TexturePixelFormat};
+
+/// The most screen pixels a kept picture has. A larger one (a photo zoomed in) is smoothed as it is drawn.
+const LARGEST: usize = 1 << 20;
+/// All kept pictures of a window together, in pixels: 24 MB.
+const ROOM: usize = 6 << 20;
+/// A picture not drawn for this many frames is let go.
+const UNUSED: u32 = 120;
+
+/// A picture at the size it has on screen.
+struct Small {
+    /// Holding on to it keeps its address from being given to another picture.
+    source: SharedImageBuffer,
+    source_rect: PhysicalRect,
+    width: usize,
+    height: usize,
+    pixels: Vec<PremultipliedRgbaColor>,
+    /// The rows that are drawn. A photo that scrolls into view is smoothed row by row.
+    done: Vec<bool>,
+    used: u32,
+}
+
+/// The scaled pictures of a window.
+#[derive(Default)]
+pub(crate) struct Kept {
+    pictures: Vec<Small>,
+    frame: u32,
+}
+
+fn bytes(b: &SharedImageBuffer) -> Option<&[u8]> {
+    match b {
+        SharedImageBuffer::RGB8(b) => Some(b.as_bytes()),
+        SharedImageBuffer::RGBA8(b) => Some(b.as_bytes()),
+        _ => None,
+    }
+}
+
+impl Kept {
+    pub(crate) fn next_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+        let frame = self.frame;
+        self.pictures.retain(|p| frame.wrapping_sub(p.used) <= UNUSED);
+    }
+
+    /// The part of `args` inside `clip`, ready to be copied, and where it goes. None when this isn't a picture to smooth.
+    pub(crate) fn scaled(
+        &mut self,
+        args: &DrawTextureArgs,
+        clip: &PhysicalRect,
+    ) -> Option<(SceneTexture<'_>, PhysicalRect)> {
+        let TextureDataContainer::Shared {
+            buffer: SharedBufferData::SharedImage(source),
+            source_rect,
+        } = &args.data
+        else {
+            return None;
+        };
+        let address = bytes(source)?.as_ptr();
+        let (width, height) = (args.dst_width, args.dst_height);
+        if args.tiling.is_some()
+            || args.colorize.is_some_and(|c| c.alpha() != 0)
+            || args.rotation != RenderingRotation::NoRotation
+            || width == 0
+            || height == 0
+            || width.checked_mul(height)? > LARGEST
+        {
+            return None;
+        }
+        let (texture, geometry) = SceneTexture::from_target_texture(args, clip)?;
+        if geometry.is_empty() {
+            return None;
+        }
+        let left = usize::try_from(geometry.origin.x as isize - args.dst_x).ok()?;
+        let top = usize::try_from(geometry.origin.y as isize - args.dst_y).ok()?;
+        let (across, down) = (geometry.size.width as usize, geometry.size.height as usize);
+
+        let found = self.pictures.iter().position(|p| {
+            bytes(&p.source).is_some_and(|b| b.as_ptr() == address)
+                && p.source.size() == source.size()
+                && p.source_rect == *source_rect
+                && (p.width, p.height) == (width, height)
+        });
+        let size = texture.source_size().cast::<i32>();
+        let (dx, dy) = (
+            Fixed::<i32, 8>::from_fixed(texture.extra.dx),
+            Fixed::<i32, 8>::from_fixed(texture.extra.dy),
+        );
+        let draw = |out: &mut [PremultipliedRgbaColor], row: usize| {
+            line(
+                out,
+                texture.data,
+                texture.format,
+                texture.pixel_stride as usize,
+                (size.width, size.height),
+                0xff,
+                (Fixed::default(), dy * row as i32),
+                (dx, dy),
+            )
+        };
+        let index = match found {
+            Some(i) => i,
+            None => {
+                let mut pixels = alloc::vec![PremultipliedRgbaColor::default(); width * height];
+                let mut done = alloc::vec![false; height];
+                if !draw(&mut pixels[top * width..][..width], top) {
+                    return None;
+                }
+                done[top] = true;
+                let mut held: usize = self.pictures.iter().map(|p| p.pixels.len()).sum();
+                while held + pixels.len() > ROOM {
+                    let frame = self.frame;
+                    let oldest = (0..self.pictures.len())
+                        .max_by_key(|i| frame.wrapping_sub(self.pictures[*i].used))?;
+                    held -= self.pictures.swap_remove(oldest).pixels.len();
+                }
+                self.pictures.push(Small {
+                    source: source.clone(),
+                    source_rect: *source_rect,
+                    width,
+                    height,
+                    pixels,
+                    done,
+                    used: self.frame,
+                });
+                self.pictures.len() - 1
+            }
+        };
+        let p = &mut self.pictures[index];
+        p.used = self.frame;
+        for row in top..top + down {
+            if !p.done[row] {
+                p.done[row] = draw(&mut p.pixels[row * width..][..width], row);
+            }
+        }
+        let one = Fixed::from_integer(1);
+        let part = &p.pixels[top * width + left..][..(down - 1) * width + across];
+        Some((
+            SceneTexture {
+                data: bytemuck::cast_slice(part),
+                format: TexturePixelFormat::RgbaPremultiplied,
+                pixel_stride: width as u16,
+                extra: SceneTextureExtra {
+                    dx: one,
+                    dy: one,
+                    off_x: Fixed::default(),
+                    off_y: Fixed::default(),
+                    ..texture.extra
+                },
+            },
+            geometry,
+        ))
+    }
+}
 
 /// The source pixels under one screen pixel that starts at `at` (1/256 px) and is `step` wide, with their shares, which add up to 65536.
 fn cover(at: i64, step: i64, size: i64, mut each: impl FnMut(usize, u32)) {
