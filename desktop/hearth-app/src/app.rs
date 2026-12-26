@@ -167,6 +167,7 @@ pub fn run() -> anyhow::Result<()> {
         });
     }
     slint::run_event_loop_until_quit()?;
+    app.prefs.borrow().save(); // one that failed while it ran gets another go
     crate::tray::stop();
     crate::notify::clear_all();
     // the window closed: leave any call cleanly, sign the socket off

@@ -28,7 +28,7 @@ const DAY_MS: i64 = 20 * 3600 * 1000;
 static NEW_INSTALL: AtomicBool = AtomicBool::new(false);
 
 pub fn note_install() {
-    NEW_INSTALL.store(!hearth_core::store::sign_in_file().exists() && !crate::prefs::path().exists(), Ordering::Relaxed);
+    NEW_INSTALL.store(!hearth_core::store::sign_in_file().exists() && !crate::prefs::saved_before(), Ordering::Relaxed);
 }
 
 fn new_install() -> bool {
