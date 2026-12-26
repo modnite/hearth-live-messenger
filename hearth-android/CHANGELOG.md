@@ -6,6 +6,7 @@ One entry per release. All dates are 2026.
 - Video calls and screen sharing are lighter on phones whose chip can't make VP8, such as the Galaxy S23: the chip now makes the video instead of the processor.
 - In a call, the app asks for other people's cameras only as large as they are drawn.
 - Chats need less work to scroll and type in, and the call clock no longer redraws the whole call.
+- Fixed: leaving the app from the screen before a call (Start call, Answer) left the camera and microphone running in the background. They stop now, and come back when you return.
 
 ## 1.25.1 (25 Dec)
 - While someone sends a file, photo, video or voice note, or records one, the others in the chat see it where "is typing…" shows.

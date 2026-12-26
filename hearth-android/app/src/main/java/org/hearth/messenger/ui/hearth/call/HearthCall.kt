@@ -170,6 +170,17 @@ private fun HearthLobby(controller: CallController, state: CallState, answering:
         if (listen) meter.start() else meter.stop()
         onDispose { meter.stop() }
     }
+    // Out of sight: the camera and the microphone rest. Done here and not by a composition, because nothing is composed while the screen is hidden.
+    val listening by androidx.compose.runtime.rememberUpdatedState(listen)
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) { meter.stop(); controller.restLobby() }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) { controller.wakeLobby(); if (listening) meter.start() }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val micLevel by meter.level.collectAsState()
     PreCallView(
         state = PreCallState(

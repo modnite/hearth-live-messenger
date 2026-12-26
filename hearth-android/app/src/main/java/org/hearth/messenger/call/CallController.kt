@@ -271,6 +271,25 @@ class CallController(private val app: HearthApp) {
         if (_state.value.camOn) startCamera()
     }
 
+    private var resting = false
+
+    /**
+     * The screen before the call went out of sight (another app, the screen off): its camera stops, because nobody is in a call yet and a preview
+     * nobody sees costs as much as one on screen. [wakeLobby] brings it back.
+     */
+    fun restLobby() {
+        if (_state.value.phase != Phase.Lobby && _state.value.phase != Phase.Failed) return
+        if (!_state.value.camOn) return
+        resting = true
+        stopCamera()
+    }
+
+    fun wakeLobby() {
+        if (!resting) return
+        resting = false
+        if (_state.value.phase == Phase.Lobby || _state.value.phase == Phase.Failed) startCamera()
+    }
+
     private fun ensureRoom(): Room {
         room?.let { return it }
         // A released room owns/stops its handler. Never share it with a rejoin.
@@ -629,6 +648,7 @@ class CallController(private val app: HearthApp) {
         val s = _state.value
         val roomId = s.roomId ?: return
         if (s.phase != Phase.Lobby) return
+        wakeLobby()
         _state.update { it.copy(phase = Phase.Connecting, error = null) }
         CallService.start(app)
         val live = app.repo.calls.value[roomId]
@@ -863,6 +883,7 @@ class CallController(private val app: HearthApp) {
         val leaving = roomId != null && (s.phase == Phase.Connected || s.phase == Phase.Connecting)
         stopCamera()
         heldForBackground = false
+        resting = false
         job?.cancel()
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
