@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-camera = ["dep:openh264"]  # a folder of pictures instead of a webcam, see src/camera.rs, and a made-up graphics chip, see src/chip.rs
+test-camera = ["dep:openh264", "dep:ash"]  # a folder of pictures instead of a webcam, see src/camera.rs, and a made-up graphics chip, see src/chip.rs
 
 [dependencies]
 livekit = { version = "0.14", features = ["rustls-tls-native-roots"] }
@@ -16,6 +16,7 @@ log = { workspace = true }
 futures = { workspace = true }
 cpal = "0.15"
 openh264 = { version = "0.9", default-features = false, features = ["libloading"], optional = true }
+ash = { version = "0.38", optional = true }  # Linux always has it, elsewhere only for trying src/vulkan.rs
 zune-jpeg = "0.5.17"  # from here on it can leave a picture in its own colours
 
 # Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.
@@ -25,6 +26,7 @@ livekit = { version = "0.14", features = ["rustls-tls-native-roots", "glib-main-
 libloading = "0.8"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }  # is there a screen cast portal
 v4l = "0.14"
+ash = "0.38"  # Vulkan, loaded at run time (src/vulkan.rs)
 
 # Webcams: Media Foundation (src/mf.rs) and DirectShow (src/dshow.rs).
 [target.'cfg(windows)'.dependencies.windows]
@@ -40,3 +42,7 @@ windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win3
 
 [dev-dependencies]
 env_logger = "0.11"
+
+[[example]]
+name = "try_vulkan"
+required-features = ["test-camera"]

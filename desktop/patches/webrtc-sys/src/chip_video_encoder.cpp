@@ -14,6 +14,7 @@
 #include "api/video/video_frame.h"
 #include "api/video_codecs/video_encoder_software_fallback_wrapper.h"
 #include "common_video/h264/h264_bitstream_parser.h"
+#include "common_video/h264/h264_common.h"
 #include "modules/video_coding/include/video_codec_interface.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
@@ -327,8 +328,32 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder, private Resting {
   bool failed_ = false;
 };
 
+// The same picture with four-byte start codes and only what is needed to read it, like `tidy` in h264.rs: drivers write it in
+// their own ways, and in an encrypted call the others can't read it unless it has the form it gets on arrival.
+std::vector<uint8_t> Tidy(const uint8_t* data, size_t len, bool* key) {
+  std::vector<uint8_t> tidy;
+  tidy.reserve(len + 32);
+  for (const auto& part : webrtc::H264::FindNaluIndices({data, len})) {
+    const uint8_t* begin = data + part.payload_start_offset;
+    size_t size = part.payload_size;
+    while (size > 0 && begin[size - 1] == 0) {
+      size--;
+    }
+    if (size == 0) {
+      continue;
+    }
+    const int type = begin[0] & 31;
+    if (type == webrtc::H264::kSlice || type == webrtc::H264::kIdr || type == webrtc::H264::kSps || type == webrtc::H264::kPps) {
+      *key |= type == webrtc::H264::kIdr;
+      tidy.insert(tidy.end(), {0, 0, 0, 1});
+      tidy.insert(tidy.end(), begin, begin + size);
+    }
+  }
+  return tidy;
+}
+
 // LiveKit's encoders report a failure as an error, on which WebRTC would only try the next picture.
-class FailuresHandOver final : public webrtc::VideoEncoder, private Resting {
+class FailuresHandOver final : public webrtc::VideoEncoder, private Resting, private webrtc::EncodedImageCallback {
  public:
   explicit FailuresHandOver(std::unique_ptr<webrtc::VideoEncoder> encoder) : encoder_(std::move(encoder)) { Watch(); }
   ~FailuresHandOver() override { Unwatch(); }
@@ -346,7 +371,14 @@ class FailuresHandOver final : public webrtc::VideoEncoder, private Resting {
   }
   int32_t RegisterEncodeCompleteCallback(webrtc::EncodedImageCallback* callback) override {
     webrtc::MutexLock lock(&lock_);
-    return encoder_->RegisterEncodeCompleteCallback(callback);
+    if (callback) {
+      callback_ = callback;
+      return encoder_->RegisterEncodeCompleteCallback(this);
+    }
+    // nothing comes any more once this is back
+    const int32_t result = encoder_->RegisterEncodeCompleteCallback(nullptr);
+    callback_ = nullptr;
+    return result;
   }
   int32_t Release() override {
     webrtc::MutexLock lock(&lock_);
@@ -385,9 +417,38 @@ class FailuresHandOver final : public webrtc::VideoEncoder, private Resting {
   }
   void OnPacketLossRateUpdate(float loss) override { encoder_->OnPacketLossRateUpdate(loss); }
   void OnRttUpdate(int64_t rtt_ms) override { encoder_->OnRttUpdate(rtt_ms); }
-  EncoderInfo GetEncoderInfo() const override { return encoder_->GetEncoderInfo(); }
+  EncoderInfo GetEncoderInfo() const override {
+    EncoderInfo info = encoder_->GetEncoderInfo();
+    // H.264 has no odd sizes, and a shared window can have one
+    info.requested_resolution_alignment = std::max<uint32_t>(info.requested_resolution_alignment, 2);
+    return info;
+  }
 
  private:
+  // On the encoder's own thread, so without the lock.
+  Result OnEncodedImage(const webrtc::EncodedImage& image, const webrtc::CodecSpecificInfo* info) override {
+    webrtc::EncodedImageCallback* const callback = callback_;
+    if (!callback) {
+      return Result(Result::OK);
+    }
+    bool key = false;
+    const std::vector<uint8_t> tidy = Tidy(image.data(), image.size(), &key);
+    webrtc::EncodedImage plain = image;
+    plain.SetEncodedData(webrtc::EncodedImageBuffer::Create(tidy.data(), tidy.size()));
+    webrtc::CodecSpecificInfo plain_info = *info;
+    // some make key pictures by themselves now and then without saying so
+    if (key) {
+      plain._frameType = webrtc::VideoFrameType::kVideoFrameKey;
+      plain_info.codecSpecific.H264.idr_frame = true;
+    }
+    return callback->OnEncodedImage(plain, &plain_info);
+  }
+  void OnFrameDropped(uint32_t rtp_time, int spatial_id, bool end) override {
+    if (webrtc::EncodedImageCallback* const callback = callback_) {
+      callback->OnFrameDropped(rtp_time, spatial_id, end);
+    }
+  }
+
   void RestIfIdle(int64_t now_ms) override {
     webrtc::MutexLock lock(&lock_);
     if (settings_ && !resting_ && !failed_ && now_ms - last_picture_ms_ > kRestAfterMs) {
@@ -406,6 +467,7 @@ class FailuresHandOver final : public webrtc::VideoEncoder, private Resting {
 
   webrtc::Mutex lock_;
   std::unique_ptr<webrtc::VideoEncoder> encoder_;
+  std::atomic<webrtc::EncodedImageCallback*> callback_{nullptr};
   webrtc::VideoCodec codec_;
   std::optional<Settings> settings_;
   std::optional<RateControlParameters> rates_;

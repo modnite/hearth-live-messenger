@@ -1,10 +1,13 @@
-// Hearth: whether the graphics chip's encoder on Linux (VA-API) can be trusted. The app runs this in a process of its own
+// Hearth: whether the graphics chip's encoder on Linux (VA-API or Vulkan) can be trusted. The app runs this in a process of its own
 // before a call uses the chip, because a driver can take the whole program down or never come back.
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "api/environment/environment_factory.h"
@@ -15,6 +18,7 @@
 #include "modules/video_coding/codecs/h264/include/h264.h"
 #include "modules/video_coding/include/video_codec_interface.h"
 #include "modules/video_coding/include/video_error_codes.h"
+#include "chip_video_encoder.h"
 
 #if defined(USE_VAAPI_VIDEO_CODEC)
 #include "vaapi/vaapi_encoder_factory.h"
@@ -111,6 +115,13 @@ int Try(const webrtc::Environment& env, webrtc::VideoEncoder& encoder, int w, in
     if (encoder.Encode(frame, &types) < 0) {
       return 12;
     }
+    // the app's own encoder opens on another thread and leaves out what comes meanwhile
+    for (int waited = 0; n == 0 && kept.made.empty() && waited < 300; waited++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      if (encoder.Encode(frame, &types) < 0) {
+        return 12;
+      }
+    }
   }
   if (kept.made.size() != kPictures) {
     return 13;
@@ -146,35 +157,45 @@ int Try(const webrtc::Environment& env, webrtc::VideoEncoder& encoder, int w, in
   return 0;
 }
 
+// The same numbers as `Which` in chip.rs.
+enum Which { kVaapi = 0, kSoftware = 1, kOffered = 2 };
+
+std::unique_ptr<webrtc::VideoEncoder> Open(const webrtc::Environment& env, int32_t which) {
+  switch (which) {
+    case kSoftware:
+      return webrtc::CreateH264Encoder(env, webrtc::H264EncoderSettings());
+    case kOffered:
+      return livekit_ffi::HasChip() ? livekit_ffi::CreateChipEncoder() : nullptr;
+  }
+#if defined(USE_VAAPI_VIDEO_CODEC)
+  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
+    webrtc::VAAPIVideoEncoderFactory factory;
+    return factory.Create(env, factory.GetSupportedFormats().front());
+  }
+#endif
+  return nullptr;
+}
+
 }  // namespace
 
-// `software`: the check itself is tried, with the processor's encoder. 0: the chip can be trusted, 10: there is none.
-extern "C" int32_t hearth_check_chip(bool software) {
+// 0: the chip can be trusted, 10: there is none, otherwise what went wrong.
+extern "C" int32_t hearth_check_chip(int32_t which) {
   const webrtc::Environment env = webrtc::CreateEnvironment();
-  std::vector<std::unique_ptr<webrtc::VideoEncoder>> encoders;
-  // a call has all three open at once
-  const int sizes[][2] = {{1280, 720}, {640, 360}, {320, 180}};
-  for (size_t i = 0; i < 3; i++) {
-    std::unique_ptr<webrtc::VideoEncoder> encoder;
-    if (software) {
-      encoder = webrtc::CreateH264Encoder(env, webrtc::H264EncoderSettings());
-    } else {
-#if defined(USE_VAAPI_VIDEO_CODEC)
-      if (!webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
+  // a call with a camera and a shared screen has the first four open at once; the last one is no whole number of blocks wide
+  const std::vector<std::vector<std::pair<int, int>>> rounds = {{{1280, 720}, {640, 360}, {320, 180}, {1920, 1080}}, {{1366, 768}}};
+  for (const auto& sizes : rounds) {
+    std::vector<std::unique_ptr<webrtc::VideoEncoder>> encoders;
+    for (size_t i = 0; i < sizes.size(); i++) {
+      auto encoder = Open(env, which);
+      if (!encoder) {
         return 10;
       }
-      webrtc::VAAPIVideoEncoderFactory factory;
-      encoder = factory.Create(env, factory.GetSupportedFormats().front());
-#endif
+      encoders.push_back(std::move(encoder));
     }
-    if (!encoder) {
-      return 10;
-    }
-    encoders.push_back(std::move(encoder));
-  }
-  for (size_t i = 0; i < 3; i++) {
-    if (const int wrong = Try(env, *encoders[i], sizes[i][0], sizes[i][1])) {
-      return wrong;
+    for (size_t i = 0; i < sizes.size(); i++) {
+      if (const int wrong = Try(env, *encoders[i], sizes[i].first, sizes[i].second)) {
+        return wrong;
+      }
     }
   }
   return 0;

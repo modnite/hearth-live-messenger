@@ -1261,7 +1261,13 @@ static int render_sequence(VA264Context* context) {
   VAEncMiscParameterBuffer *misc_param, *misc_param_tmp;
   VAEncMiscParameterRateControl* misc_rate_ctrl;
 
-  context->seq_param.level_idc = 41 /*SH_LEVEL_3*/;
+  // Hearth: a shared screen may be larger or faster than level 4.1 allows
+  const int blocks = context->frame_width_mbaligned / 16 * (context->frame_height_mbaligned / 16);
+  const int per_second = blocks * context->config.frame_rate;
+  context->seq_param.level_idc = blocks <= 8192 && per_second <= 245760   ? 41
+                                 : blocks <= 8704 && per_second <= 522240 ? 42
+                                 : per_second <= 983040                   ? 51
+                                                                          : 52;
   context->seq_param.picture_width_in_mbs = context->frame_width_mbaligned / 16;
   context->seq_param.picture_height_in_mbs =
       context->frame_height_mbaligned / 16;

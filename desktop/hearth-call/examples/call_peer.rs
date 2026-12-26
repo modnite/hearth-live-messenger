@@ -3,6 +3,7 @@
 //! cargo run --release -p hearth-call --features test-camera --example call_peer -- <ws url> <token> <seconds>
 //! SHOWN=352x264 in the environment: it shows the other person's camera in that size (else as large as it comes).
 //! SHOWN=352x264,1280x720: it changes between them every 10 seconds. SAVE=<file.bmp>: the last picture. CAMERA=off.
+//! SHARE=8: it shares its screen after 8 seconds. Pictures of the other's screen are counted too.
 //! FLIP=3: its own camera goes off and on again every 3 seconds.
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ async fn main() {
     let mut kept = None;
     let flip: Option<u64> = std::env::var("FLIP").ok().and_then(|n| n.parse().ok());
     let mut flips = 0;
+    let mut share: Option<u64> = std::env::var("SHARE").ok().and_then(|n| n.parse().ok());
+    let mut shared = (0, 0, (0, 0));
     while Instant::now() < end {
         tick.tick().await;
         while let Ok(event) = events.try_recv() {
@@ -37,7 +40,16 @@ async fn main() {
             flips += 1;
             call.set_camera(flips % 2 == 0).await;
         }
+        if share.is_some_and(|after| begun.elapsed().as_secs() >= after) {
+            share = None;
+            call.share(None).await;
+        }
         let Some(id) = &other else { continue };
+        let screen = format!("{}{id}", hearth_call::SCREEN);
+        call.set_shown(&screen, (1280, 720), false);
+        if let Some(p) = call.picture(&screen).filter(|p| p.serial != shared.0) {
+            shared = (p.serial, shared.1 + 1, (p.width, p.height));
+        }
         if !shown.is_empty() {
             call.set_shown(id, shown[begun.elapsed().as_secs() as usize / 10 % shown.len()], true);
         }
@@ -55,6 +67,10 @@ async fn main() {
             let used = processor_time();
             let secs = (now - since).as_secs_f64();
             println!("{:4.0} s: {:4.1} pictures/s of {}x{}, longest gap {} ms, own processor {:.0} % of a core", begun.elapsed().as_secs_f64(), count as f64 / secs, size.0, size.1, gap.max(now - last).as_millis(), (used - busy).as_secs_f64() / secs * 100.0);
+            if shared.1 > 0 {
+                println!("        shared screen: {:.1} pictures/s of {}x{}", shared.1 as f64 / secs, shared.2.0, shared.2.1);
+                shared.1 = 0;
+            }
             (since, busy, count, gap) = (now, used, 0, Duration::ZERO);
         }
     }
