@@ -353,12 +353,13 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
         val background by app.prefs.callBackground.collectAsState()
         val colour by app.prefs.callColour.collectAsState()
         val echo by app.prefs.softwareEcho.collectAsState()
+        val lessNoise by app.prefs.lessNoise.collectAsState()
         val qualities = CallController.ShareQuality.entries
         CallSettings(
             CallSettingsState(
                 sharingScreen = state.screenOn, qualities = qualities.map { "${it.label} \u00B7 ${it.note}" }, quality = shareQuality.ordinal, qualityLabel = shareQuality.label,
                 lenses = state.lenses.map { CameraLens(it.id, lensWord(it), it.front) }, lensId = state.lens?.id,
-                background = background, colour = colour, mirror = mirrorSelf, fitVideo = shownFit, extraEcho = echo, grid = grid,
+                background = background, colour = colour, mirror = mirrorSelf, fitVideo = shownFit, extraEcho = echo, lessNoise = lessNoise, grid = grid,
             ),
             onShareScreen = {
                 settings = false
@@ -372,6 +373,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             onMirror = app.prefs::setMirrorSelfPicture,
             onFit = { controller.setFit(it) },
             onExtraEcho = controller::setExtraEcho,
+            onLessNoise = controller::setLessNoise,
             onGrid = { on -> controller.setGrid(on); if (on) { pinned = null; shareLeft = true } },
             onDismiss = { settings = false },
         )

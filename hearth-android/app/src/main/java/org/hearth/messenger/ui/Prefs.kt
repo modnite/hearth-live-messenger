@@ -191,6 +191,11 @@ class Prefs(context: Context) {
     val softwareEcho: StateFlow<Boolean> = _softwareEcho.asStateFlow()
     fun setSoftwareEcho(on: Boolean) { p.edit().putBoolean("softwareEcho", on).apply(); _softwareEcho.value = on }
 
+    /** Background noise is taken out of my microphone in calls. */
+    private val _lessNoise = setting { p.getBoolean("lessNoise", true) }
+    val lessNoise: StateFlow<Boolean> = _lessNoise.asStateFlow()
+    fun setLessNoise(on: Boolean) { p.edit().putBoolean("lessNoise", on).apply(); _lessNoise.value = on }
+
     /** The accent colour (an ARGB number), or null for Hearth Live Messenger's own orange. */
     private val _accent = setting { if (p.contains("accent")) p.getInt("accent", 0) else null }
     val accent: StateFlow<Int?> = _accent.asStateFlow()

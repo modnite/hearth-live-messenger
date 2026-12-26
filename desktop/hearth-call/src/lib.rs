@@ -17,6 +17,7 @@
 mod audio;
 mod background;
 mod camera;
+mod echo;
 mod line;
 #[cfg(windows)]
 mod dshow;
@@ -111,6 +112,7 @@ struct State {
     video_readers: HashMap<String, JoinHandle<()>>,
     events_task: Option<JoinHandle<()>>,
     mic_device: Option<String>,
+    keep_noise: bool,
     speaker_device: Option<String>,
     camera_device: Option<String>,
     screen: Option<screen::ScreenShare>,
@@ -229,6 +231,15 @@ impl CallEngine {
         s.mic_device = id;
     }
 
+    /// Whether background noise is taken out of the microphone (it is unless told otherwise).
+    pub fn set_less_noise(&self, on: bool) {
+        let mut s = self.inner.state.lock();
+        s.keep_noise = !on;
+        if let Some(audio) = &s.audio {
+            audio.set_less_noise(on);
+        }
+    }
+
     pub fn pick_speaker(&self, id: Option<String>) {
         let mut s = self.inner.state.lock();
         if let Some(audio) = &s.audio {
@@ -315,7 +326,7 @@ impl CallEngine {
                 let on_devices: audio::DeviceSink = Arc::new(move |d| {
                     let _ = events.send(CallEvent::Devices(d));
                 });
-                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, on_error, on_devices);
+                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, !s.keep_noise, on_error, on_devices);
                 for id in &s.muted_for_me {
                     a.set_muted(id, true);
                 }

@@ -216,11 +216,13 @@ export component CallWindow inherits Window {
     property <bool> settings-open: false;
     property <string> list-open;                        // the settings row whose list is out
     in-out property <bool> mirror-me: true;
+    in-out property <bool> less-noise: true;
     in-out property <int> backdrop: 0;                  // 0 as it is, 1 blurred, 2 removed
     in-out property <[color]> colours;
     in-out property <int> colour-index: 0;
     callback set-mirror(bool);
     callback set-fit(bool);
+    callback pick-less-noise(bool);
     callback pick-background(int, int);                 // kind, colour
     // for the demo pictures
     in property <bool> show-mute: false;
@@ -569,6 +571,7 @@ export component CallWindow inherits Window {
                 padding: 8px;
                 SettingRow { text: "Microphone"; value: root.mics.length == 0 ? "None" : root.mics[root.mic-index]; open: root.list-open == "mic"; clicked => { root.list-open = root.list-open == "mic" ? "" : "mic"; } }
                 if root.list-open == "mic": ChoiceList { names: root.mics; picked: root.mic-index; pick(i) => { root.pick-device("mic", i); root.list-open = ""; } }
+                SettingRow { text: "Noise cancelling"; HearthSwitch { off-colour: #3a4b57; checked <=> root.less-noise; toggled(on) => { root.pick-less-noise(on); } } }
                 SettingRow { text: "Speaker"; value: root.speakers.length == 0 ? "None" : root.speakers[root.speaker-index]; open: root.list-open == "speaker"; clicked => { root.list-open = root.list-open == "speaker" ? "" : "speaker"; } }
                 if root.list-open == "speaker": ChoiceList { names: root.speakers; picked: root.speaker-index; pick(i) => { root.pick-device("speaker", i); root.list-open = ""; } }
                 SettingRow { text: "Camera"; value: root.cameras.length == 0 ? "None" : root.cameras[root.camera-index]; open: root.list-open == "camera"; clicked => { root.list-open = root.list-open == "camera" ? "" : "camera"; } }
