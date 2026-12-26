@@ -98,6 +98,25 @@ class LensCapturer(private val context: Context, initial: Lens, private val onBa
     private var height = 720
     private var fps = 30
     @Volatile private var running = false
+    private val copies = mutableSetOf<CapturerObserver>()
+
+    /** For a second track with this camera's pictures. It opens nothing: its pictures come and stop with this one's. */
+    fun copy(): VideoCapturer = object : VideoCapturer {
+        private var to: CapturerObserver? = null
+        override fun initialize(helper: SurfaceTextureHelper, context: Context?, observer: CapturerObserver) { to = observer }
+        override fun startCapture(width: Int, height: Int, framerate: Int) {
+            val o = to ?: return
+            o.onCapturerStarted(true)
+            synchronized(copies) { copies.add(o) }
+        }
+        override fun stopCapture() {
+            val o = to ?: return
+            if (synchronized(copies) { copies.remove(o) }) o.onCapturerStopped()
+        }
+        override fun changeCaptureFormat(width: Int, height: Int, framerate: Int) = Unit
+        override fun dispose() = stopCapture()
+        override fun isScreencast() = false
+    }
 
     override fun initialize(helper: SurfaceTextureHelper, context: Context?, observer: CapturerObserver) {
         this.helper = helper
@@ -233,6 +252,7 @@ class LensCapturer(private val context: Context, initial: Lens, private val onBa
         val buffer = turnTexture(source, undo, flip, rotation % 180 != 0) ?: source.also { it.retain() }
         val turned = VideoFrame(newBackground(buffer, rotation) ?: return, rotation, frame.timestampNs)
         observer?.onFrameCaptured(turned)
+        synchronized(copies) { for (c in copies) c.onFrameCaptured(turned) }
         turned.release()
     }
 
