@@ -30,6 +30,36 @@ pub fn borderless_capture() -> bool {
     }
 }
 
+/// The handle of a screen, from the number WebRTC lists it under (its place among the display devices). None: the main one.
+pub fn monitor(id: Option<u64>) -> Option<u64> {
+    unsafe extern "system" fn look(monitor: HMONITOR, _: HDC, _: *mut RECT, find: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `find` is the pair below, alive for the whole listing.
+        unsafe {
+            let find = &mut *(find as *mut ([u16; 32], Option<u64>));
+            let mut info: MONITORINFOEXW = std::mem::zeroed();
+            info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            if GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO) != 0 && info.szDevice == find.0 {
+                find.1 = Some(monitor as usize as u64);
+            }
+        }
+        1
+    }
+    // SAFETY: plain structs with their sizes filled in; the callback only runs during the call.
+    unsafe {
+        let Some(id) = id else {
+            return Some(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) as usize as u64);
+        };
+        let mut device: DISPLAY_DEVICEW = std::mem::zeroed();
+        device.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if EnumDisplayDevicesW(std::ptr::null(), id as u32, &mut device, 0) == 0 {
+            return None;
+        }
+        let mut find = (device.DeviceName, None);
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(look), &mut find as *mut _ as LPARAM);
+        find.1
+    }
+}
+
 pub fn closed(id: u64) -> bool {
     // SAFETY: only asks about a handle; any value is allowed. So for the ones below.
     unsafe { IsWindow(hwnd(id)) == 0 }

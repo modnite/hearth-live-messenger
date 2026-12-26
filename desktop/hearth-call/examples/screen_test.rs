@@ -31,15 +31,39 @@ fn main() {
     run();
 }
 
+/// Says where a crash came from, with the names of the libraries.
+#[cfg(windows)]
+fn tell_crashes() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{SetUnhandledExceptionFilter, EXCEPTION_POINTERS};
+    unsafe extern "system" fn crashed(p: *const EXCEPTION_POINTERS) -> i32 {
+        let r = unsafe { &*(*p).ExceptionRecord };
+        eprintln!("CRASH 0x{:08X} at {:?} on thread {:?}\n{}", r.ExceptionCode, r.ExceptionAddress, std::thread::current().name(), std::backtrace::Backtrace::force_capture());
+        0
+    }
+    // SAFETY: a function that lives as long as the program.
+    unsafe { SetUnhandledExceptionFilter(Some(crashed)) };
+}
+
 #[tokio::main]
 async fn run() {
+    #[cfg(windows)]
+    tell_crashes();
     let _ = log::set_logger(&LOG);
     log::set_max_level(if std::env::var_os("LOG_ALL").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Info });
     let a: Vec<String> = std::env::args().collect();
     let (url, ta, tb) = (a[1].clone(), a[2].clone(), a[3].clone());
     let secs: u64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(12);
-    let (_room_a, mut rx_a) = Room::connect(&url, &ta, RoomOptions::default()).await.expect("A connects");
+    // ROLE=view only watches, ROLE=share only shares: apart, to see what each costs
+    let role = std::env::var("ROLE").unwrap_or_default();
+    let watches = role != "share";
+    let url_a = url.clone();
+    let (ready, is_ready) = tokio::sync::oneshot::channel::<()>();
     let watcher = tokio::spawn(async move {
+        if !watches {
+            return;
+        }
+        let (_room_a, mut rx_a) = Room::connect(&url_a, &ta, RoomOptions::default()).await.expect("A connects");
+        let _ = ready.send(());
         while let Some(ev) = rx_a.recv().await {
             if let RoomEvent::TrackSubscribed { track: RemoteTrack::Video(v), publication, .. } = ev {
                 println!("A: subscribed to {:?}", publication.source());
@@ -49,10 +73,24 @@ async fn run() {
                     let start = Instant::now();
                     let mut n = 0;
                     let mut last = Instant::now();
+                    let (mut before, mut longest) = (Instant::now(), Duration::ZERO);
                     while let Some(f) = stream.next().await {
                         n += 1;
+                        longest = longest.max(before.elapsed());
+                        before = Instant::now();
                         if last.elapsed() >= Duration::from_secs(2) {
-                            println!("A: {:.1} pictures/s, {}x{} at {:.1} s", n as f64 / last.elapsed().as_secs_f64(), f.buffer.width(), f.buffer.height(), start.elapsed().as_secs_f64());
+                            println!("A: {:.1} pictures/s, {}x{} at {:.1} s, longest gap {} ms", n as f64 / last.elapsed().as_secs_f64(), f.buffer.width(), f.buffer.height(), start.elapsed().as_secs_f64(), longest.as_millis());
+                            longest = Duration::ZERO;
+                            // VIEW=<file.ppm>: what the viewer sees
+                            if let Some(to) = std::env::var_os("VIEW") {
+                                let b = f.buffer.to_i420();
+                                let (w, h) = (f.buffer.width(), f.buffer.height());
+                                let mut rgba = vec![0u8; (w * h * 4) as usize];
+                                let ((sy, su, sv), (y, u, v)) = (b.strides(), b.data());
+                                livekit::webrtc::native::yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut rgba, w * 4, w as i32, h as i32);
+                                let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+                                let _ = std::fs::write(to, [format!("P6 {w} {h} 255\n").as_bytes(), &rgb].concat());
+                            }
                             n = 0;
                             last = Instant::now();
                         }
@@ -61,6 +99,11 @@ async fn run() {
             }
         }
     });
+    let _ = is_ready.await;
+    if role == "view" {
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        return;
+    }
     let engine = CallEngine::new();
     engine.join(&url, &tb, false, false, None).await.expect("B joins");
     if let Ok(q) = std::env::var("QUALITY") {
