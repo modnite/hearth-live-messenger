@@ -4,7 +4,7 @@
 
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::core::{Error, Interface, Result, GUID};
@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoIncrementMTAUsage, CoTaskMemFree};
 use windows::Win32::System::Variant::VARIANT;
 
 use crate::h264;
@@ -39,8 +39,10 @@ impl Chip {
     pub fn new() -> Result<Chip> {
         // SAFETY: plain creation calls with valid out-pointers. The device is told to take calls from several threads.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+            // For as long as the app runs. When the last thread that uses COM leaves, Windows unloads the encoder's driver, whether or
+            // not its own threads are done.
+            static STARTED: OnceLock<Result<()>> = OnceLock::new();
+            STARTED.get_or_init(|| CoIncrementMTAUsage().and_then(|_| MFStartup(MF_VERSION, MFSTARTUP_LITE))).clone()?;
             let (mut device, mut context) = (None, None);
             let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
             D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
@@ -158,6 +160,8 @@ pub struct Encoder {
     pub name: String,
     transform: IMFTransform,
     codec: ICodecAPI,
+    /// One call at a time: not every driver takes a shutdown while a picture is being fetched.
+    turn: Arc<parking_lot::Mutex<()>>,
     /// How many more pictures it asked for.
     asks: Arc<AtomicI32>,
     broken: Arc<AtomicBool>,
@@ -274,6 +278,7 @@ impl Encoder {
         transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
         transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         let (asks, broken) = (Arc::new(AtomicI32::new(0)), Arc::new(AtomicBool::new(false)));
+        let turn = Arc::new(parking_lot::Mutex::new(()));
         let came = Arc::new(AtomicU32::new(0));
         let mut out = out;
         let counted = came.clone();
@@ -281,13 +286,13 @@ impl Encoder {
             counted.fetch_add(1, Ordering::SeqCst);
             out(data, time, key)
         };
-        let theirs = Moved((transform.clone(), events, asks.clone(), broken.clone(), out));
+        let theirs = Moved((transform.clone(), events, turn.clone(), asks.clone(), broken.clone(), out));
         std::thread::Builder::new()
             .name("screen-encoder".into())
             .spawn(move || {
-                let (transform, events, asks, broken, out) = theirs.get();
+                let (transform, events, turn, asks, broken, out) = theirs.get();
                 // SAFETY: only this thread takes events and output.
-                if let Err(e) = unsafe { Self::finish(&transform, &events, &asks, out) } {
+                if let Err(e) = unsafe { Self::finish(&transform, &events, &turn, &asks, out) } {
                     if e.code() != MF_E_SHUTDOWN {
                         log::warn!("screen share: the encoder stopped: {e}");
                     }
@@ -295,11 +300,11 @@ impl Encoder {
                 broken.store(true, Ordering::SeqCst);
             })
             .map_err(|_| Error::from(E_FAIL))?;
-        Ok(Encoder { name, transform, codec, asks, broken, came, gone: 0, seen: (0, Instant::now()), full: None, ring, next: 0, size, fps, bitrate })
+        Ok(Encoder { name, transform, codec, turn, asks, broken, came, gone: 0, seen: (0, Instant::now()), full: None, ring, next: 0, size, fps, bitrate })
     }
 
     /// Takes finished pictures until the encoder is shut down.
-    unsafe fn finish(transform: &IMFTransform, events: &IMFMediaEventGenerator, asks: &AtomicI32, mut out: impl FnMut(&[u8], i64, bool)) -> Result<()> {
+    unsafe fn finish(transform: &IMFTransform, events: &IMFMediaEventGenerator, turn: &parking_lot::Mutex<()>, asks: &AtomicI32, mut out: impl FnMut(&[u8], i64, bool)) -> Result<()> {
         // the sizes of the picture and such, which must come with every key frame
         let mut header: Vec<u8> = vec![];
         loop {
@@ -309,6 +314,7 @@ impl Encoder {
             if kind == METransformNeedInput.0 as u32 {
                 asks.fetch_add(1, Ordering::SeqCst);
             } else if kind == METransformHaveOutput.0 as u32 {
+                let mine = turn.lock();
                 let info = transform.GetOutputStreamInfo(0)?;
                 let mut buffer = [MFT_OUTPUT_DATA_BUFFER::default()];
                 if info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32 == 0 {
@@ -336,6 +342,7 @@ impl Encoder {
                 let (mut at, mut len) = (std::ptr::null_mut(), 0);
                 data.Lock(&mut at, None, Some(&mut len))?;
                 let bytes = std::slice::from_raw_parts(at, len as usize);
+                let mut whole = vec![];
                 if key && !h264::has_header(bytes) {
                     if header.is_empty() {
                         let kind = transform.GetOutputCurrentType(0)?;
@@ -344,11 +351,13 @@ impl Encoder {
                             header = blob;
                         }
                     }
-                    out(&[&header[..], bytes].concat(), time, true);
-                } else {
-                    out(bytes, time, key);
+                    whole.extend_from_slice(&header);
                 }
+                whole.extend_from_slice(bytes);
                 data.Unlock()?;
+                drop((data, sample));
+                drop(mine);
+                out(&whole, time, key);
             }
         }
     }
@@ -391,6 +400,7 @@ impl Encoder {
         draw(texture)?;
         // SAFETY: the texture lives as long as the encoder; the sample holds its own reference.
         unsafe {
+            let _mine = self.turn.lock();
             let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
             buffer.SetCurrentLength(buffer.GetMaxLength()?)?;
             let sample = MFCreateSample()?;
@@ -411,6 +421,7 @@ impl Encoder {
             return;
         }
         self.bitrate = bitrate;
+        let _mine = self.turn.lock();
         // SAFETY: a setting of a live encoder.
         if let Err(e) = unsafe { self.codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate)) } {
             log::debug!("screen share: bitrate not taken ({e})");
@@ -422,6 +433,7 @@ impl Drop for Encoder {
     fn drop(&mut self) {
         // SAFETY: the last calls; the shutdown ends the encoder's thread.
         unsafe {
+            let _mine = self.turn.lock();
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
             if let Ok(s) = self.transform.cast::<IMFShutdown>() {

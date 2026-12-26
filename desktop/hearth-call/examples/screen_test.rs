@@ -31,6 +31,19 @@ fn main() {
     run();
 }
 
+/// Says where a crash came from, with the names of the libraries.
+#[cfg(windows)]
+fn tell_crashes() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{SetUnhandledExceptionFilter, EXCEPTION_POINTERS};
+    unsafe extern "system" fn crashed(p: *const EXCEPTION_POINTERS) -> i32 {
+        let r = unsafe { &*(*p).ExceptionRecord };
+        eprintln!("CRASH 0x{:08X} at {:?} on thread {:?}\n{}", r.ExceptionCode, r.ExceptionAddress, std::thread::current().name(), std::backtrace::Backtrace::force_capture());
+        0
+    }
+    // SAFETY: a function that lives as long as the program.
+    unsafe { SetUnhandledExceptionFilter(Some(crashed)) };
+}
+
 #[tokio::main]
 async fn run() {
     let _ = log::set_logger(&LOG);
