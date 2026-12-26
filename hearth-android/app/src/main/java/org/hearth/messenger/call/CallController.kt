@@ -317,7 +317,7 @@ class CallController(private val app: HearthApp) {
             audioTrackCaptureDefaults = io.livekit.android.room.track.LocalAudioTrackOptions(noiseSuppression = app.prefs.lessNoise.value),
             screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, 60)),
             screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-                videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false, videoCodec = videoCodec(),
+                videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcastLayers = listOf(SMALL_SHARE), videoCodec = videoCodec(),
             ),
         )
         val r = LiveKit.create(app, share, LiveKitOverrides(
@@ -501,7 +501,7 @@ class CallController(private val app: HearthApp) {
     }
 
     private fun shareLimits(q: ShareQuality) = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false, videoCodec = videoCodec(),
+        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcastLayers = listOf(SMALL_SHARE), videoCodec = videoCodec(),
     )
 
     private fun ShareFit.set(q: ShareQuality) { fps = q.fps; on = q != ShareQuality.Sharp }
@@ -553,8 +553,12 @@ class CallController(private val app: HearthApp) {
         val track = r.localParticipant.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? io.livekit.android.room.track.LocalVideoTrack
         if (track == null) { shareFit = null; return }
         val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
-        val sent = report.statsMap.values.firstOrNull { it.type == "outbound-rtp" && it.members["kind"] == "video" }?.members?.get("framesEncoded") as? Number ?: return
-        fit.look(android.os.SystemClock.elapsedRealtime(), sent.toLong())
+        val stats = report.statsMap.values
+        // "q" is the small size; a share too small for two has only that name, or none
+        val whole = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }.let { all -> all.firstOrNull { it.members["rid"] != "q" } ?: all.firstOrNull() } ?: return
+        val sent = whole.members["framesEncoded"] as? Number ?: return
+        val line = stats.filter { it.type == "candidate-pair" }.maxOfOrNull { (it.members["availableOutgoingBitrate"] as? Number)?.toDouble() ?: 0.0 } ?: 0.0
+        fit.look(android.os.SystemClock.elapsedRealtime(), sent.toLong(), line)
     }
 
     fun stopScreen() {

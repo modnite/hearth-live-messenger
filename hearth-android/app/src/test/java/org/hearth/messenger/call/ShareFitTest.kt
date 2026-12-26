@@ -1,6 +1,7 @@
 package org.hearth.messenger.call
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,15 @@ class ShareFitTest {
         assertEquals(List(14) { 0.5 } + twoThirds, f.run(15, 30.0, 29.0))
         assertEquals(listOf(twoThirds, 0.5), f.run(2, 30.0, 12.0))
         assertEquals(List(29) { 0.5 } + twoThirds, f.run(30, 30.0, 29.0))
+    }
+
+    @Test fun nothingIsKnownWhileOnlyTheSmallSizeGoesOutOrTheLineIsStillMeasured() {
+        val f = ShareFit()
+        assertTrue(f.unknown(30.0, 0.0, false))
+        assertTrue(f.unknown(30.0, 5.0, true))
+        assertFalse(f.unknown(30.0, 5.0, false))
+        assertFalse(f.unknown(30.0, 29.0, true))
+        assertFalse("a still page", f.unknown(0.0, 0.0, false))
     }
 
     /** A screen that draws 60 pictures a second in a share of 30 isn't a slow line. */
