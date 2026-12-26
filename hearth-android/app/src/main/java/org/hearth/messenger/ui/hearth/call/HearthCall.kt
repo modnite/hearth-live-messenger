@@ -27,7 +27,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -171,6 +170,17 @@ private fun HearthLobby(controller: CallController, state: CallState, answering:
         if (listen) meter.start() else meter.stop()
         onDispose { meter.stop() }
     }
+    // Out of sight: the camera and the microphone rest. Done here and not by a composition, because nothing is composed while the screen is hidden.
+    val listening by androidx.compose.runtime.rememberUpdatedState(listen)
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) { meter.stop(); controller.restLobby() }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) { controller.wakeLobby(); if (listening) meter.start() }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val micLevel by meter.level.collectAsState()
     PreCallView(
         state = PreCallState(
@@ -229,7 +239,6 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
         return
     }
 
-    val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
     val shownFit by controller.shownFit.collectAsState()
     var outputs by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
@@ -290,7 +299,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
         state = InCallState(
             title = state.title,
             participants = people,
-            elapsedSeconds = if (state.startedAt > 0) (now - state.startedAt) / 1000 else 0,
+            startedAt = state.startedAt,
             securityTag = if (app.repo.room(state.roomId ?: "")?.encrypted == true) "Encrypted" else null,
             notice = notice?.first,
             micMuted = !state.micOn,
@@ -425,10 +434,12 @@ private fun PersonVideo(controller: CallController, p: CallPerson, picture: Pict
             } else Modifier.fillMaxSize()
             // Not a new view for a new track: the last picture stays until the new one's first (a camera that is sent anew).
             key(p.identity, controller.room) {
+                val tile = remember { Any() }
                 VideoView(
                     controller.room, track, shape,
                     mirror = mirrorSelf && p.isLocal && controller.state.value.lens?.front == true, fill = !showFit,
                     onRatio = { ratio = it; controller.noteFrame(p.identity, it) },
+                    onLines = if (p.isLocal) null else ({ controller.noteTile(tile, p.identity, it) }),
                 )
             }
         }

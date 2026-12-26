@@ -36,19 +36,25 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.math.max
@@ -107,20 +113,64 @@ fun DrawScope.paintWallpaper(choice: String, doodles: Boolean, photo: ImageBitma
     } else {
         drawRect(washColor(choice, accent, bg))
         if (doodles) {
-            val base = if (dark) 0.26f else 0.22f
-            val widthW = size.width / d
-            val heightW = size.height / d
-            val tile = DoodleLayout.tile
-            // The picture joins up with itself every tile, so any screen size is covered.
-            for (ty in 0..(heightW / tile.height).toInt()) for (tx in 0..(widthW / tile.width).toInt()) {
-                val ox = tx * tile.width
-                val oy = ty * tile.height
-                for (p in tile.bigs) if (p.x + ox - p.r * 1.5f < widthW && p.y + oy - p.r * 1.5f < heightW) doodleAt(bigPaths[p.kind], p, ox, oy, accent.copy(alpha = base * p.fade), 1.9f * d, d)
-                for (p in tile.fills) if (p.x + ox - p.r * 1.5f < widthW && p.y + oy - p.r * 1.5f < heightW) doodleAt(fillPaths[p.kind], p, ox, oy, accent.copy(alpha = base * p.fade), 1.5f * d, d)
-            }
+            val base = if (dark) 0.26f else DoodleSheet.LIGHT
+            // A chat's wallpaper is behind everything that moves, so it is drawn with every frame: from a picture made once.
+            if (size.width >= 200 * d && size.height >= 40 * d) {
+                val w = size.width.toInt()
+                val h = size.height.toInt()
+                val sheet = DoodleSheet.of(w, h, d, base)
+                drawImage(sheet, srcSize = IntSize(w, h), dstSize = IntSize(w, h), colorFilter = ColorFilter.tint(accent))
+            } else drawDoodles(accent, base)
         }
     }
     if (dim > 0) drawRect(Color.Black.copy(alpha = dim / 100f))
+}
+
+internal fun DrawScope.drawDoodles(ink: Color, base: Float) {
+    val d = density
+    val widthW = size.width / d
+    val heightW = size.height / d
+    val tile = DoodleLayout.tile
+    // The picture joins up with itself every tile, so any screen size is covered.
+    for (ty in 0..(heightW / tile.height).toInt()) for (tx in 0..(widthW / tile.width).toInt()) {
+        val ox = tx * tile.width
+        val oy = ty * tile.height
+        for (p in tile.bigs) if (p.x + ox - p.r * 1.5f < widthW && p.y + oy - p.r * 1.5f < heightW) doodleAt(bigPaths[p.kind], p, ox, oy, ink.copy(alpha = base * p.fade), 1.9f * d, d)
+        for (p in tile.fills) if (p.x + ox - p.r * 1.5f < widthW && p.y + oy - p.r * 1.5f < heightW) doodleAt(fillPaths[p.kind], p, ox, oy, ink.copy(alpha = base * p.fade), 1.5f * d, d)
+    }
+}
+
+/**
+ * The doodles as one picture that only holds how strong they are (a byte a pixel); the colour is given when it is drawn. A phone screen has some
+ * 500 turned outlines, too much work to repeat with every frame of a scroll or a moving sticker.
+ */
+internal object DoodleSheet {
+    private var sheet: ImageBitmap? = null
+    private var density = 0f
+    private var base = 0f
+
+    /** Makes it ahead of the first chat, off the main thread. */
+    fun warm(context: Context) {
+        val screen = context.resources.displayMetrics
+        runCatching { of(screen.widthPixels, screen.heightPixels, screen.density, LIGHT) }
+    }
+
+    const val LIGHT = 0.22f
+
+    /** At least [w] x [h] pixels: it is made as large as the screen at once, so a keyboard sliding in never asks for another. */
+    @Synchronized fun of(w: Int, h: Int, density: Float, base: Float): ImageBitmap {
+        val old = sheet
+        if (old != null && this.density == density && this.base == base && old.width >= w && old.height >= h) return old
+        val screen = android.content.res.Resources.getSystem().displayMetrics
+        val same = old != null && this.density == density && this.base == base
+        val width = maxOf(w, screen.widthPixels, if (same) old!!.width else 0)
+        val height = maxOf(h, screen.heightPixels, if (same) old!!.height else 0)
+        val made = ImageBitmap(width, height, ImageBitmapConfig.Alpha8)
+        CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, Canvas(made), Size(width.toFloat(), height.toFloat())) { drawDoodles(Color.Black, base) }
+        made.prepareToDraw()
+        sheet = made; this.density = density; this.base = base
+        return made
+    }
 }
 
 /** One doodle in place: where its centre is, how big (half its width), how far it is turned, which shape, and how faint. All in dp. */

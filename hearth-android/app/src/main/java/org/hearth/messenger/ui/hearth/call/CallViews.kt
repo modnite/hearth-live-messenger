@@ -216,6 +216,15 @@ private fun sideInsets(): PaddingValues {
     return PaddingValues(start = start, end = end)
 }
 
+@Composable
+private fun CallClock(state: InCallState) {
+    val now = androidx.compose.runtime.produceState(System.currentTimeMillis(), state.startedAt) {
+        if (state.startedAt > 0) while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) }
+    }.value
+    val seconds = if (state.startedAt > 0) (now - state.startedAt) / 1000 else state.elapsedSeconds
+    Text("${state.connected} connected · ${state.elapsedText(seconds)}", style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp, color = H.DarkText.copy(alpha = 0.8f)), maxLines = 1)
+}
+
 /** In-call screen: title with count and time, a dismissable notice, the tiles and the round buttons. The rest is behind Settings ([CallSettingsCard]). */
 @Composable
 fun InCallView(
@@ -249,7 +258,8 @@ fun InCallView(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(state.title, style = H.bold.copy(color = H.DarkText), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.status ?: "${state.connected} connected · ${state.elapsedText}", style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp, color = H.DarkText.copy(alpha = 0.8f)), maxLines = 1)
+                    // The clock redraws these words each second, not the call with everyone's picture.
+                    if (state.status == null) CallClock(state) else Text(state.status, style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp, color = H.DarkText.copy(alpha = 0.8f)), maxLines = 1)
                 }
                 if (state.securityTag != null) Text(
                     state.securityTag, style = H.body.copy(fontSize = 11.sp, lineHeight = 15.sp, color = H.DarkText),

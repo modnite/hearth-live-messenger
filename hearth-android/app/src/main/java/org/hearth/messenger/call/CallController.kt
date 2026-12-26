@@ -246,6 +246,9 @@ class CallController(private val app: HearthApp) {
     private var video = true
     private val telecom = TelecomBridge(app)
     private var keyProvider: io.livekit.android.e2ee.BaseKeyProvider? = null
+
+    // H.264 inside an encrypted call has not been seen to arrive from a phone yet (CameraCostTest.arrivesSealed): such a call stays with VP8 until it has.
+    private fun videoCodec() = if (keyProvider != null) "vp8" else CallCodec.name
     private var wantSpeaker = false
 
     fun liveCallExists(roomId: String?): Boolean = roomId != null && app.repo.calls.value.containsKey(roomId)
@@ -269,6 +272,25 @@ class CallController(private val app: HearthApp) {
         )
         ensureRoom()
         if (_state.value.camOn) startCamera()
+    }
+
+    private var resting = false
+
+    /**
+     * The screen before the call went out of sight (another app, the screen off): its camera stops, because nobody is in a call yet and a preview
+     * nobody sees costs as much as one on screen. [wakeLobby] brings it back.
+     */
+    fun restLobby() {
+        if (_state.value.phase != Phase.Lobby && _state.value.phase != Phase.Failed) return
+        if (!_state.value.camOn) return
+        resting = true
+        stopCamera()
+    }
+
+    fun wakeLobby() {
+        if (!resting) return
+        resting = false
+        if (_state.value.phase == Phase.Lobby || _state.value.phase == Phase.Failed) startCamera()
     }
 
     private fun ensureRoom(): Room {
@@ -295,7 +317,7 @@ class CallController(private val app: HearthApp) {
             audioTrackCaptureDefaults = io.livekit.android.room.track.LocalAudioTrackOptions(noiseSuppression = app.prefs.lessNoise.value),
             screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, 60)),
             screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-                videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false,
+                videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false, videoCodec = videoCodec(),
             ),
         )
         val r = LiveKit.create(app, share, LiveKitOverrides(
@@ -479,7 +501,7 @@ class CallController(private val app: HearthApp) {
     }
 
     private fun shareLimits(q: ShareQuality) = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false,
+        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false, videoCodec = videoCodec(),
     )
 
     private fun ShareFit.set(q: ShareQuality) { fps = q.fps; on = q != ShareQuality.Sharp }
@@ -629,6 +651,7 @@ class CallController(private val app: HearthApp) {
         val s = _state.value
         val roomId = s.roomId ?: return
         if (s.phase != Phase.Lobby) return
+        wakeLobby()
         _state.update { it.copy(phase = Phase.Connecting, error = null) }
         CallService.start(app)
         val live = app.repo.calls.value[roomId]
@@ -762,7 +785,7 @@ class CallController(private val app: HearthApp) {
         val lp = room?.localParticipant ?: return
         uplink = Uplink(CAMERA_BITRATES)
         sentCamera = track
-        lp.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA))
+        lp.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = videoCodec()))
     }
 
     private var uplink = Uplink(CAMERA_BITRATES)
@@ -781,7 +804,7 @@ class CallController(private val app: HearthApp) {
         val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
         if (now == before || room !== r || sentCamera !== track) return
         Log.i("Call", "upload of about ${(available ?: 0) / 1000} kbit/s, sending ${if (now == Uplink.Sending.One) "one picture that adapts" else "every size"}")
-        val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA)
+        val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = videoCodec())
         anewJob = app.scope.launch {
             runCatching { sendAnew(r, track, if (now == Uplink.Sending.One) options.copy(simulcast = false, videoEncoding = io.livekit.android.room.track.VideoEncoding(CAMERA_BITRATE, 30)) else options) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
@@ -848,6 +871,7 @@ class CallController(private val app: HearthApp) {
         tileFit.clear()
         mutedForMe.value = emptySet()
         frameRatios.clear()
+        sizes.forget()
         heldPeople.clear(); heldCameras.keepOnly(emptySet())
         val s = _state.value
         val wasInCall = s.phase == Phase.Connected || s.phase == Phase.Connecting
@@ -862,6 +886,7 @@ class CallController(private val app: HearthApp) {
         val leaving = roomId != null && (s.phase == Phase.Connected || s.phase == Phase.Connecting)
         stopCamera()
         heldForBackground = false
+        resting = false
         job?.cancel()
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
@@ -912,12 +937,13 @@ class CallController(private val app: HearthApp) {
         Log.i("Call", "camera of $who subscribed")
         // Sent anew while the old one still runs: no hurry then, and it shall not take its place with a small picture.
         val another = event.participant.trackPublications.values.any { it !== pub && it.source == Track.Source.CAMERA && !it.muted && it.track in pictured }
-        if (!another) runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.LOW) }
+        if (!another) runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.LOW) } else fitted.add(pub)
         var raised = another
         fun raise(why: String) {
             if (raised) return
             raised = true
-            if (room === r) runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.HIGH) }
+            fitted.add(pub)
+            if (room === r) fitPictures()
             Log.i("Call", "camera of $who: full picture asked ($why) after ${android.os.SystemClock.elapsedRealtime() - since} ms")
         }
         val first = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -937,6 +963,34 @@ class CallController(private val app: HearthApp) {
         runCatching { track.addRenderer(sink) }
         // Never stay small: if no frame comes soon, ask for the full picture anyway.
         app.scope.launch { delay(2_500); raise("timeout"); delay(10_000); runCatching { track.removeRenderer(sink) } }
+    }
+
+    private val sizes = PictureSizes()
+    /** Others' cameras past their first picture, which is always asked for small. */
+    private val fitted = java.util.Collections.newSetFromMap(java.util.WeakHashMap<io.livekit.android.room.track.RemoteTrackPublication, Boolean>())
+
+    /** A tile on screen shows [identity]'s camera with this many lines (see [PictureSizes.lines]); null when it is gone. */
+    fun noteTile(tile: Any, identity: String, lines: Int?) {
+        if (lines == null) sizes.gone(tile) else sizes.shown(tile, identity, lines)
+        fitPictures()
+    }
+
+    /** Asks for everyone's camera in the size it is shown in. */
+    private fun fitPictures() {
+        val r = room ?: return
+        val visible = app.repo.appVisible || pipMode.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        for (p in r.remoteParticipants.values) {
+            val id = p.identity?.value ?: continue
+            val pubs = p.trackPublications.values.filter { it.source == Track.Source.CAMERA && it in fitted }
+            if (pubs.isEmpty()) continue
+            val quality = when (sizes.look(id, visible, now)) {
+                PictureSizes.Size.Small -> io.livekit.android.room.track.VideoQuality.LOW
+                PictureSizes.Size.Middle -> io.livekit.android.room.track.VideoQuality.MEDIUM
+                PictureSizes.Size.Full -> io.livekit.android.room.track.VideoQuality.HIGH
+            }
+            for (pub in pubs) runCatching { (pub as io.livekit.android.room.track.RemoteTrackPublication).setVideoQuality(quality) }
+        }
     }
 
     private fun checkRemoteAudio(reason: String) {
@@ -1061,6 +1115,7 @@ class CallController(private val app: HearthApp) {
                 val silent = pulse.look(android.os.SystemClock.elapsedRealtime(), traffic(r))
                 val now = android.os.SystemClock.elapsedRealtime()
                 val net = networkUp()
+                fitPictures()
                 // CONNECTING is the first moment of a join (or a rejoin), not a loss.
                 val ok = (r.state == Room.State.CONNECTED || r.state == Room.State.CONNECTING) && net && silent < SILENT_MS
                 if (ok) {

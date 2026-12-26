@@ -129,6 +129,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.hearth.messenger.data.Attachment
@@ -261,11 +262,15 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val fieldFocus = remember { FocusRequester() }
     // The drawer is at least as tall as the keyboard was.
     val density = LocalDensity.current
-    val imeBottom = WindowInsets.ime.getBottom(density)
+    // Never the height itself: it changes with every frame while the keyboard slides, and the whole screen would be made anew each time.
+    val ime = WindowInsets.ime
+    val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     var keyboardDp by rememberSaveable { mutableStateOf(300f) }
     // Only the settled height counts: while the keyboard slides in, the in-between heights would make the drawer
     // briefly short enough for its sideways layout, which drops the search box that was just tapped.
-    LaunchedEffect(imeBottom) { kotlinx.coroutines.delay(150); val dp = with(density) { imeBottom.toDp().value }; if (dp > 150f) keyboardDp = dp }
+    LaunchedEffect(ime, density) {
+        snapshotFlow { ime.getBottom(density) }.collectLatest { bottom -> delay(150); val dp = with(density) { bottom.toDp().value }; if (dp > 150f) keyboardDp = dp }
+    }
 
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { EmojiData.load(context) } }
 
@@ -356,10 +361,12 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val pinnedIds = room?.pinned.orEmpty().map { it.id }.toSet()
     val myself by app.repo.me.collectAsState()
     val voiceNotes = myself?.voiceNotesOff != true
+    val bodies = remember(roomId) { BodyCache() }
     val lines: List<Line> = remember(messages, roomNotes, room, meId, picked, highlight, revision, users, myself?.voiceNotesOffSince) {
         val r = room ?: return@remember emptyList()
         val notes = roomNotes.sortedBy { it.at }
         val out = ArrayList<Line>(messages.size + notes.size + 8)
+        bodies.begin(if (r.isDm) emptyList() else r.members.map { users[it.id] ?: it }, meId)
         var n = 0
         var prev: Message? = null
         var lastAt: Long? = null
@@ -373,7 +380,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                 continue
             }
             val first = prev == null || prev.userId != m.userId || !sameDay(prev.createdAt, m.createdAt) || m.createdAt - prev.createdAt > 3 * 60_000
-            out.add(lineOf(app, m, r, meId, first, m.id in picked || m.id == highlight, m.id in pinnedIds, users))
+            out.add(lineOf(app, m, r, meId, first, m.id in picked || m.id == highlight, m.id in pinnedIds, bodies))
             prev = m
             lastAt = m.createdAt
         }
@@ -635,7 +642,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
             return@BoxWithConstraints
         }
 
-        Column(Modifier.fillMaxSize().offset(x = shake.value.dp).imePadding()) {
+        Column(Modifier.fillMaxSize().offset { androidx.compose.ui.unit.IntOffset(shake.value.dp.roundToPx(), 0) }.imePadding()) {
             if (pickedMessages.isNotEmpty()) {
                 val single = pickedMessages.singleOrNull()
                 val canDelete = pickedMessages.any { it.userId == meId && it.deletedAt == null }
@@ -760,7 +767,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
 
             when {
                 // Sideways with the keyboard up for a search in the drawer there is no room for both.
-                short && drawerOpen && imeBottom > 0 -> Unit
+                short && drawerOpen && imeUp -> Unit
                 room?.encrypted == true && e2eeStatus != org.hearth.messenger.data.E2eeStatus.Ready -> EncryptionGate(e2eeStatus) { create ->
                     scope.launch { runCatching { app.e2ee.init(createIfMissing = create) }.onFailure { notice = it.message } }
                 }
@@ -920,7 +927,7 @@ private fun actionsFor(app: org.hearth.messenger.HearthApp, m: Message, roomId: 
 
 /** One message as a transcript line. */
 private fun lineOf(
-    app: org.hearth.messenger.HearthApp, m: Message, room: Room, meId: String, first: Boolean, selected: Boolean, pinned: Boolean, users: Map<String, User>,
+    app: org.hearth.messenger.HearthApp, m: Message, room: Room, meId: String, first: Boolean, selected: Boolean, pinned: Boolean, bodies: BodyCache,
 ): Line.Msg {
     val mine = m.userId == meId
     val plain = if (m.body.isBlank()) "" else app.repo.textOf(room.id, m.body)
@@ -943,7 +950,7 @@ private fun lineOf(
         key = m.id, mine = mine, who = if (!first) null else if (org.hearth.messenger.ui.hearth.HearthLook.says) (if (mine) "You say:" else "$name says:") else if (!mine && !room.isDm) name else null,
         text = text, time = clockTime(m.createdAt), ticks = ticks, edited = m.editedAt != null && m.deletedAt == null,
         forwarded = m.forwarded, pinned = pinned, quote = quote, chips = chips, selected = selected, deleted = m.deletedAt != null,
-        rich = if (!encrypted && text.isNotEmpty()) richBody(text, if (room.isDm) emptyList() else room.members.map { users[it.id] ?: it }, meId, mine) else null,
+        rich = if (!encrypted && text.isNotEmpty()) bodies.of(text, mine) else null,
         bare = m.deletedAt == null && text.isBlank() && quote == null && !m.forwarded && m.attachments.isNotEmpty() && m.attachments.all { it.isSticker },
     )
 }

@@ -118,6 +118,10 @@ fun HearthHome(nav: NavHostController) {
     var mainMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<org.hearth.messenger.data.Room?>(null) }
 
+    LaunchedEffect(Unit) {
+        if (app.prefs.doodles.value && app.prefs.wallpaper.value != org.hearth.messenger.ui.chat.Wallpapers.PHOTO)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { org.hearth.messenger.ui.chat.DoodleSheet.warm(app) }
+    }
     LaunchedEffect(tab) { if (tab == 1) runCatching { app.repo.refreshBlocked() } }
     LaunchedEffect(tab) { if (tab == 1 && friendCode == null) runCatching { app.api.friendCode() }.onSuccess { friendCode = it.display } }
 

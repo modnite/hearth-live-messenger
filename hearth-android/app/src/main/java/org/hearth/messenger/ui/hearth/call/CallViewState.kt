@@ -44,12 +44,13 @@ data class PreCallState(
     val joinEnabled: Boolean = true,
 )
 
-/** The in-call screen. [elapsedSeconds] counts from the moment the call connected. */
+/** The in-call screen. The time since the call connected is [elapsedSeconds], or runs by itself from [startedAt] (a clock time) when that is given. */
 @Immutable
 data class InCallState(
     val title: String,
     val participants: List<CallParticipant>,
     val elapsedSeconds: Long = 0,
+    val startedAt: Long = 0,
     /** The small tag next to the title, e.g. "LiveKit · lock" (end-to-end encrypted). Null hides it. */
     val securityTag: String? = "LiveKit · lock",
     /** The yellow notice under the title ("jonas's battery is at 15%"). Null when there is none. */
@@ -66,12 +67,11 @@ data class InCallState(
     val grid: Boolean = false,
 ) {
     val connected: Int get() = participants.size
-    val elapsedText: String
-        get() {
-            val s = elapsedSeconds.coerceAtLeast(0)
-            val h = s / 3600; val m = (s / 60) % 60; val sec = s % 60
-            return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
-        }
+    fun elapsedText(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0)
+        val h = s / 3600; val m = (s / 60) % 60; val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+    }
 }
 
 /**
