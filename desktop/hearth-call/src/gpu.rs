@@ -3,7 +3,7 @@
 //! The window itself is still drawn by the processor.
 
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -161,6 +161,12 @@ pub struct Encoder {
     /// How many more pictures it asked for.
     asks: Arc<AtomicI32>,
     broken: Arc<AtomicBool>,
+    /// Pictures that came out, and how many went in.
+    came: Arc<AtomicU32>,
+    gone: u32,
+    /// `came`, and since when it is that; since when it takes no picture.
+    seen: (u32, Instant),
+    full: Option<Instant>,
     ring: Vec<ID3D11Texture2D>,
     next: usize,
     pub size: (u32, u32),
@@ -268,6 +274,13 @@ impl Encoder {
         transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
         transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         let (asks, broken) = (Arc::new(AtomicI32::new(0)), Arc::new(AtomicBool::new(false)));
+        let came = Arc::new(AtomicU32::new(0));
+        let mut out = out;
+        let counted = came.clone();
+        let out = move |data: &[u8], time: i64, key: bool| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            out(data, time, key)
+        };
         let theirs = Moved((transform.clone(), events, asks.clone(), broken.clone(), out));
         std::thread::Builder::new()
             .name("screen-encoder".into())
@@ -282,7 +295,7 @@ impl Encoder {
                 broken.store(true, Ordering::SeqCst);
             })
             .map_err(|_| Error::from(E_FAIL))?;
-        Ok(Encoder { name, transform, codec, asks, broken, ring, next: 0, size, fps, bitrate })
+        Ok(Encoder { name, transform, codec, asks, broken, came, gone: 0, seen: (0, Instant::now()), full: None, ring, next: 0, size, fps, bitrate })
     }
 
     /// Takes finished pictures until the encoder is shut down.
@@ -344,6 +357,18 @@ impl Encoder {
         self.broken.load(Ordering::SeqCst)
     }
 
+    /// Whether it stopped working without saying so: pictures go in and none come out, or it takes no more. Ask before each picture.
+    pub fn is_stuck(&mut self) -> bool {
+        const LONG: Duration = Duration::from_secs(2);
+        let (now, came) = (Instant::now(), self.came.load(Ordering::SeqCst));
+        // it may keep one until the next comes
+        if came != self.seen.0 || self.gone.wrapping_sub(came) < 2 {
+            self.seen = (came, now);
+        }
+        self.full = if self.ready() { None } else { self.full.or(Some(now)) };
+        now - self.seen.1 > LONG || self.full.is_some_and(|since| now - since > LONG)
+    }
+
     /// Whether it takes a picture now.
     pub fn ready(&self) -> bool {
         self.asks.load(Ordering::SeqCst) > 0
@@ -376,6 +401,7 @@ impl Encoder {
                 self.codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32))?;
             }
             self.asks.fetch_sub(1, Ordering::SeqCst);
+            self.gone += 1;
             self.transform.ProcessInput(0, &sample, 0)
         }
     }

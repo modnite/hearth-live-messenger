@@ -3,6 +3,7 @@
 //! Media Foundation) compresses it. Done by the processor this took more than a laptop has left during a call.
 //! Only shares use the chip. The window is still drawn by the processor, and a PC without such an encoder shares the old way.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
@@ -25,6 +26,7 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
+use crate::gpucheck::{self, check, AtWork};
 use crate::gpu::{Chip, Encoder, Moved, Scaler};
 use crate::h264;
 use crate::model::Picture;
@@ -51,14 +53,18 @@ pub fn available() -> bool {
             return false;
         }
         let begun = Instant::now();
-        let opened = Chip::new().and_then(|chip| Encoder::open(&chip, (1280, 720), 30, 2_000_000, |_, _, _| {}));
-        match opened {
-            Ok(e) => {
-                log::info!("screen share: {} compresses it ({} ms to find out)", e.name, begun.elapsed().as_millis());
+        if AtWork::crashed_before() {
+            log::warn!("screen share: the app ended twice while the graphics chip was at work, so the processor does it");
+            return false;
+        }
+        let _work = AtWork::begin(gpucheck::CHECK);
+        match Chip::new().and_then(|chip| check(&chip)) {
+            Ok(name) => {
+                log::info!("screen share: {name} compresses it ({} ms to find out)", begun.elapsed().as_millis());
                 true
             }
             Err(e) => {
-                log::info!("screen share: the processor compresses it, no encoder on the graphics chip ({e})");
+                log::info!("screen share: the processor compresses it, the graphics chip can't ({e})");
                 false
             }
         }
@@ -120,6 +126,15 @@ pub fn whole(full: (u32, u32)) -> (u32, u32) {
     fitted(full, 1.0)
 }
 
+/// Somebody who can't read a picture asks for a whole new one. Now and then that is a lost packet or a newcomer; second after
+/// second it is the pictures.
+fn unreadable(asked: &VecDeque<Instant>) -> bool {
+    let Some(first) = asked.front() else { return false };
+    let mut seconds: Vec<u64> = asked.iter().map(|t| (*t - *first).as_secs()).collect();
+    seconds.dedup();
+    seconds.len() >= 10
+}
+
 /// What the encoder's thread tells about the pictures that went out.
 #[derive(Default)]
 struct Went {
@@ -156,6 +171,9 @@ pub struct GpuOut {
     looked: (Instant, u64),
     moving: bool,
     key: bool,
+    /// When somebody asked for a whole new picture lately.
+    asked: VecDeque<Instant>,
+    _work: AtWork,
 }
 
 // SAFETY: the device takes calls from several threads (`Chip::new`), and one share uses this one at a time.
@@ -182,6 +200,8 @@ impl GpuOut {
             looked: (Instant::now(), 0),
             moving: true,
             key: true,
+            asked: VecDeque::new(),
+            _work: AtWork::begin(gpucheck::SHARE),
         })
     }
 
@@ -216,7 +236,15 @@ impl GpuOut {
         if let Some(rate) = self.source.take_rate_control_request() {
             self.target = (rate.target_bitrate_bps.min(self.quality.bitrate()) as u32).max(100_000);
         }
-        self.key |= self.source.take_keyframe_request();
+        if self.source.take_keyframe_request() {
+            self.key = true;
+            self.asked.push_back(now);
+            self.asked.retain(|t| now - *t < Duration::from_secs(15));
+            if unreadable(&self.asked) {
+                log::warn!("screen share: the others can't read what the graphics chip makes");
+                return Err(E_FAIL.into());
+            }
+        }
         let since = now - self.looked.0;
         if since >= Duration::from_secs(1) {
             let bytes = self.went.bytes.load(Ordering::Relaxed);
@@ -254,7 +282,8 @@ impl GpuOut {
         // it shares its bits out over the full number of pictures; with fewer, each may be larger
         let more = (self.quality.fps() as f64 / self.pace.max(1.0)).clamp(1.0, 2.0);
         encoder.set_bitrate((self.target as f64 * more) as u32);
-        if encoder.is_broken() {
+        if encoder.is_broken() || encoder.is_stuck() {
+            log::warn!("screen share: the graphics chip gives no more pictures");
             return Err(E_FAIL.into());
         }
         if !encoder.ready() {
@@ -326,19 +355,9 @@ impl GpuOut {
                 return;
             }
             went.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
-            let tidy = h264::tidy(data);
-            // TEMPORARY, for measuring
-            if let Ok(to) = std::env::var("HEARTH_SHARE_DUMP") {
-                use std::io::Write;
-                for (to, what) in [(to.clone() + ".raw.h264", data), (to.clone() + ".h264", &tidy[..]), (to + ".txt", format!("{time} {} {} {key} {mine}\n", data.len(), tidy.len()).as_bytes())] {
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
-                        let _ = f.write_all(what);
-                    }
-                }
-            }
             source.capture_encoded_frame(&EncodedVideoFrame {
                 codec: EncodedVideoCodec::H264,
-                payload: &tidy,
+                payload: &h264::tidy(data),
                 timestamp_us: time,
                 frame_type: if key { EncodedFrameType::Key } else { EncodedFrameType::Delta },
                 resolution: resolution.clone(),

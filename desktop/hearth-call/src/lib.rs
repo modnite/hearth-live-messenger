@@ -25,6 +25,8 @@ mod dshow;
 #[cfg(windows)]
 mod gpu;
 #[cfg(windows)]
+mod gpucheck;
+#[cfg(windows)]
 mod gpushare;
 #[cfg(any(windows, test))]
 mod h264;
@@ -334,6 +336,9 @@ impl CallEngine {
             s.cam_on = cam;
         }
         self.drop_room().await;
+        // trying out the graphics chip takes a moment, which a share shouldn't have to wait for
+        #[cfg(windows)]
+        drop(tokio::task::spawn_blocking(gpushare::available));
 
         // Speakers and microphone (kept across rejoins).
         {
