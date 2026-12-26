@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## Unreleased
+- The icon has Hearth's sky behind the butterfly instead of white, and turns dark in dark mode.
+
 ## 1.25.0 (25 Dec)
 - Voice notes can be turned off in Settings. It counts for your account, on every device: the button stays Send, and nobody can send you one.
 - While you share your screen, the share button lets you pick something else without ending the share.

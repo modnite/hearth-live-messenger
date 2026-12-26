@@ -242,7 +242,7 @@ export component CallWindow inherits Window {
     background: @linear-gradient(160deg, #13293a 0%, #0b1620 60%, #0d1b26 100%);
     default-font-family: T.font;
     default-font-size: T.body;
-    icon: @image-url("icons/hearth.png");
+    icon: H.mode == 0 ? @image-url("icons/hearth.png") : @image-url("icons/hearth-dark.png");
     forward-focus: keys;
 
     keys := FocusScope {

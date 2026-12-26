@@ -159,14 +159,14 @@ fn main() -> anyhow::Result<()> {
 /// winit with the Hearth icon on every window (the taskbar's big icon on Windows) and, on Linux, the app id that
 /// matches the installed app entry so the dock shows the Hearth icon.
 fn select_backend() {
-    let icon = tray::winit_icon();
     // The software renderer starts several times faster than OpenGL (no GPU driver to load: about 0.1 s instead of
     // 0.5-0.9 s on che's PC) and uses a third of the memory. SLINT_BACKEND still overrides it.
     let mut sel = slint::BackendSelector::new().backend_name("winit".into());
     if std::env::var_os("SLINT_BACKEND").is_none() {
         sel = sel.renderer_name("software".into());
     }
-    let sel = sel.with_winit_window_attributes_hook(move |a| {
+    let sel = sel.with_winit_window_attributes_hook(|a| {
+        let icon = tray::winit_icon();
         let a = a.with_window_icon(icon.clone());
         #[cfg(windows)]
         let a = {
