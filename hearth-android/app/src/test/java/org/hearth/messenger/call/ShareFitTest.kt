@@ -14,11 +14,17 @@ class ShareFitTest {
         val f = ShareFit()
         assertEquals(listOf(1.0, 1.0, twoThirds), f.run(3, 30.0, 5.0))
         assertEquals(listOf(twoThirds, 0.5), f.run(2, 30.0, 12.0))
+        assertEquals(List(3) { 0.5 } + twoThirds, f.run(4, 30.0, 29.0))
+        // It doesn't fit: back, and longer until the next try, then twice as long.
+        assertEquals(listOf(twoThirds, 0.5), f.run(2, 30.0, 12.0))
         assertEquals(List(14) { 0.5 } + twoThirds, f.run(15, 30.0, 29.0))
-        // It doesn't fit: back, and twice as long until the next try.
         assertEquals(listOf(twoThirds, 0.5), f.run(2, 30.0, 12.0))
         assertEquals(List(29) { 0.5 } + twoThirds, f.run(30, 30.0, 29.0))
     }
+
+    /** A screen that draws 60 pictures a second in a share of 30 isn't a slow line. */
+    @Test fun moreCapturedThanSentAtMostIsFine() =
+        assertTrue(ShareFit().apply { fps = 30 }.run(60, 60.0, 29.0).all { it == 1.0 })
 
     @Test fun aPageThatStandsStillGoesOutWhole() {
         val f = ShareFit()
