@@ -2,7 +2,7 @@
 //! src/camera.rs), microphone on. Every 5 seconds it says what came and how much of one processor core it used itself.
 //! cargo run --release -p hearth-call --features test-camera --example call_peer -- <ws url> <token> <seconds>
 //! SHOWN=352x264 in the environment: it shows the other person's camera in that size (else as large as it comes).
-//! SHOWN=352x264,1280x720: it changes between them every 10 seconds. SAVE=<file.ppm>: the last picture. CAMERA=off.
+//! SHOWN=352x264,1280x720: it changes between them every 10 seconds. SAVE=<file.bmp>: the last picture. CAMERA=off.
 //! FLIP=3: its own camera goes off and on again every 3 seconds.
 use std::time::{Duration, Instant};
 
@@ -59,8 +59,16 @@ async fn main() {
         }
     }
     if let (Ok(to), Some(p)) = (std::env::var("SAVE"), kept) {
-        let mut all = format!("P6 {} {} 255\n", p.width, p.height).into_bytes();
-        all.extend(p.rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]));
+        let line = (p.width * 3).next_multiple_of(4);
+        let mut all = b"BM".to_vec();
+        for n in [54 + line * p.height, 0, 54, 40, p.width, p.height, 1 | 24 << 16, 0, 0, 0, 0, 0, 0] {
+            all.extend(n.to_le_bytes());
+        }
+        for row in p.rgba.chunks_exact(p.width as usize * 4).rev() {
+            let from = all.len();
+            all.extend(row.chunks_exact(4).flat_map(|c| [c[2], c[1], c[0]]));
+            all.resize(from + line as usize, 0);
+        }
         let _ = std::fs::write(to, all);
     }
     call.leave().await;

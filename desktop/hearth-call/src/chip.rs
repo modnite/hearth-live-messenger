@@ -51,6 +51,9 @@ struct Shared {
 struct Slot {
     shared: Arc<Shared>,
     size: (usize, usize),
+    /// HEARTH_TEST_CHIP_FAILS=<n>: it breaks after n pictures, to see what the call does then.
+    #[cfg(feature = "test-camera")]
+    lasts: std::cell::Cell<Option<u32>>,
 }
 
 /// Where the pictures go in WebRTC.
@@ -124,14 +127,27 @@ extern "C" fn open(w: i32, h: i32, fps: u32, bitrate: u32, to: *mut c_void, out:
         }
     });
     match begun {
-        Ok(_) => Box::into_raw(Box::new(Slot { shared, size: (w as usize, h as usize) })) as *mut c_void,
+        Ok(_) => Box::into_raw(Box::new(Slot {
+            shared,
+            size: (w as usize, h as usize),
+            #[cfg(feature = "test-camera")]
+            lasts: std::cell::Cell::new(std::env::var("HEARTH_TEST_CHIP_FAILS").ok().and_then(|n| n.parse().ok())),
+        })) as *mut c_void,
         Err(_) => std::ptr::null_mut(),
     }
 }
 
 /// SAFETY: `slot` comes from `open`, and each plane has all the lines of a picture of that size.
 unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const u8, su: i32, v: *const u8, sv: i32, time: i64, key: bool) -> i32 {
-    let Slot { shared, size: (w, h) } = &*(slot as *const Slot);
+    let slot = &*(slot as *const Slot);
+    #[cfg(feature = "test-camera")]
+    if let Some(left) = slot.lasts.get() {
+        slot.lasts.set(Some(left.saturating_sub(1)));
+        if left == 0 {
+            return 2;
+        }
+    }
+    let Slot { shared, size: (w, h), .. } = slot;
     let plane = |at: *const u8, line: i32, (w, h): (usize, usize)| (std::slice::from_raw_parts(at, line as usize * (h - 1) + w), line as usize);
     let half = (w.div_ceil(2), h.div_ceil(2));
     let picture = Planes { y: plane(y, sy, (*w, *h)), u: plane(u, su, half), v: plane(v, sv, half) };
@@ -370,8 +386,7 @@ mod win {
 }
 
 /// OpenH264 in place of a chip, for testing where there is none: HEARTH_TEST_CHIP=<Cisco's libopenh264.so, 2.6.0 like the one
-/// in WebRTC; with another one the two get mixed up>. With
-/// HEARTH_TEST_CHIP_FAILS=<n> each size breaks after n pictures.
+/// in WebRTC; with another one the two get mixed up>.
 #[cfg(feature = "test-camera")]
 mod test {
     use super::*;
@@ -387,7 +402,6 @@ mod test {
         size: (u32, u32),
         encoder: Encoder,
         out: Out,
-        left: Option<u32>,
     }
 
     pub fn open(size: (u32, u32), fps: u32, bitrate: u32, out: Out) -> Result<Box<dyn Encode>, String> {
@@ -397,18 +411,11 @@ mod test {
         let how = EncoderConfig::new().bitrate(BitRate::from_bps(bitrate)).max_frame_rate(FrameRate::from_hz(fps as f32));
         let encoder = Encoder::with_api_config(api, how).map_err(|e| e.to_string())?;
         log::info!("camera: the test chip compresses {}x{}", size.0, size.1);
-        let left = std::env::var("HEARTH_TEST_CHIP_FAILS").ok().and_then(|n| n.parse().ok());
-        Ok(Box::new(Fake { size, encoder, out, left }))
+        Ok(Box::new(Fake { size, encoder, out }))
     }
 
     impl Encode for Fake {
         fn encode(&mut self, p: &Planes, time: i64, key: bool) -> Took {
-            if let Some(left) = &mut self.left {
-                if *left == 0 {
-                    return Took::Broken;
-                }
-                *left -= 1;
-            }
             if key {
                 self.encoder.force_intra_frame();
             }
