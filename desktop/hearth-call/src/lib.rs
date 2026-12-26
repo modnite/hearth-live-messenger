@@ -57,7 +57,6 @@ use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
-use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
     I420Buffer, RtcVideoSource, VideoBuffer, VideoFrame, VideoResolution, VideoRotation,
@@ -130,6 +129,8 @@ struct Inner {
     pictures: Mutex<HashMap<String, Picture>>,
     /// How big each picture is shown, in screen pixels, and whether it fills that space.
     shown: Mutex<HashMap<String, ((u32, u32), bool)>>,
+    /// Nobody can see the call's window, so no pictures are made for it.
+    hidden: AtomicBool,
     share_flow: Arc<sharefit::Flow>,
     /// What happens to the room behind me, and the filter doing it (kept only while it is wanted).
     background: Mutex<Background>,
@@ -155,6 +156,7 @@ impl CallEngine {
                 state: Mutex::new(State { mic_on: true, cam_on: true, ..Default::default() }),
                 pictures: Mutex::new(HashMap::new()),
                 shown: Mutex::new(HashMap::new()),
+                hidden: AtomicBool::new(false),
                 share_flow: Default::default(),
                 background: Mutex::new(Background::Off),
                 filter: Mutex::new(None),
@@ -184,6 +186,15 @@ impl CallEngine {
         if shown.get(id) != Some(&(size, fill)) {
             shown.insert(id.to_string(), (size, fill));
         }
+    }
+
+    /// While the call's window is minimised no pictures are made for it. My own camera still goes out.
+    pub fn set_hidden(&self, hidden: bool) {
+        self.inner.hidden.store(hidden, Ordering::Relaxed);
+    }
+
+    fn hidden(&self) -> bool {
+        self.inner.hidden.load(Ordering::Relaxed)
     }
 
     /// The size to make a picture of `id` in.
@@ -732,7 +743,7 @@ impl CallEngine {
         self.inner.background_broke.store(false, Ordering::SeqCst);
         let device = self.inner.state.lock().camera_device.clone();
         let me = self.clone();
-        let sink: camera::PictureSink = Arc::new(move |p: Picture, rate: u32| me.on_camera_picture(p, rate));
+        let sink: camera::PictureSink = Arc::new(move |p, captured_us, rate| me.on_camera_picture(p, captured_us, rate));
         let result = tokio::task::spawn_blocking(move || Camera::start(device.as_deref(), sink)).await;
         let result = match result {
             Ok(r) => r,
@@ -781,16 +792,14 @@ impl CallEngine {
 
     /// Runs on a thread of the camera's, so a slow computer sends fewer pictures and nothing else waits.
     /// False: the background is on but could not be made, so the picture still shows the room.
-    fn change_background(&self, picture: &mut Picture, rate: u32) -> bool {
+    fn change_background(&self, picture: &mut I420Buffer, rate: u32) -> bool {
         let what = *self.inner.background.lock();
         let mut filter = self.inner.filter.lock();
         if what == Background::Off {
             *filter = None;
             return true;
         }
-        let (w, h) = (picture.width as usize, picture.height as usize);
-        let rgba = Arc::make_mut(&mut picture.rgba).as_mut_slice();
-        let changed = catch_unwind(AssertUnwindSafe(|| filter.get_or_insert_with(BackgroundFilter::new).keeping_up(rate).apply(rgba, w, h, what))).unwrap_or(false);
+        let changed = catch_unwind(AssertUnwindSafe(|| filter.get_or_insert_with(BackgroundFilter::new).keeping_up(rate).apply(picture, what))).unwrap_or(false);
         if !changed {
             *filter = None;
         }
@@ -813,7 +822,7 @@ impl CallEngine {
         });
     }
 
-    fn on_camera_picture(&self, mut picture: Picture, rate: u32) {
+    fn on_camera_picture(&self, mut picture: I420Buffer, captured_us: i64, rate: u32) {
         if !self.change_background(&mut picture, rate) {
             self.background_failed();
             return;
@@ -823,7 +832,7 @@ impl CallEngine {
             if !s.cam_on {
                 return;
             }
-            let size = (picture.width, picture.height, rate);
+            let size = (picture.width(), picture.height(), rate);
             let room_up = s.room.is_some();
             if s.cam_size != size {
                 s.cam_size = size;
@@ -836,17 +845,17 @@ impl CallEngine {
             (s.cam_source.clone(), publish)
         };
         if let Some(source) = source {
-            let (w, h) = (picture.width, picture.height);
-            let mut buffer = I420Buffer::new(w, h);
-            let (sy, su, sv) = buffer.strides();
-            let (y, u, v) = buffer.data_mut();
-            yuv_helper::abgr_to_i420(&picture.rgba, w * 4, y, sy, u, su, v, sv, w as i32, h as i32);
             // A real capture time: with 0 on every frame WebRTC saw no time pass between
             // pictures, which upset its frame-rate and bitrate control (slow, choppy video).
-            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: picture.captured_us, frame_metadata: None, buffer };
+            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: captured_us, frame_metadata: None, buffer: picture };
             source.capture_frame(&frame);
+            picture = frame.buffer;
         }
-        self.inner.pictures.lock().insert(LOCAL.to_string(), picture);
+        if !self.hidden() {
+            let size = self.size_for(LOCAL, (picture.width(), picture.height()));
+            let picture = screen::picture_in(&mut picture, size);
+            self.inner.pictures.lock().insert(LOCAL.to_string(), picture);
+        }
         if publish {
             let me = self.clone();
             self.inner.rt.spawn(async move { me.publish_camera().await });
@@ -1382,8 +1391,8 @@ fn camera_options(width: u32, height: u32, rate: u32, single: bool) -> TrackPubl
 mod tests {
     use super::*;
 
-    fn striped(w: u32, h: u32) -> Picture {
-        Picture::new(w, h, (0..w * h).flat_map(|i| if i % w / 8 % 2 == 0 { [40, 40, 40, 255] } else { [220, 220, 220, 255] }).collect::<Vec<u8>>().into())
+    fn striped(w: u32, h: u32) -> I420Buffer {
+        pixels::from_rgba(&(0..w * h).flat_map(|i| if i % w / 8 % 2 == 0 { [40, 40, 40, 255] } else { [220, 220, 220, 255] }).collect::<Vec<u8>>(), w, h)
     }
 
     /// Already the first picture has its background.
@@ -1391,8 +1400,8 @@ mod tests {
     async fn first_picture_is_blurred() {
         let call = CallEngine::new();
         call.set_background(Background::Blur);
-        let plain = striped(640, 360);
-        call.on_camera_picture(plain.clone(), 30);
+        let plain = screen::picture_in(&mut striped(640, 360), (640, 360));
+        call.on_camera_picture(striped(640, 360), 1, 30);
         assert!(call.picture(LOCAL).expect("a picture").rgba[..] != plain.rgba[..]);
         assert!(call.camera_on());
     }
@@ -1403,10 +1412,10 @@ mod tests {
         let call = CallEngine::new();
         let mut events = call.subscribe();
         call.set_background(Background::Blur);
-        call.on_camera_picture(striped(640, 360), 30);
+        call.on_camera_picture(striped(640, 360), 1, 30);
         // too small for the finder: from here on the background can't be made
         for _ in 0..3 {
-            call.on_camera_picture(striped(8, 8), 30);
+            call.on_camera_picture(striped(8, 8), 1, 30);
             assert!(call.picture(LOCAL).map_or(true, |p| p.width == 640));
         }
         let mut told = 0;
@@ -1471,7 +1480,7 @@ mod tests {
             for n in 0..rate * 25 {
                 let shift = (n % 100) as usize;
                 let rgba: Vec<u8> = (0..720).flat_map(|y| { let at = (y * 1400 + shift) * 4; &wide[at..at + 1280 * 4] }).copied().collect();
-                feeder.on_camera_picture(Picture::new(1280, 720, rgba), rate);
+                feeder.on_camera_picture(pixels::from_rgba(&rgba, 1280, 720), model::now_us(), rate);
                 std::thread::sleep((start + Duration::from_secs_f64((n + 1) as f64 / rate as f64)).saturating_duration_since(Instant::now()));
             }
         });
@@ -1525,7 +1534,7 @@ mod tests {
             for n in 0..30 * secs {
                 let shift = (60.0 + 59.0 * (n as f64 / 15.0).sin()) as usize;
                 let rgba: Vec<u8> = (0..720).flat_map(|y| { let at = (y * 1400 + shift) * 4; &wide[at..at + 1280 * 4] }).copied().collect();
-                feeder.on_camera_picture(Picture::new(1280, 720, rgba), 30);
+                feeder.on_camera_picture(pixels::from_rgba(&rgba, 1280, 720), model::now_us(), 30);
                 std::thread::sleep((start + Duration::from_secs_f64((n + 1) as f64 / 30.0)).saturating_duration_since(Instant::now()));
             }
         });

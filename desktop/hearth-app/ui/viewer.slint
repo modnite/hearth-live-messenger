@@ -3,7 +3,7 @@
 // Photos: wheel to zoom, drag to move, double-click to fit again. Videos: click shows the controls; everything over the video
 // fades after 2.6 s while it plays. Esc closes, Space plays, the arrow keys move.
 import { H, T } from "theme.slint";
-import { Anim, Glyph, G, HearthSpinner, HScroll, ScaleRepaint } from "parts.slint";
+import { Picture, Glyph, G, HearthSpinner, HScroll, ScaleRepaint } from "parts.slint";
 import { MediaCell, ShCell } from "shared.slint";
 
 export struct DocPage { y: length, h: length, page: int, picture: image, has: bool, text: string }
@@ -104,8 +104,10 @@ export component ViewerWindow inherits Window {
 
         Rectangle {
             clip: true;
-            Image {
-                source: root.frames.length > 1 ? root.frames[mod(floor(Anim.clock / max(20, root.frame-ms)), root.frames.length)] : root.picture;
+            Picture {
+                still: root.picture;
+                frames: root.frames;
+                frame-ms: root.frame-ms;
                 image-fit: contain;
                 width: parent.width * root.zoom;
                 height: root.room-h * root.zoom;
