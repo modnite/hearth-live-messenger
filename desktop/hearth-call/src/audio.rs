@@ -263,6 +263,30 @@ impl Mixer {
 struct Recorded {
     at: i64,
     sound: Vec<f32>,
+    came: Instant,
+}
+
+impl Recorded {
+    fn new(at: i64, sound: Vec<f32>) -> Recorded {
+        Recorded { at, sound, came: Instant::now() }
+    }
+}
+
+/// Sound that waited this long is too late for a call.
+const STALE: Duration = Duration::from_millis(150);
+
+/// The sound to send next. What piled up while the computer was busy is left out: it goes out no faster than it comes in,
+/// so the call would stay that much late for good.
+fn next_fresh(rx: &mpsc::Receiver<Recorded>, wait: Duration) -> Result<Recorded, mpsc::RecvTimeoutError> {
+    let mut block = rx.recv_timeout(wait)?;
+    if block.came.elapsed() > STALE {
+        let first = block.at;
+        while let Ok(newer) = rx.try_recv() {
+            block = newer;
+        }
+        log::info!("call microphone: {} ms left out to catch up (the computer was busy)", (block.at - first) * 1000 / RATE as i64);
+    }
+    Ok(block)
 }
 
 // ---------------------------------------------------------------------------- the call's sound
@@ -785,7 +809,7 @@ fn server_thread(
             let mut place = Place::new(100, 1);
             move |d, waited| {
                 let at = place.of(echo::now() - waited as i64, d.len());
-                drop(tx.try_send(Recorded { at, sound: d.to_vec() }))
+                drop(tx.try_send(Recorded::new(at, d.to_vec())))
             }
         }), err)
     };
@@ -1063,7 +1087,9 @@ where
         move |data: &[T], info| {
             beat.tick();
             let stamp = info.timestamp();
-            let age = stamp.callback.duration_since(&stamp.capture).unwrap_or(Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64)));
+            let length = Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64));
+            // some drivers don't say when they recorded it
+            let age = stamp.callback.duration_since(&stamp.capture).filter(|a| *a < Duration::from_secs(1)).unwrap_or(length);
             let recorded = echo::now() - (age.as_secs_f64() * RATE as f64) as i64;
             mono.clear();
             mono.extend(data.chunks(channels).map(|c| c.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32));
@@ -1076,7 +1102,7 @@ where
                 out.truncate(n);
                 out
             };
-            let _ = tx.try_send(Recorded { at: place.of(recorded, block.len()), sound: block });
+            let _ = tx.try_send(Recorded::new(place.of(recorded, block.len()), block));
         },
         move |e| failed.failed("microphone", &e),
         None,
@@ -1100,7 +1126,7 @@ fn mic_thread(rx: mpsc::Receiver<Recorded>, mixer: Arc<Mutex<Mixer>>, source: Na
     let mut guard = Guard::default();
     let mut at = 0;
     loop {
-        let block = match rx.recv_timeout(Duration::from_millis(500)) {
+        let block = match next_fresh(&rx, Duration::from_millis(500)) {
             Ok(b) => b,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Microphone closed (muted).
@@ -1159,7 +1185,7 @@ impl MicRecording {
                 let (tx, rx) = mpsc::sync_channel::<Recorded>(64);
                 // The one of the two that is open stays so until the end of this closure.
                 let opened = match Pulse::connect(|| {}) {
-                    Some(p) => server_record(&p, mic.as_deref(), "Voice note", move |d, _| drop(tx.try_send(Recorded { at: 0, sound: d.to_vec() }))).map(|s| (Some(s), None)),
+                    Some(p) => server_record(&p, mic.as_deref(), "Voice note", move |d, _| drop(tx.try_send(Recorded::new(0, d.to_vec())))).map(|s| (Some(s), None)),
                     None => match Side::Mic.target(mic.as_deref()) {
                         Some(d) => open_input(&d, &tx, Beat::default()).map(|s| (None, Some(s))),
                         None => Err("No microphone was found.".into()),
@@ -1199,6 +1225,23 @@ mod tests {
         assert_eq!(card_name_in(cards, "Headset").as_deref(), Some("Jabra Evolve 20"));
         assert_eq!(card_name_in(cards, "PCH").as_deref(), Some("HDA Intel PCH"));
         assert_eq!(card_name_in(cards, "Other"), None);
+    }
+
+    #[test]
+    fn sound_that_piled_up_is_left_out() {
+        let (tx, rx) = mpsc::sync_channel(64);
+        for i in 0..40 {
+            tx.try_send(Recorded { at: i * 480, sound: vec![], came: Instant::now() - Duration::from_millis(400 - 10 * i as u64) }).ok().unwrap();
+        }
+        let wait = Duration::from_millis(1);
+        assert_eq!(next_fresh(&rx, wait).unwrap().at, 39 * 480);
+        assert!(next_fresh(&rx, wait).is_err());
+        // a little late is kept whole
+        for i in 0..5 {
+            tx.try_send(Recorded { at: i * 480, sound: vec![], came: Instant::now() - Duration::from_millis(50) }).ok().unwrap();
+        }
+        assert_eq!(next_fresh(&rx, wait).unwrap().at, 0);
+        assert_eq!(next_fresh(&rx, wait).unwrap().at, 480);
     }
 
     #[test]
