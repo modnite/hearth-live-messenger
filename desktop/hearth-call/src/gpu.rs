@@ -19,6 +19,8 @@ use windows::Win32::System::Variant::VARIANT;
 
 use crate::h264;
 
+static STALL: AtomicU32 = AtomicU32::new(0);
+
 /// Pictures at the encoder's hands at once.
 const RING: usize = 6;
 
@@ -278,6 +280,10 @@ impl Encoder {
         let mut out = out;
         let counted = came.clone();
         let out = move |data: &[u8], time: i64, key: bool| {
+            // TEMPORARY, for measuring: HEARTH_CHIP_STALL=<pictures until it gives nothing any more>
+            if std::env::var("HEARTH_CHIP_STALL").ok().and_then(|n| n.parse().ok()).is_some_and(|n: i64| time > 1_000_000 && STALL.fetch_add(1, Ordering::SeqCst) as i64 > n) {
+                return;
+            }
             counted.fetch_add(1, Ordering::SeqCst);
             out(data, time, key)
         };
