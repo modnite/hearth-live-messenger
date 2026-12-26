@@ -2,11 +2,10 @@
 //! Windows, the desktop portal and PipeWire on Wayland, X11 otherwise), fed into a screencast
 //! video source at the frame rate of the chosen quality. The same qualities as Hearth Live Messenger for Android.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use livekit::options::DegradationPreference;
 use livekit::webrtc::desktop_capturer::{CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions};
 use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::prelude::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
@@ -53,17 +52,10 @@ impl ShareQuality {
             ShareQuality::Sharp => 3_500_000,
         }
     }
-    /// What WebRTC gives up when the line or the processor can't keep up. For "Everyday" sharefit.rs
-    /// does more, going by what is on the screen.
-    pub fn gives_up(self) -> DegradationPreference {
-        match self {
-            ShareQuality::Gaming => DegradationPreference::MaintainFramerate,
-            ShareQuality::Everyday | ShareQuality::Sharp => DegradationPreference::MaintainResolution,
-        }
-    }
-    /// Encoded as a page rather than as moving video.
-    pub fn page(self) -> bool {
-        self != ShareQuality::Gaming
+    /// Whether a moving picture may get smaller where the line or the processor can't keep up (sharefit.rs). Left to
+    /// WebRTC it got small at the start of every share and stayed so, on a good line too.
+    pub fn may_shrink(self) -> bool {
+        self != ShareQuality::Sharp
     }
     pub fn key(self) -> &'static str {
         match self {
@@ -244,6 +236,9 @@ fn shrink(data: &[u8], stride: usize, w: usize, h: usize) -> Option<Thumb> {
     Some(Thumb { rgba, width: tw as u32, height: th as u32 })
 }
 
+/// The largest picture sent.
+const MOST: (f64, f64) = (1920.0, 1080.0);
+
 /// The sharer's own view: the window is drawn without the graphics card, so it gets no more than
 /// 30 pictures a second.
 const PREVIEW_EVERY: Duration = Duration::from_millis(33);
@@ -259,6 +254,8 @@ pub struct Preview {
 pub struct ScreenShare {
     stop: Arc<AtomicBool>,
     id: u64,
+    pick: Option<SharePick>,
+    fps: Arc<AtomicU32>,
 }
 
 impl ScreenShare {
@@ -280,11 +277,23 @@ impl ScreenShare {
         let ended = move |why| ended(id, why);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
+        let fps = Arc::new(AtomicU32::new(quality.fps()));
+        let pace = fps.clone();
         std::thread::Builder::new()
             .name("screen-share".into())
-            .spawn(move || run(source, quality, pick, flag, showing, preview, ended))
+            .spawn(move || run(source, pick, pace, flag, showing, preview, ended))
             .expect("screen share thread");
-        ScreenShare { stop, id }
+        ScreenShare { stop, id, pick, fps }
+    }
+
+    /// What is shared. None: the first screen, or what the desktop asked for itself.
+    pub fn pick(&self) -> Option<SharePick> {
+        self.pick
+    }
+
+    /// Another number of pictures a second, for a share that can't be started anew.
+    pub fn set_fps(&self, fps: u32) {
+        self.fps.store(fps, Ordering::Relaxed);
     }
 
     /// What `showing` and `ended` are told, to know which share they are about.
@@ -303,7 +312,8 @@ impl Drop for ScreenShare {
     }
 }
 
-fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePick>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, preview: Preview, ended: impl FnOnce(Option<String>)) {
+#[allow(clippy::too_many_arguments)]
+fn run(source: NativeVideoSource, picked: Option<SharePick>, fps: Arc<AtomicU32>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, preview: Preview, ended: impl FnOnce(Option<String>)) {
     #[cfg(target_os = "linux")]
     if let Err(why) = linux::ready() {
         log::warn!("screen share: {why}");
@@ -318,7 +328,7 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
     #[cfg(not(target_os = "linux"))]
     let kind = source_type(picked.map_or(ShareKind::Screen, |p| p.kind));
     let sender = Arc::new(parking_lot::Mutex::new(Sender::new(source, showing, preview, stop.clone())));
-    let period = Duration::from_micros(1_000_000 / quality.fps() as u64);
+    let period = || Duration::from_micros(1_000_000 / fps.load(Ordering::Relaxed).max(1) as u64);
     #[cfg(windows)]
     if let Some(p) = picked.filter(|p| p.kind == ShareKind::Window) {
         if crate::win::minimised(p.id) {
@@ -331,7 +341,7 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
             std::thread::sleep(Duration::from_millis(250));
         }
         if !crate::win::borderless_capture() {
-            match grab_window(p.id, period, &stop, &sender) {
+            match grab_window(p.id, period(), &stop, &sender) {
                 Grabbed::Stopped => return,
                 Grabbed::Closed => {
                     log::warn!("screen share: capture ended");
@@ -374,7 +384,7 @@ fn run(source: NativeVideoSource, quality: ShareQuality, picked: Option<SharePic
         if picked.is_some_and(minimised) {
             sender.lock().pause();
         }
-        next += period;
+        next += period();
         let now = Instant::now();
         if next > now {
             std::thread::sleep(next - now);
@@ -422,8 +432,7 @@ impl<F: FnOnce()> Sender<F> {
         yuv_helper::argb_to_i420(data, stride, y, sy, u, su, v, sv, w as i32, h as i32);
         self.flow.took(self.motion.look(Instant::now(), y, sy as usize, w as usize, h as usize));
         // bigger screens are scaled down, to 1920 x 1080 as on Android or less on a slow line
-        let (most_w, most_h) = self.flow.most();
-        let scale = (most_w as f64 / w as f64).min(most_h as f64 / h as f64).min(1.0);
+        let scale = (MOST.0 / w as f64).min(MOST.1 / h as f64).min(1.0) * self.flow.part();
         let buffer = if scale < 1.0 {
             let sw = ((w as f64 * scale) as i32) & !1;
             let sh = ((h as f64 * scale) as i32) & !1;

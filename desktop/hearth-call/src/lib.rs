@@ -17,6 +17,7 @@
 mod audio;
 mod background;
 mod camera;
+mod echo;
 mod line;
 #[cfg(windows)]
 mod dshow;
@@ -55,7 +56,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::{compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
+use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::stats::RtcStats;
@@ -122,6 +123,7 @@ struct State {
     held: HashMap<String, Instant>,
     events_task: Option<JoinHandle<()>>,
     mic_device: Option<String>,
+    keep_noise: bool,
     speaker_device: Option<String>,
     camera_device: Option<String>,
     screen: Option<screen::ScreenShare>,
@@ -133,6 +135,8 @@ struct State {
     screen_next: Option<screen::ScreenShare>,
     screen_starting: bool,
     share_quality: Option<ShareQuality>,
+    /// The share is being started anew in another quality.
+    screen_anew: bool,
 }
 
 struct Inner {
@@ -240,6 +244,15 @@ impl CallEngine {
         s.mic_device = id;
     }
 
+    /// Whether background noise is taken out of the microphone (it is unless told otherwise).
+    pub fn set_less_noise(&self, on: bool) {
+        let mut s = self.inner.state.lock();
+        s.keep_noise = !on;
+        if let Some(audio) = &s.audio {
+            audio.set_less_noise(on);
+        }
+    }
+
     pub fn pick_speaker(&self, id: Option<String>) {
         let mut s = self.inner.state.lock();
         if let Some(audio) = &s.audio {
@@ -326,7 +339,7 @@ impl CallEngine {
                 let on_devices: audio::DeviceSink = Arc::new(move |d| {
                     let _ = events.send(CallEvent::Devices(d));
                 });
-                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, on_error, on_devices);
+                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, !s.keep_noise, on_error, on_devices);
                 for id in &s.muted_for_me {
                     a.set_muted(id, true);
                 }
@@ -486,7 +499,7 @@ impl CallEngine {
     fn fit_share_to_line(&self, stats: &[RtcStats], fit: &mut ShareFit) {
         let track = {
             let s = self.inner.state.lock();
-            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q)| *q == ShareQuality::Everyday)).map(|t| t.rtc_track().id())
+            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q)| q.may_shrink())).map(|t| t.rtc_track().id())
         };
         let source = track.and_then(|id| {
             stats.iter().find_map(|s| match s {
@@ -1173,9 +1186,41 @@ impl CallEngine {
         self.inner.state.lock().share_quality.unwrap_or(ShareQuality::Everyday)
     }
 
-    /// Takes effect the next time sharing starts (as on Android).
+    /// Takes effect at once, also on what is shared now.
     pub fn set_share_quality(&self, q: ShareQuality) {
         self.inner.state.lock().share_quality = Some(q);
+        self.share_in_quality();
+    }
+
+    /// Starts the share anew when it goes out in another quality than the one picked: the call only takes the size of
+    /// the stream and what gives way on a slow line when a video starts.
+    fn share_in_quality(&self) {
+        let pick = {
+            let mut s = self.inner.state.lock();
+            let q = s.share_quality.unwrap_or(ShareQuality::Everyday);
+            let s = &mut *s;
+            let (Some(share), Some(source)) = (&s.screen, &mut s.screen_source) else { return };
+            if source.1 == q || s.screen_anew {
+                return;
+            }
+            if screen::wayland() {
+                // the desktop would ask again what to share, so only the pace changes until the next share
+                share.set_fps(q.fps());
+                source.1 = q;
+                return;
+            }
+            s.screen_anew = true;
+            // what was picked last, if it is only about to take over
+            s.screen_next.as_ref().unwrap_or(share).pick()
+        };
+        let me = self.clone();
+        self.inner.rt.spawn(async move {
+            me.stop_screen().await;
+            // stopped by the person meanwhile
+            if std::mem::take(&mut me.inner.state.lock().screen_anew) {
+                me.share(pick).await;
+            }
+        });
     }
 
     /// Starts or stops sharing the screen (the first whole screen; on Wayland the desktop's own
@@ -1184,6 +1229,7 @@ impl CallEngine {
         if on {
             self.share(None).await;
         } else {
+            self.inner.state.lock().screen_anew = false;
             self.stop_screen().await;
         }
     }
@@ -1204,7 +1250,7 @@ impl CallEngine {
             (room, s.share_quality.unwrap_or(ShareQuality::Everyday))
         };
         self.report_local();
-        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, q.page());
+        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
@@ -1212,7 +1258,7 @@ impl CallEngine {
             simulcast: false,
             // a cap at exactly the share's rate would drop pictures that come a little early
             video_encoding: Some(VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 * 1.25 }),
-            degradation_preference: Some(q.gives_up()),
+            degradation_preference: Some(DegradationPreference::MaintainResolution),
             ..Default::default()
         };
         if screen::wayland() {
@@ -1238,6 +1284,8 @@ impl CallEngine {
         log::info!("screen share: started ({})", q.label());
         self.report_local();
         self.report_participants();
+        // another one may have been picked while it started
+        self.share_in_quality();
     }
 
     /// Something else in the place of what is shared now. False when nothing is.
