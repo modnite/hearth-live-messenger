@@ -12,6 +12,14 @@ pub fn play<S>(src: S, volume: f32, speed: f32) -> Option<Playing>
 where
     S: Source<Item = i16> + Send + 'static,
 {
+    play_beside(src, volume, speed, None)
+}
+
+/// The same, on the speakers `other` already has open: opening them takes long enough to hear.
+pub fn play_beside<S>(src: S, volume: f32, speed: f32, other: Option<&Playing>) -> Option<Playing>
+where
+    S: Source<Item = i16> + Send + 'static,
+{
     #[cfg(target_os = "linux")]
     if let Some(pcm) = pulse::Pcm::open() {
         let (sink, queue) = rodio::Sink::new_idle();
@@ -23,8 +31,11 @@ where
         let _ = std::thread::Builder::new().name("hearth-sound".into()).spawn(move || pulse::pump(pcm, queue, weak));
         return Some(Playing { sink, _stream: None });
     }
-    let (stream, handle) = rodio::OutputStream::try_default().ok()?;
-    let sink = rodio::Sink::try_new(&handle).ok()?;
+    let stream = match other.and_then(|o| o._stream.clone()) {
+        Some(s) => s,
+        None => std::rc::Rc::new(rodio::OutputStream::try_default().ok()?),
+    };
+    let sink = rodio::Sink::try_new(&stream.1).ok()?;
     sink.set_volume(volume);
     sink.set_speed(speed);
     sink.append(src);
@@ -33,7 +44,7 @@ where
 
 pub struct Playing {
     sink: std::sync::Arc<rodio::Sink>,
-    _stream: Option<rodio::OutputStream>,
+    _stream: Option<std::rc::Rc<(rodio::OutputStream, rodio::OutputStreamHandle)>>,
 }
 
 impl std::ops::Deref for Playing {

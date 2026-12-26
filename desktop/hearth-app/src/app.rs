@@ -935,7 +935,7 @@ impl App {
             }
             NudgeSurprise { text } => crate::alarm::show(&text),
             Nudged { room_id, from_user_id, count } => {
-                crate::sounds::nudge(Some(self.main.global::<MainState>().get_server().to_string()));
+                crate::sounds::nudge(Some(self.main.global::<MainState>().get_server().to_string()), count);
                 // The first nudge brings the chat forward. The rest of a run leaves the windows alone, or nothing else could be used meanwhile.
                 let now = std::time::Instant::now();
                 let last = self.nudged_at.borrow_mut().insert(room_id.clone(), now);

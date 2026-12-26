@@ -3,7 +3,7 @@
 //! - in a chat: a message arriving, one sent, someone starting to type (once, not again until they paused for 10 s);
 //!   silent while you are in a call ("Sounds in chats" switch)
 //! - the nudge: the classic sound, fetched once from your own server (/assets/sounds/nudge.mp3)
-//!   and kept; a flood is one sound at a time (600 ms apart, at most 3 at once)
+//!   and kept; every nudge is heard at once (at most 3 over each other), a flood only every 600 ms
 //! - a call you were in ending
 //! - the notification chime with a message notification, and the ringtone (looping) while a call
 //!   rings here ("Notification sound and ringtone" switch)
@@ -13,7 +13,7 @@
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +35,7 @@ const RING: &[u8] = include_bytes!("../res/sounds/hearth_ring.wav");
 
 enum Cmd {
     Play(Kind),
-    Nudge(Vec<u8>),
+    Nudge(Arc<[u8]>, Instant),
     Ring(bool),
     Alarm(bool),
 }
@@ -79,12 +79,18 @@ fn player(rx: mpsc::Receiver<Cmd>) {
                     effects.push(p);
                 }
             }
-            Cmd::Nudge(bytes) => {
-                nudges.retain(|(s, started)| !s.empty() && started.elapsed() < Duration::from_secs(3));
-                if nudges.len() >= 3 {
+            Cmd::Nudge(bytes, at) => {
+                // speakers that were slow to open: what piled up meanwhile would only come late
+                if at.elapsed() > Duration::from_millis(250) {
                     continue;
                 }
-                if let Some(p) = rodio::Decoder::new(Cursor::new(bytes)).ok().and_then(|d| crate::out::play(d, 1.0, 1.0)) {
+                nudges.retain(|(s, started)| !s.empty() && started.elapsed() < Duration::from_secs(3));
+                let p = rodio::Decoder::new(Cursor::new(bytes)).ok().and_then(|d| crate::out::play_beside(d, 1.0, 1.0, nudges.last().map(|(s, _)| s)));
+                // the newest is always heard, the oldest makes room for it
+                if nudges.len() >= 3 {
+                    nudges.remove(0).0.stop();
+                }
+                if let Some(p) = p {
                     nudges.push((p, Instant::now()));
                 }
             }
@@ -169,22 +175,34 @@ fn nudge_file() -> std::path::PathBuf {
     hearth_core::store::data_dir().join("nudge-v2.mp3")
 }
 
-pub fn nudge(server: Option<String>) {
+fn nudge_bytes() -> Option<Arc<[u8]>> {
+    static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
+    if let Some(b) = BYTES.get() {
+        return Some(b.clone());
+    }
+    let b: Arc<[u8]> = std::fs::read(nudge_file()).ok()?.into();
+    Some(BYTES.get_or_init(|| b).clone())
+}
+
+/// The nudge sound, for a nudge that stands for `count` of them.
+pub fn nudge(server: Option<String>, count: u32) {
+    static PACE: parking_lot::Mutex<crate::shake::Pace> = parking_lot::Mutex::new(crate::shake::Pace::new());
     if !prefs().0 {
         return;
     }
-    let Ok(bytes) = std::fs::read(nudge_file()) else {
+    let Some(bytes) = nudge_bytes() else {
         fetch_nudge(server);
         return;
     };
+    let flood = PACE.lock().flood(Instant::now(), count);
     {
         let mut t = times().lock();
-        if t.map(|at| at.elapsed() < Duration::from_millis(600)).unwrap_or(false) {
+        if flood && t.map(|at| at.elapsed() < Duration::from_millis(600)).unwrap_or(false) {
             return;
         }
         *t = Some(Instant::now());
     }
-    let _ = tx().send(Cmd::Nudge(bytes));
+    let _ = tx().send(Cmd::Nudge(bytes, Instant::now()));
 }
 
 /// Gets the nudge sound ready ahead of the first nudge (call once signed in).
