@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-camera = []  # a folder of pictures instead of a webcam, see src/camera.rs
+test-camera = ["dep:openh264"]  # a folder of pictures instead of a webcam, see src/camera.rs, and a made-up graphics chip, see src/chip.rs
 
 [dependencies]
 livekit = { version = "0.14", features = ["rustls-tls-native-roots"] }
@@ -15,6 +15,7 @@ parking_lot = { workspace = true }
 log = { workspace = true }
 futures = { workspace = true }
 cpal = "0.15"
+openh264 = { version = "0.9", default-features = false, features = ["libloading"], optional = true }
 zune-jpeg = "0.5.17"  # from here on it can leave a picture in its own colours
 
 # Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.
