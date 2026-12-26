@@ -22,8 +22,15 @@ import org.robolectric.annotation.Config
 
 /** Which messages end up in the notification shade (che, Dec 26: older ones showed, newer ones didn't). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = HearthApp::class)
+@Config(sdk = [34], application = MissedNotificationsTest.App::class)
 class MissedNotificationsTest {
+    class App : HearthApp() {
+        override fun onCreate() {
+            runCatching { androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build()) } // stays set up between tests
+            super.onCreate()
+        }
+    }
+
     private val app = ApplicationProvider.getApplicationContext<HearthApp>()
     private val shade = app.getSystemService(NotificationManager::class.java)
     private var id = 0L
