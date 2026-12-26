@@ -12,11 +12,14 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::model::{now_us, MediaDevice, Picture};
+use livekit::webrtc::prelude::{I420Buffer, VideoBuffer};
+
+use crate::model::{now_us, MediaDevice};
 use crate::pixels::{self, Layout};
 
-/// Gets every picture and how many the camera promised per second.
-pub type PictureSink = Arc<dyn Fn(Picture, u32) + Send + Sync>;
+/// Gets every picture, when it was taken (a moment from `now_us`) and how many the camera promised per second.
+pub type PictureSink = Arc<dyn Fn(I420Buffer, i64, u32) + Send + Sync>;
+type Decoded = (I420Buffer, i64, u32);
 
 /// One picture as the camera sent it.
 pub struct Raw {
@@ -106,7 +109,7 @@ impl Camera {
         };
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
-        let (raws, pictures) = (Latest::<Raw>::new(), Latest::<(Picture, u32)>::new());
+        let (raws, pictures) = (Latest::<Raw>::new(), Latest::<Decoded>::new());
         let spawn = |name: &str, work: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(work).map_err(|e| e.to_string());
 
         let (stop2, out) = (stop.clone(), Closes(raws.clone()));
@@ -116,8 +119,8 @@ impl Camera {
         let send = spawn(
             "hearth-camera-send",
             Box::new(move || {
-                while let Some((picture, rate)) = pictures.take() {
-                    sink(picture, rate);
+                while let Some((picture, captured_us, rate)) = pictures.take() {
+                    sink(picture, captured_us, rate);
                 }
             }),
         )?;
@@ -147,12 +150,17 @@ impl Drop for Camera {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(feature = "test-camera")]
+fn list_here() -> Vec<MediaDevice> {
+    vec![MediaDevice { id: "0".into(), name: "Test camera".into() }]
+}
+
+#[cfg(all(target_os = "linux", not(feature = "test-camera")))]
 fn list_here() -> Vec<MediaDevice> {
     crate::v4l2::list()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "test-camera")))]
 fn list_here() -> Vec<MediaDevice> {
     let mut all = crate::mf::list();
     let more = crate::dshow::list(&all);
@@ -160,13 +168,17 @@ fn list_here() -> Vec<MediaDevice> {
     all
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", feature = "test-camera")))]
 fn list_here() -> Vec<MediaDevice> {
     Vec::new()
 }
 
 /// Captures until `stop`. `ready` hears once whether the camera started.
 fn run(id: &str, stop: &AtomicBool, ready: impl FnOnce(Result<(), String>), out: &Arc<Latest<Raw>>) {
+    #[cfg(feature = "test-camera")]
+    if let Some(folder) = std::env::var_os("HEARTH_TEST_CAMERA") {
+        return pretend(folder.as_ref(), stop, ready, out);
+    }
     #[cfg(target_os = "linux")]
     crate::v4l2::run(id.parse().unwrap_or(usize::MAX), stop, ready, out);
     #[cfg(windows)]
@@ -181,20 +193,45 @@ fn run(id: &str, stop: &AtomicBool, ready: impl FnOnce(Result<(), String>), out:
     }
 }
 
+/// Plays a folder of 1280x720 .jpg files as a webcam that sends 30 pictures a second, for measuring calls on a
+/// computer without a camera: HEARTH_TEST_CAMERA=<folder>, built with --features test-camera. Never in a release.
+#[cfg(feature = "test-camera")]
+fn pretend(folder: &std::path::Path, stop: &AtomicBool, ready: impl FnOnce(Result<(), String>), out: &Arc<Latest<Raw>>) {
+    let mut files: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "jpg")).collect();
+    files.sort();
+    let pictures: Vec<Vec<u8>> = files.iter().filter_map(|p| std::fs::read(p).ok()).collect();
+    if pictures.is_empty() {
+        return ready(Err("No camera was found.".into()));
+    }
+    ready(Ok(()));
+    let layout = Layout { four: *b"MJPG", width: 1280, height: 720, stride: 0, bottom_up: false };
+    let mut next = Instant::now();
+    for data in pictures.iter().cycle() {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        out.put(Raw::new(layout, data, 30));
+        next += Duration::from_micros(33_333);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+}
+
 /// Above this rate a picture taller than `MAX_HEIGHT` is made smaller, or it could not be sent at full rate.
 const CALM_RATE: u32 = 30;
 /// How long pictures are counted before the log says how many really came.
 const COUNTED: Duration = Duration::from_secs(10);
 
-fn decode(from: &Latest<Raw>, out: &Latest<(Picture, u32)>) {
+fn decode(from: &Latest<Raw>, out: &Latest<Decoded>) {
     let (mut since, mut count) = (Instant::now(), 0u32);
     let mut told = false;
     while let Some(raw) = from.take() {
-        let Some((mut rgba, mut w, mut h)) = pixels::to_rgba(&raw.layout, &raw.data) else { continue };
+        let Some(mut picture) = pixels::to_i420(&raw.layout, &raw.data) else { continue };
+        let (w, h) = (picture.width(), picture.height());
         if raw.rate > CALM_RATE && h > MAX_HEIGHT && w > h {
-            (rgba, w, h) = pixels::shrink(&rgba, w, h, MAX_HEIGHT);
+            let width = (w as u64 * MAX_HEIGHT as u64 / h as u64) as i32 & !1;
+            picture = picture.scale(width, MAX_HEIGHT as i32);
         }
-        out.put((Picture::captured(w, h, rgba, raw.captured_us), raw.rate));
+        out.put((picture, raw.captured_us, raw.rate));
         count += 1;
         if count == 1 {
             since = Instant::now();
@@ -272,8 +309,8 @@ mod tests {
         let t = std::thread::spawn(move || decode(&from, &out.0));
         let layout = Layout { four: *b"NV12", width: 1920, height: 1080, stride: 0, bottom_up: false };
         raws.put(Raw::new(layout, &vec![128; 1920 * 1080 * 3 / 2], 60));
-        let (p, rate) = pictures.take().unwrap();
-        assert_eq!((p.width, p.height, rate), (1280, 720, 60));
+        let (p, _, rate) = pictures.take().unwrap();
+        assert_eq!((p.width(), p.height(), rate), (1280, 720, 60));
         raws.close();
         t.join().unwrap();
         assert!(pictures.take().is_none());
@@ -288,11 +325,11 @@ mod tests {
             for slow_ms in [0, 15] {
                 let got = Arc::new(Mutex::new((0u32, 0u32, 0u32, 0u32, None::<Instant>)));
                 let g = got.clone();
-                let sink: PictureSink = Arc::new(move |p, rate| {
+                let sink: PictureSink = Arc::new(move |p, _, rate| {
                     std::thread::sleep(Duration::from_millis(slow_ms));
                     let mut g = g.lock();
                     let since = g.4.unwrap_or_else(Instant::now);
-                    *g = (g.0 + 1, p.width, p.height, rate, Some(since));
+                    *g = (g.0 + 1, p.width(), p.height(), rate, Some(since));
                 });
                 match Camera::start(Some(&d.id), sink) {
                     Err(e) => println!("{} ({}): {e}", d.name, d.id),
