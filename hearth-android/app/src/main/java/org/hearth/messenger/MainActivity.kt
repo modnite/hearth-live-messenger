@@ -74,6 +74,11 @@ open class MainActivity : ComponentActivity() {
         hearth.sounds // load the chat sounds now, so the first one is ready when it is needed
         if (hearth.store.signedIn) hearth.sounds.fetchNudge()
         lifecycleScope.launch { runCatching { hearth.updater.checkIfDue() } }
+        // Photos and videos whose sending was cut off last time go to the gallery.
+        hearth.scope.launch {
+            val saved = org.hearth.messenger.data.Captures.keepLeftovers(applicationContext)
+            if (saved > 0) android.widget.Toast.makeText(applicationContext, if (saved == 1) "1 photo or video saved to your gallery" else "$saved photos and videos saved to your gallery", android.widget.Toast.LENGTH_LONG).show()
+        }
         val app = hearth
         // Keep the floating-window settings current: it enters by itself on leaving once a call is live, and its Mute button names the right thing.
         lifecycleScope.launch {

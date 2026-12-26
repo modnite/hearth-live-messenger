@@ -136,6 +136,7 @@ import org.hearth.messenger.data.Attachment
 import org.hearth.messenger.data.MediaKind
 import org.hearth.messenger.data.Message
 import org.hearth.messenger.data.NudgeNote
+import org.hearth.messenger.data.Captures
 import org.hearth.messenger.data.Quality
 import org.hearth.messenger.data.Room
 import org.hearth.messenger.data.User
@@ -444,24 +445,34 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     var outgoing by remember(roomId) { mutableStateOf<List<Uri>?>(null) }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> if (uris.isNotEmpty()) outgoing = uris }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) outgoing = uris }
-    var captureTarget by remember { mutableStateOf<Uri?>(null) }
-    var wantVideo by remember { mutableStateOf(false) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> val t = captureTarget; if (ok && t != null) outgoing = listOf(t) }
-    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok -> val t = captureTarget; if (ok && t != null) outgoing = listOf(t) }
+    // Kept over a restart: the camera can push this app out of memory, and an update can stop it.
+    var captureFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var wantVideo by rememberSaveable { mutableStateOf(false) }
+    // What was taken goes to the phone's gallery before anything else, so a send that is cut off never loses it. Leaving the chat doesn't stop that.
+    fun taken(ok: Boolean) {
+        val file = captureFile?.let { File(it) } ?: return
+        captureFile = null
+        if (ok) app.scope.launch {
+            val saved = Captures.keep(context.applicationContext, file)
+            if (saved == null) notice = "This could not be saved to your phone's gallery."
+            outgoing = listOf(saved ?: Captures.uriOf(context, file))
+        }
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken(it) }
+    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { taken(it) }
     fun launchCapture(video: Boolean) {
-        val dir = File(context.cacheDir, "shared").also { it.mkdirs() }
-        val file = File(dir, "capture-" + System.currentTimeMillis() + if (video) ".mp4" else ".jpg")
-        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-        captureTarget = uri
+        val file = Captures.newFile(context, video)
+        captureFile = file.path
+        val uri = Captures.uriOf(context, file)
         if (video) takeVideo.launch(uri) else takePhoto.launch(uri)
     }
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchCapture(wantVideo) else notice = "Allow the camera to take photos and videos."
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        if (answers[android.Manifest.permission.CAMERA] == true) launchCapture(wantVideo) else notice = "Allow the camera to take photos and videos."
     }
     fun capture(video: Boolean) {
         wantVideo = video
-        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCapture(video)
-        else cameraPermission.launch(android.Manifest.permission.CAMERA)
+        if (Captures.permissions.all { androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) launchCapture(video)
+        else cameraPermission.launch(Captures.permissions)
     }
     fun sendWith(block: suspend () -> Unit) {
         panel = false

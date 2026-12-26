@@ -70,6 +70,8 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // Robolectric closes ParcelFileDescriptors through java.io fields.
+            it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
             // Robolectric downloads android-all jars; use the Google mirror of Maven Central.
             // Roborazzi only writes images when a mode is set; "record" always (over)writes them.
             it.systemProperty("roborazzi.test.record", "true")
