@@ -89,6 +89,25 @@ fn attention(w: &slint::Window) -> bool {
     .is_some()
 }
 
+/// Whether the app's windows are Wayland windows (winit's own rule). Those can't ask to stay above the others.
+pub fn wayland() -> bool {
+    cfg!(target_os = "linux") && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+}
+
+/// Keeps a call window that was just opened above the others, when that is switched on. X11 forgets the wish when it
+/// comes before the window manager has the window, so it is said again once the window is up.
+pub fn keep_call_on_top(c: &crate::CallWindow) {
+    use slint::winit_030::winit::window::WindowLevel;
+    for ms in [150, 1000] {
+        let weak = c.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(c) = weak.upgrade().filter(|c| c.get_on_top() && c.get_can_stay_on_top()) {
+                c.window().with_winit_window(|ww| ww.set_window_level(WindowLevel::AlwaysOnTop));
+            }
+        });
+    }
+}
+
 /// Gives the window its own AppUserModelID, which takes it out of the contact list's taskbar group.
 #[cfg(windows)]
 fn own_button(w: &slint::Window) {
