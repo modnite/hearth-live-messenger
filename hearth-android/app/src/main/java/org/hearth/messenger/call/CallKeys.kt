@@ -38,7 +38,8 @@ class CallKeys(
      * a key. [chatEncrypted] counts only for a server that says nothing. [devices] may already be on their way, for whoever starts the call.
      */
     suspend fun mediaKey(roomId: String, encryption: CallEncryption?, chatEncrypted: Boolean, devices: Deferred<List<CallDevice>?>? = null): ByteArray? {
-        val mode = if (encryption != null) encryption.mode else if (chatEncrypted) "chat" else "none"
+        // An encrypted chat's calls stay encrypted whatever the server says.
+        val mode = (encryption?.mode ?: "none").let { if (it == "none" && chatEncrypted) "chat" else it }
         if (mode != "call") drop()
         return when (mode) {
             "none" -> null

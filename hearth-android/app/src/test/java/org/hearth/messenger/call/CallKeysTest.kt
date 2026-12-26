@@ -181,13 +181,14 @@ class CallKeysTest {
         assertFalse(asked.any { it.endsWith("/call/devices") })
     }
 
-    @Test fun `the server's word counts, not the chat's`() = runBlocking {
+    @Test fun `the server says how, but cannot open the calls of an encrypted chat`() = runBlocking {
         val a = Phone("a")
-        assertNull(a.join(CallEncryption("none"), chat = true))
+        assertNull(a.join(CallEncryption("none"), chat = false))
         assertNull("an older server, a chat without encryption", a.join(null, chat = false))
         val locked = "This call is end-to-end encrypted. Unlock the key first in Settings."
         assertEquals(locked, refused { a.join(CallEncryption("chat"), chat = false) })
         assertEquals("an older server, an encrypted chat", locked, refused { a.join(null, chat = true) })
+        assertEquals(locked, refused { a.join(CallEncryption("none"), chat = true) })
         assertEquals("Update Hearth to join this call.", refused { a.join(CallEncryption("later")) })
         assertTrue(asked.isEmpty())
     }

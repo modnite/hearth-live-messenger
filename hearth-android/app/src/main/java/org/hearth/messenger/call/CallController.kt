@@ -1219,11 +1219,6 @@ class CallController(private val app: HearthApp) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w("Call", "rejoin failed (try ${++tries})", e)
                     val refused = e is org.hearth.messenger.data.ApiException && (e.status == 403 || e.status == 404)
-                    if (e is org.hearth.messenger.data.ApiException && e.status == 426) {
-                        hangup()
-                        _state.update { it.copy(phase = Phase.Failed, error = e.message) }
-                        return@launch
-                    }
                     if (refused || android.os.SystemClock.elapsedRealtime() - since > GIVE_UP_MS) { hangup(); return@launch }
                 }
                 delay(minOf(1_000L shl minOf(tries - 1, 4), 10_000L))
