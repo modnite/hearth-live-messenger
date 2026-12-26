@@ -23,6 +23,9 @@ smithay-clipboard = { path = "patches/smithay-clipboard" }
 # 1.19.1 with smooth scaling for pictures (smooth.rs, one call in draw_functions.rs) and quicker drawing of what is not
 # see-through (blend_dithered and copy_opaque in draw_functions.rs)
 i-slint-renderer-software = { path = "patches/i-slint-renderer-software" }
+# 0.4.1 with the graphics chip as a real encoder (chip_video_encoder.cpp, a few lines in video_encoder_factory.cpp and
+# build.rs), so the camera keeps its three sizes on it and the processor takes over inside the same video
+webrtc-sys = { path = "patches/webrtc-sys" }
 
 [profile.release]
 # thin, not fat: fat merges the whole app into one piece and optimises it on a single core, which took over 9 of the

@@ -17,6 +17,7 @@
 mod audio;
 mod background;
 mod camera;
+mod chip;
 mod echo;
 mod line;
 mod pace;
@@ -43,7 +44,7 @@ mod v4l2;
 #[cfg(target_os = "linux")]
 pub use audio::{MicRecording, RATE};
 #[cfg(target_os = "linux")]
-pub use screen::linux::prepare_session;
+pub use {chip::linux::answer as answer_chip_question, screen::linux::prepare_session};
 pub use screen::{share_choices, wayland as share_picked_by_desktop, ShareChoice, ShareKind, SharePick, ShareQuality, Thumb};
 
 pub use model::{CallEvent, CallParticipant, Connection, Devices, LocalMedia, MediaDevice, Picture};
@@ -57,7 +58,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
+use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::track::VideoQuality;
 use livekit::webrtc::stats::RtcStats;
@@ -995,7 +996,13 @@ impl CallEngine {
         self.unpublish_camera(&room).await;
         let source = NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false);
         let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
-        let options = camera_options(size.0, size.1, size.2, single);
+        let chip = tokio::task::spawn_blocking(chip::available).await.unwrap_or(false);
+        let mut options = camera_options(size.0, size.1, size.2, single);
+        if chip {
+            // decided here and not during the call: another kind of video would be a new one, with a gap for the others
+            options.video_codec = VideoCodec::H264;
+            options.video_encoder = VideoEncoderBackend::Hardware;
+        }
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
         let kept = {
             let mut s = self.inner.state.lock();

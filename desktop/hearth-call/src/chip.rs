@@ -1,0 +1,430 @@
+//! The camera compressed by the graphics chip. WebRTC opens one encoder here for each size of the camera, as it does with its
+//! own (patches/webrtc-sys/src/chip_video_encoder.cpp), so a size nobody watches still costs nothing. When the chip fails the
+//! processor goes on in the same video. The camera is sent as H.264 then, which every client reads.
+
+use std::ffi::c_void;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+
+/// A picture: brightness, then the two colours at half the size, each with the length of its lines.
+pub struct Planes<'a> {
+    pub y: (&'a [u8], usize),
+    pub u: (&'a [u8], usize),
+    pub v: (&'a [u8], usize),
+}
+
+pub enum Took {
+    Yes,
+    /// Not now: this picture is left out.
+    Busy,
+    Broken,
+}
+
+/// Gets each finished picture: its bytes, its time and whether it can be read without the ones before.
+pub type Out = Box<dyn FnMut(&[u8], i64, bool) + Send>;
+
+pub trait Encode: Send {
+    fn encode(&mut self, picture: &Planes, time: i64, key: bool) -> Took;
+    fn rate(&mut self, bitrate: u32);
+}
+
+/// Opens an encoder for one size of the camera, on a thread where that may take a while.
+type Open = fn(size: (u32, u32), fps: u32, bitrate: u32, out: Out) -> Result<Box<dyn Encode>, String>;
+
+/// Longer than this no driver may take to open.
+const OPENS_IN: Duration = Duration::from_secs(3);
+
+enum State {
+    Opening(Instant),
+    Open(Box<dyn Encode>),
+    Failed,
+    Closed,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    bitrate: Mutex<u32>,
+}
+
+struct Slot {
+    shared: Arc<Shared>,
+    size: (usize, usize),
+}
+
+/// Where the pictures go in WebRTC.
+struct To {
+    to: *mut c_void,
+    out: extern "C" fn(*mut c_void, *const u8, usize, i64, bool),
+    done: extern "C" fn(*mut c_void),
+}
+// SAFETY: chip_video_encoder.cpp takes pictures from any thread.
+unsafe impl Send for To {}
+
+impl To {
+    fn send(&self, data: &[u8], time: i64, key: bool) {
+        (self.out)(self.to, data.as_ptr(), data.len(), time, key);
+    }
+}
+
+impl Drop for To {
+    fn drop(&mut self) {
+        (self.done)(self.to);
+    }
+}
+
+/// `HearthChip` in chip_video_encoder.h.
+#[repr(C)]
+struct Table {
+    open: extern "C" fn(i32, i32, u32, u32, *mut c_void, extern "C" fn(*mut c_void, *const u8, usize, i64, bool), extern "C" fn(*mut c_void)) -> *mut c_void,
+    encode: unsafe extern "C" fn(*mut c_void, *const u8, i32, *const u8, i32, *const u8, i32, i64, bool) -> i32,
+    rate: unsafe extern "C" fn(*mut c_void, u32),
+    close: unsafe extern "C" fn(*mut c_void),
+}
+
+extern "C" {
+    fn hearth_set_chip(table: *const Table);
+}
+
+static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+static TABLE: Table = Table { open, encode, rate, close };
+
+/// From now on the calls may use the chip.
+fn offer(how: Open) {
+    *OPEN.lock() = Some(how);
+    // SAFETY: the table is there for good.
+    unsafe { hearth_set_chip(&TABLE) };
+}
+
+extern "C" fn open(w: i32, h: i32, fps: u32, bitrate: u32, to: *mut c_void, out: extern "C" fn(*mut c_void, *const u8, usize, i64, bool), done: extern "C" fn(*mut c_void)) -> *mut c_void {
+    let to = To { to, out, done };
+    let Some(how) = *OPEN.lock() else { return std::ptr::null_mut() };
+    let shared = Arc::new(Shared { state: Mutex::new(State::Opening(Instant::now())), bitrate: Mutex::new(bitrate) });
+    let theirs = shared.clone();
+    // Opening takes up to 0.3 s, and WebRTC would wait for it with every other size too.
+    let begun = std::thread::Builder::new().name("camera-chip".into()).spawn(move || {
+        let size = (w as u32, h as u32);
+        let opened = how(size, fps, bitrate, Box::new(move |data, time, key| to.send(data, time, key)));
+        let bitrate = *theirs.bitrate.lock();
+        let mut state = theirs.state.lock();
+        match (opened, &*state) {
+            (Ok(mut encoder), State::Opening(_)) => {
+                encoder.rate(bitrate);
+                *state = State::Open(encoder);
+            }
+            (Ok(encoder), _) => {
+                drop(state);
+                drop(encoder);
+            }
+            (Err(why), _) => {
+                log::warn!("camera: the graphics chip can't do {w}x{h} ({why})");
+                *state = State::Failed;
+            }
+        }
+    });
+    match begun {
+        Ok(_) => Box::into_raw(Box::new(Slot { shared, size: (w as usize, h as usize) })) as *mut c_void,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// SAFETY: `slot` comes from `open`, and each plane has all the lines of a picture of that size.
+unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const u8, su: i32, v: *const u8, sv: i32, time: i64, key: bool) -> i32 {
+    let Slot { shared, size: (w, h) } = &*(slot as *const Slot);
+    let plane = |at: *const u8, line: i32, (w, h): (usize, usize)| (std::slice::from_raw_parts(at, line as usize * (h - 1) + w), line as usize);
+    let half = (w.div_ceil(2), h.div_ceil(2));
+    let picture = Planes { y: plane(y, sy, (*w, *h)), u: plane(u, su, half), v: plane(v, sv, half) };
+    let took = match &mut *shared.state.lock() {
+        State::Opening(since) if since.elapsed() < OPENS_IN => Took::Busy,
+        State::Open(encoder) => encoder.encode(&picture, time, key),
+        _ => Took::Broken,
+    };
+    match took {
+        Took::Yes => 0,
+        Took::Busy => 1,
+        Took::Broken => 2,
+    }
+}
+
+/// SAFETY: `slot` comes from `open`.
+unsafe extern "C" fn rate(slot: *mut c_void, bitrate: u32) {
+    let slot = &*(slot as *const Slot);
+    *slot.shared.bitrate.lock() = bitrate;
+    if let State::Open(encoder) = &mut *slot.shared.state.lock() {
+        encoder.rate(bitrate);
+    }
+}
+
+/// SAFETY: `slot` comes from `open` and is not used again.
+unsafe extern "C" fn close(slot: *mut c_void) {
+    let slot = Box::from_raw(slot as *mut Slot);
+    let state = std::mem::replace(&mut *slot.shared.state.lock(), State::Closed);
+    if let State::Open(encoder) = state {
+        // a driver may take its time, and the call doesn't wait
+        let _ = std::thread::Builder::new().name("camera-chip-end".into()).spawn(move || drop(encoder));
+    }
+}
+
+/// Whether the camera goes through the graphics chip. The first question takes a moment, so not on a thread others wait for.
+pub fn available() -> bool {
+    #[cfg(feature = "test-camera")]
+    if test::wanted() {
+        offer(test::open);
+        return true;
+    }
+    if std::env::var_os("HEARTH_CAMERA_CPU").is_some() {
+        return false;
+    }
+    #[cfg(windows)]
+    if crate::gpushare::available() {
+        offer(win::open);
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    return linux::available();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Linux: LiveKit brings an encoder that reaches Intel and AMD chips through VA-API.
+#[cfg(target_os = "linux")]
+pub mod linux {
+    use super::*;
+    use livekit::options::VideoEncoderBackend;
+    use std::process::{Command, Stdio};
+    use std::sync::OnceLock;
+
+    /// The app, started with this, only tries the chip and says how it went.
+    pub const TRY: &str = "--try-graphics-chip";
+
+    extern "C" {
+        fn hearth_check_chip(software: bool) -> i32;
+    }
+
+    /// First thing in `main`. With that argument it doesn't come back.
+    pub fn answer() {
+        if std::env::args().nth(1).as_deref() == Some(TRY) {
+            // SAFETY: takes and keeps nothing.
+            std::process::exit(unsafe { hearth_check_chip(false) });
+        }
+    }
+
+    /// Asked in a process of its own: a driver may take the program down or never answer.
+    pub(super) fn available() -> bool {
+        static CAN: OnceLock<bool> = OnceLock::new();
+        *CAN.get_or_init(|| {
+            let begun = Instant::now();
+            let result = ask();
+            let took = begun.elapsed().as_millis();
+            match &result {
+                Ok(()) => log::info!("camera: the graphics chip compresses it ({took} ms to find out)"),
+                Err(why) => log::info!("camera: the processor compresses it, {why} ({took} ms to find out)"),
+            }
+            result.is_ok()
+        })
+    }
+
+    fn ask() -> Result<(), String> {
+        if !VideoEncoderBackend::list_available().into_iter().any(|b| b == VideoEncoderBackend::Vaapi) {
+            return Err("there is no chip for it".into());
+        }
+        let app = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut child = Command::new(app).arg(TRY).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let until = Instant::now() + Duration::from_secs(4);
+        loop {
+            match child.try_wait() {
+                Ok(Some(end)) if end.success() => return Ok(()),
+                Ok(Some(end)) => return Err(format!("the chip can't be trusted: {end}")),
+                Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the chip gives no answer".into());
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// The check itself, with the processor in place of the chip.
+        #[test]
+        fn good_pictures_pass() {
+            assert_eq!(unsafe { super::hearth_check_chip(true) }, 0);
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use crate::gpu::{Chip, Encoder};
+    use crate::gpucheck::{self, AtWork};
+    use crate::h264;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Weak;
+    use windows::Win32::Graphics::Direct3D11::*;
+
+    /// Pictures on their way to the chip at once.
+    const WAY: usize = 3;
+
+    struct Camera {
+        encoder: Encoder,
+        chip: Arc<Chip>,
+        way: Vec<ID3D11Texture2D>,
+        next: usize,
+        /// A driver that takes the app down does so early.
+        start: Option<(AtWork, u32)>,
+    }
+    // SAFETY: the textures belong to a device that takes calls from several threads.
+    unsafe impl Send for Camera {}
+
+    fn chip() -> windows::core::Result<Arc<Chip>> {
+        static CHIP: Mutex<Weak<Chip>> = Mutex::new(Weak::new());
+        let mut kept = CHIP.lock();
+        if let Some(chip) = kept.upgrade() {
+            return Ok(chip);
+        }
+        let chip = Arc::new(Chip::new()?);
+        *kept = Arc::downgrade(&chip);
+        Ok(chip)
+    }
+
+    pub fn open(size: (u32, u32), fps: u32, bitrate: u32, mut out: Out) -> Result<Box<dyn Encode>, String> {
+        static FIRST: AtomicBool = AtomicBool::new(true);
+        let start = FIRST.swap(false, Ordering::SeqCst).then(|| (AtWork::begin(gpucheck::CAMERA), 0));
+        let made = || -> windows::core::Result<Camera> {
+            let chip = chip()?;
+            let way = (0..WAY).map(|_| chip.upload(size)).collect::<windows::core::Result<Vec<_>>>()?;
+            let encoder = Encoder::open(&chip, size, fps, bitrate, move |data, time, key| out(&h264::tidy(data), time, key))?;
+            log::info!("camera: {} compresses {}x{}", encoder.name, size.0, size.1);
+            Ok(Camera { encoder, chip, way, next: 0, start })
+        };
+        made().map(|c| Box::new(c) as Box<dyn Encode>).map_err(|e| e.to_string())
+    }
+
+    impl Camera {
+        fn fill(&self, to: &ID3D11Texture2D, picture: &Planes) -> windows::core::Result<()> {
+            let (w, h) = (self.encoder.size.0 as usize, self.encoder.size.1 as usize);
+            let mut there = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: the texture is made for writing, has this size, and the two colours follow the brightness.
+            unsafe {
+                self.chip.context.Map(to, 0, D3D11_MAP_WRITE, 0, Some(&mut there))?;
+                let (at, line) = (there.pData as *mut u8, there.RowPitch as usize);
+                for y in 0..h {
+                    std::slice::from_raw_parts_mut(at.add(y * line), w).copy_from_slice(&picture.y.0[y * picture.y.1..][..w]);
+                }
+                for y in 0..h / 2 {
+                    let both = std::slice::from_raw_parts_mut(at.add((h + y) * line), w);
+                    let (u, v) = (&picture.u.0[y * picture.u.1..][..w / 2], &picture.v.0[y * picture.v.1..][..w / 2]);
+                    for ((to, u), v) in both.chunks_exact_mut(2).zip(u).zip(v) {
+                        to[0] = *u;
+                        to[1] = *v;
+                    }
+                }
+                self.chip.context.Unmap(to, 0);
+            }
+            Ok(())
+        }
+    }
+
+    impl Encode for Camera {
+        fn encode(&mut self, picture: &Planes, time: i64, key: bool) -> Took {
+            if self.encoder.is_broken() || self.encoder.is_stuck() {
+                return Took::Broken;
+            }
+            if !self.encoder.ready() {
+                return Took::Busy;
+            }
+            let from = self.way[self.next].clone();
+            self.next = (self.next + 1) % WAY;
+            let gone = self.fill(&from, picture).and_then(|_| {
+                let chip = self.chip.clone();
+                self.encoder.encode(time, key, |to| {
+                    // SAFETY: two textures of one device, size and format.
+                    unsafe { chip.context.CopyResource(to, &from) };
+                    Ok(())
+                })
+            });
+            if let Some((_, pictures)) = &mut self.start {
+                *pictures += 1;
+                if *pictures > 300 {
+                    self.start = None;
+                }
+            }
+            match gone {
+                Ok(()) => Took::Yes,
+                Err(e) => {
+                    log::warn!("camera: the graphics chip takes no more pictures ({e})");
+                    Took::Broken
+                }
+            }
+        }
+
+        fn rate(&mut self, bitrate: u32) {
+            self.encoder.set_bitrate(bitrate);
+        }
+    }
+}
+
+/// OpenH264 in place of a chip, for testing where there is none: HEARTH_TEST_CHIP=<libopenh264.so>. With
+/// HEARTH_TEST_CHIP_FAILS=<n> each size breaks after n pictures.
+#[cfg(feature = "test-camera")]
+mod test {
+    use super::*;
+    use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod};
+    use openh264::formats::YUVSlices;
+    use openh264::OpenH264API;
+
+    pub fn wanted() -> bool {
+        std::env::var_os("HEARTH_TEST_CHIP").is_some()
+    }
+
+    struct Fake {
+        size: (u32, u32),
+        encoder: Encoder,
+        out: Out,
+        left: Option<u32>,
+    }
+
+    pub fn open(size: (u32, u32), fps: u32, bitrate: u32, out: Out) -> Result<Box<dyn Encode>, String> {
+        std::thread::sleep(Duration::from_millis(300));
+        // SAFETY: the library Debian and Ubuntu ship, of the version the crate is made for.
+        let api = unsafe { OpenH264API::from_blob_path_unchecked(std::env::var_os("HEARTH_TEST_CHIP").unwrap()) }.map_err(|e| e.to_string())?;
+        let how = EncoderConfig::new().bitrate(BitRate::from_bps(bitrate)).max_frame_rate(FrameRate::from_hz(fps as f32)).intra_frame_period(IntraFramePeriod::from_num_frames(0));
+        let encoder = Encoder::with_api_config(api, how).map_err(|e| e.to_string())?;
+        log::info!("camera: the test chip compresses {}x{}", size.0, size.1);
+        let left = std::env::var("HEARTH_TEST_CHIP_FAILS").ok().and_then(|n| n.parse().ok());
+        Ok(Box::new(Fake { size, encoder, out, left }))
+    }
+
+    impl Encode for Fake {
+        fn encode(&mut self, p: &Planes, time: i64, key: bool) -> Took {
+            if let Some(left) = &mut self.left {
+                if *left == 0 {
+                    return Took::Broken;
+                }
+                *left -= 1;
+            }
+            if key {
+                self.encoder.force_intra_frame();
+            }
+            let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+            let picture = YUVSlices::new((p.y.0, p.u.0, p.v.0), (w, h), (p.y.1, p.u.1, p.v.1));
+            match self.encoder.encode(&picture) {
+                Ok(made) => {
+                    let key = matches!(made.frame_type(), FrameType::IDR | FrameType::I);
+                    let data = made.to_vec();
+                    if !data.is_empty() {
+                        (self.out)(&data, time, key);
+                    }
+                    Took::Yes
+                }
+                Err(_) => Took::Broken,
+            }
+        }
+
+        fn rate(&mut self, _: u32) {}
+    }
+}
