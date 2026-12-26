@@ -297,6 +297,8 @@ class CallController(private val app: HearthApp) {
         room?.let { return it }
         // A released room owns/stops its handler. Never share it with a rejoin.
         audio = AudioSwitchHandler(app)
+        // Borrowed, not taken for good: music and videos that paused for the call go on after it.
+        audio.focusMode = android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
         audio.preferredDeviceList = listOf(
             com.twilio.audioswitch.AudioDevice.BluetoothHeadset::class.java,
             com.twilio.audioswitch.AudioDevice.WiredHeadset::class.java,
@@ -896,6 +898,7 @@ class CallController(private val app: HearthApp) {
         runCatching { room?.release() }
         room = null
         holdWifi(false)
+        letGoOfSound()
         // Tell the chat server only once the media room is left: it ends the call for everyone as soon as that room is empty, but if it still
         // sees me there it waits 20 s before looking again. A second word 1.5 s later covers LiveKit finishing the leave in the background.
         if (leaving && roomId != null) {
@@ -918,6 +921,38 @@ class CallController(private val app: HearthApp) {
         }
         pipMode.value = false
         if (wasInCall) app.sounds.play(org.hearth.messenger.notify.SoundPlayer.Kind.End)
+    }
+
+    /**
+     * The call engine puts the sound back the way it found it, on its own thread. It remembers the speaker as on if an earlier call left it on, asks for
+     * it again and never lets go; and after a rejoin it leaves the phone in call mode. So what this app still asks for is taken back once it is done.
+     */
+    private fun letGoOfSound() {
+        app.scope.launch {
+            delay(700)
+            if (_state.value.phase == Phase.Connecting || _state.value.phase == Phase.Connected) return@launch
+            val sound = app.getSystemService(android.media.AudioManager::class.java)
+            runCatching {
+                @Suppress("DEPRECATION")
+                if (Build.VERSION.SDK_INT >= 31) sound.clearCommunicationDevice() else sound.isSpeakerphoneOn = false
+                sound.mode = android.media.AudioManager.MODE_NORMAL
+            }
+        }
+    }
+
+    init {
+        // Ended for everyone, or the server found nobody left in it. Without this the phone took the closed room for a lost connection, joined it again
+        // and sat there alone. While the connection is gone the server may miss me and end the call: then I join again as before.
+        app.scope.launch {
+            app.realtime.frames.collect { f ->
+                val s = _state.value
+                fun of(key: String) = (f[key] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                if (of("t") == "call.end" && of("roomId") == s.roomId && s.phase == Phase.Connected && !rejoining && lostAt == 0L) {
+                    Log.i("Call", "the call was ended")
+                    hangup()
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ room events

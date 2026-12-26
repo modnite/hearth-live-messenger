@@ -2,6 +2,10 @@
 
 One entry per release. All dates are 2026.
 
+## Next
+- Fixed: when someone ended a call for everyone, the phone could join it again by itself and stay in it alone.
+- Fixed: music or a video that paused for a call starts again after it, and the speaker is let go when the call ends.
+
 ## 1.25.2 (26 Dec)
 - Fixed: someone on a slow connection got no picture of a shared screen. Now they get a smaller one.
 - Video calls and screen sharing in chats without encryption are lighter on phones whose chip can't make VP8, such as the Galaxy S23: the chip now makes the video instead of the processor.

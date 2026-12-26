@@ -5,8 +5,11 @@ import android.os.Process
 import android.util.Log
 import android.view.Surface
 import androidx.test.platform.app.InstrumentationRegistry
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
+import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.e2ee.BaseKeyProvider
 import io.livekit.android.e2ee.E2EEOptions
 import io.livekit.android.room.Room
@@ -97,8 +100,8 @@ class CameraCostTest {
      */
     private suspend fun once(url: String, tokenA: String, tokenB: String?, codec: String) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
-        val sender = LiveKit.create(app, RoomOptions(dynacast = false))
-        val viewer = tokenB?.let { LiveKit.create(app, RoomOptions()) }
+        val sender = silent(app, RoomOptions(dynacast = false))
+        val viewer = tokenB?.let { silent(app, RoomOptions()) }
         try {
             sender.connect(url, tokenA)
             viewer?.connect(url, tokenB)
@@ -136,8 +139,8 @@ class CameraCostTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         System.loadLibrary("lkjingle_peerconnection_so") // the key needs it before LiveKit has loaded it
         fun sealed() = RoomOptions(dynacast = true, e2eeOptions = E2EEOptions(keyProvider = BaseKeyProvider().also { it.setSharedKey("a key for this test only") }))
-        val sender = LiveKit.create(app, sealed())
-        val viewer = LiveKit.create(app, sealed())
+        val sender = silent(app, sealed())
+        val viewer = silent(app, sealed())
         try {
             sender.connect(url!!, args.getString("tokenA")!!)
             viewer.connect(url, tokenB!!)
@@ -160,6 +163,17 @@ class CameraCostTest {
         }
     }
 
+    /**
+     * A call that leaves the phone's sound alone. A normal one takes the sound and switches between speaker and earpiece, which pauses the music or
+     * video of whoever is using the phone. While something plays, the test does not run at all.
+     */
+    private fun silent(app: android.content.Context, options: RoomOptions): Room {
+        val sound = app.getSystemService(android.media.AudioManager::class.java)
+        assumeTrue("the phone is playing something", !sound.isMusicActive)
+        assumeTrue("the phone is in a call", sound.mode == android.media.AudioManager.MODE_NORMAL)
+        return LiveKit.create(app, options, LiveKitOverrides(audioOptions = AudioOptions(audioHandler = NoAudioHandler())))
+    }
+
     private suspend fun encoded(track: LocalVideoTrack): Map<String, Long> = track.getRTCStats()?.statsMap?.values.orEmpty()
         .filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }.associate { "${it.members["rid"]}" to ((it.members["framesEncoded"] as? Number)?.toLong() ?: 0L) }
 
@@ -169,8 +183,8 @@ class CameraCostTest {
         val url = args.getString("url")
         assumeTrue("no call server given", url != null)
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
-        val sender = LiveKit.create(app, RoomOptions(dynacast = false))
-        val viewer = LiveKit.create(app, RoomOptions())
+        val sender = silent(app, RoomOptions(dynacast = false))
+        val viewer = silent(app, RoomOptions())
         try {
             sender.connect(url!!, args.getString("tokenA")!!)
             args.getString("tokenB")?.let { viewer.connect(url, it) }
