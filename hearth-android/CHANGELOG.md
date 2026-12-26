@@ -3,7 +3,7 @@
 One entry per release. All dates are 2026.
 
 ## Next
-- Video calls and screen sharing are lighter on phones whose chip can't make VP8, such as the Galaxy S23: the chip now makes the video instead of the processor.
+- Video calls and screen sharing in chats without encryption are lighter on phones whose chip can't make VP8, such as the Galaxy S23: the chip now makes the video instead of the processor.
 - In a call, the app asks for other people's cameras only as large as they are drawn.
 - Typing in a chat is smoother, and the call clock no longer redraws the whole call.
 - Fixed: leaving the app from the screen before a call (Start call, Answer) left the camera and microphone running in the background. They stop now, and come back when you return.

@@ -246,6 +246,9 @@ class CallController(private val app: HearthApp) {
     private var video = true
     private val telecom = TelecomBridge(app)
     private var keyProvider: io.livekit.android.e2ee.BaseKeyProvider? = null
+
+    // H.264 inside an encrypted call has not been seen to arrive from a phone yet (CameraCostTest.arrivesSealed): such a call stays with VP8 until it has.
+    private fun videoCodec() = if (keyProvider != null) "vp8" else CallCodec.name
     private var wantSpeaker = false
 
     fun liveCallExists(roomId: String?): Boolean = roomId != null && app.repo.calls.value.containsKey(roomId)
@@ -314,7 +317,7 @@ class CallController(private val app: HearthApp) {
             audioTrackCaptureDefaults = io.livekit.android.room.track.LocalAudioTrackOptions(noiseSuppression = app.prefs.lessNoise.value),
             screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, 60)),
             screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-                videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false, videoCodec = CallCodec.name,
+                videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false, videoCodec = videoCodec(),
             ),
         )
         val r = LiveKit.create(app, share, LiveKitOverrides(
@@ -498,7 +501,7 @@ class CallController(private val app: HearthApp) {
     }
 
     private fun shareLimits(q: ShareQuality) = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false, videoCodec = CallCodec.name,
+        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false, videoCodec = videoCodec(),
     )
 
     private fun ShareFit.set(q: ShareQuality) { fps = q.fps; on = q != ShareQuality.Sharp }
@@ -782,7 +785,7 @@ class CallController(private val app: HearthApp) {
         val lp = room?.localParticipant ?: return
         uplink = Uplink(CAMERA_BITRATES)
         sentCamera = track
-        lp.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = CallCodec.name))
+        lp.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = videoCodec()))
     }
 
     private var uplink = Uplink(CAMERA_BITRATES)
@@ -801,7 +804,7 @@ class CallController(private val app: HearthApp) {
         val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
         if (now == before || room !== r || sentCamera !== track) return
         Log.i("Call", "upload of about ${(available ?: 0) / 1000} kbit/s, sending ${if (now == Uplink.Sending.One) "one picture that adapts" else "every size"}")
-        val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = CallCodec.name)
+        val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = videoCodec())
         anewJob = app.scope.launch {
             runCatching { sendAnew(r, track, if (now == Uplink.Sending.One) options.copy(simulcast = false, videoEncoding = io.livekit.android.room.track.VideoEncoding(CAMERA_BITRATE, 30)) else options) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
