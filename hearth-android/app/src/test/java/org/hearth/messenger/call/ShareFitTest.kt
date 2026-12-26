@@ -20,6 +20,10 @@ class ShareFitTest {
         assertEquals(List(29) { 0.5 } + twoThirds, f.run(30, 30.0, 29.0))
     }
 
+    /** A screen that draws 60 pictures a second in a share of 30 isn't a slow line. */
+    @Test fun moreCapturedThanSentAtMostIsFine() =
+        assertTrue(ShareFit().apply { fps = 30 }.run(60, 60.0, 29.0).all { it == 1.0 })
+
     @Test fun aPageThatStandsStillGoesOutWhole() {
         val f = ShareFit()
         f.run(5, 30.0, 5.0)
