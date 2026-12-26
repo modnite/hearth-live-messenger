@@ -54,30 +54,31 @@ async fn run() {
                 println!("A: subscribed to {:?}", publication.source());
                 // a new share is a new track
                 tokio::spawn(async move {
-                let mut stream = NativeVideoStream::new(v.rtc_track());
-                let start = Instant::now();
-                let mut n = 0;
-                let mut last = Instant::now();
-                let (mut before, mut longest) = (Instant::now(), Duration::ZERO);
-                while let Some(f) = stream.next().await {
-                    n += 1;
-                    longest = longest.max(before.elapsed());
-                    before = Instant::now();
-                    if last.elapsed() >= Duration::from_secs(2) {
-                        println!("A: {:.1} pictures/s, {}x{} at {:.1} s, longest gap {} ms", n as f64 / last.elapsed().as_secs_f64(), f.buffer.width(), f.buffer.height(), start.elapsed().as_secs_f64(), longest.as_millis());
-                        longest = Duration::ZERO;
-                        // VIEW=<file.ppm>: what the viewer sees
-                        if let Some(to) = std::env::var_os("VIEW") {
-                            let b = f.buffer.to_i420();
-                            let (w, h) = (f.buffer.width(), f.buffer.height());
-                            let mut rgba = vec![0u8; (w * h * 4) as usize];
-                            let ((sy, su, sv), (y, u, v)) = (b.strides(), b.data());
-                            livekit::webrtc::native::yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut rgba, w * 4, w as i32, h as i32);
-                            let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
-                            let _ = std::fs::write(to, [format!("P6 {w} {h} 255\n").as_bytes(), &rgb].concat());
+                    let mut stream = NativeVideoStream::new(v.rtc_track());
+                    let start = Instant::now();
+                    let mut n = 0;
+                    let mut last = Instant::now();
+                    let (mut before, mut longest) = (Instant::now(), Duration::ZERO);
+                    while let Some(f) = stream.next().await {
+                        n += 1;
+                        longest = longest.max(before.elapsed());
+                        before = Instant::now();
+                        if last.elapsed() >= Duration::from_secs(2) {
+                            println!("A: {:.1} pictures/s, {}x{} at {:.1} s, longest gap {} ms", n as f64 / last.elapsed().as_secs_f64(), f.buffer.width(), f.buffer.height(), start.elapsed().as_secs_f64(), longest.as_millis());
+                            longest = Duration::ZERO;
+                            // VIEW=<file.ppm>: what the viewer sees
+                            if let Some(to) = std::env::var_os("VIEW") {
+                                let b = f.buffer.to_i420();
+                                let (w, h) = (f.buffer.width(), f.buffer.height());
+                                let mut rgba = vec![0u8; (w * h * 4) as usize];
+                                let ((sy, su, sv), (y, u, v)) = (b.strides(), b.data());
+                                livekit::webrtc::native::yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut rgba, w * 4, w as i32, h as i32);
+                                let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+                                let _ = std::fs::write(to, [format!("P6 {w} {h} 255\n").as_bytes(), &rgb].concat());
+                            }
+                            n = 0;
+                            last = Instant::now();
                         }
-                        n = 0;
-                        last = Instant::now();
                     }
                 });
             }
