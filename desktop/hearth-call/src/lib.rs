@@ -23,6 +23,14 @@ mod pace;
 #[cfg(windows)]
 mod dshow;
 #[cfg(windows)]
+mod gpu;
+#[cfg(windows)]
+mod gpucheck;
+#[cfg(windows)]
+mod gpushare;
+#[cfg(any(windows, test))]
+mod h264;
+#[cfg(windows)]
 mod mf;
 mod model;
 mod person;
@@ -31,6 +39,7 @@ mod route;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
+mod sharelog;
 mod sharefit;
 mod uplink;
 #[cfg(windows)]
@@ -57,13 +66,14 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
+use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::track::VideoQuality;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
     I420Buffer, RtcVideoSource, VideoBuffer, VideoFrame, VideoResolution, VideoRotation,
 };
+use livekit::webrtc::video_frame::{EncodedFrameType, EncodedVideoCodec, EncodedVideoFrame};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use parking_lot::Mutex;
@@ -143,7 +153,8 @@ struct State {
     screen_track: Option<LocalVideoTrack>,
     /// Where the shared pictures go. It stays when something else is shared instead, so for the
     /// others the picture just changes.
-    screen_source: Option<(NativeVideoSource, ShareQuality)>,
+    /// Its video, and whether the graphics chip compresses it.
+    screen_source: Option<(NativeVideoSource, ShareQuality, bool)>,
     /// What was picked instead, until its first picture is there.
     screen_next: Option<screen::ScreenShare>,
     screen_starting: bool,
@@ -348,6 +359,9 @@ impl CallEngine {
             s.cam_on = cam;
         }
         self.drop_room().await;
+        // trying out the graphics chip takes a moment, which a share shouldn't have to wait for
+        #[cfg(windows)]
+        drop(tokio::task::spawn_blocking(gpushare::available));
 
         // Speakers and microphone (kept across rejoins).
         {
@@ -470,9 +484,14 @@ impl CallEngine {
         let mut share_fit = ShareFit::default();
         let mut cam_was_on = false;
         let mut lost = false;
+        let mut share_log = sharelog::ShareLog::default();
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let stats = tokio::time::timeout(Duration::from_secs(2), room.get_stats()).await.ok().and_then(|r| r.ok());
+            if let Some(s) = &stats {
+                let track = self.inner.state.lock().screen_track.as_ref().map(|t| t.rtc_track().id());
+                share_log.look(&s.publisher_stats, track.as_deref());
+            }
             let traffic = stats.as_ref().and_then(|s| Traffic::of(&s.publisher_stats, &s.subscriber_stats));
             {
                 let s = self.inner.state.lock();
@@ -524,7 +543,7 @@ impl CallEngine {
     fn fit_share_to_line(&self, stats: &[RtcStats], fit: &mut ShareFit) {
         let track = {
             let s = self.inner.state.lock();
-            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q)| q.may_shrink())).map(|t| t.rtc_track().id())
+            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q, chip)| q.may_shrink() && !chip)).map(|t| t.rtc_track().id())
         };
         let source = track.and_then(|id| {
             stats.iter().find_map(|s| match s {
@@ -1380,15 +1399,21 @@ impl CallEngine {
             (room, s.share_quality.unwrap_or(ShareQuality::Everyday))
         };
         self.report_local();
-        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
+        #[cfg(windows)]
+        let chip = tokio::task::spawn_blocking(gpushare::available).await.unwrap_or(false);
+        #[cfg(not(windows))]
+        let chip = false;
+        let size = VideoResolution { width: 1920, height: 1080 };
+        let source = if chip { encoded_screen(size) } else { NativeVideoSource::new(size, true) };
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
-            video_codec: VideoCodec::VP8,
+            video_codec: if chip { VideoCodec::H264 } else { VideoCodec::VP8 },
+            video_encoder: if chip { VideoEncoderBackend::PreEncoded } else { VideoEncoderBackend::Auto },
             simulcast: false,
             // a cap at exactly the share's rate would drop pictures that come a little early
             video_encoding: Some(VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 * 1.25 }),
-            degradation_preference: Some(DegradationPreference::MaintainResolution),
+            degradation_preference: Some(if chip { DegradationPreference::MaintainFramerateAndResolution } else { DegradationPreference::MaintainResolution }),
             ..Default::default()
         };
         if screen::wayland() {
@@ -1407,9 +1432,9 @@ impl CallEngine {
             // Under the lock, so it can't end before it is stored.
             let mut s = self.inner.state.lock();
             s.screen_starting = false;
-            s.screen = Some(screen::ScreenShare::start(source, q, pick, |_| {}, self.own_screen(&room), self.share_ended()));
+            s.screen = Some(screen::ScreenShare::start(source, q, chip, pick, |_| {}, self.own_screen(&room), self.share_ended()));
             s.screen_track = Some(track);
-            s.screen_source = Some((kept, q));
+            s.screen_source = Some((kept, q, chip));
         }
         log::info!("screen share: started ({})", q.label());
         self.report_local();
@@ -1422,7 +1447,7 @@ impl CallEngine {
     fn share_instead(&self, pick: Option<SharePick>) -> bool {
         // Under the lock, so the new share can't show or end before it is stored.
         let mut s = self.inner.state.lock();
-        let (Some(room), Some((source, q)), true) = (s.room.clone(), s.screen_source.clone(), s.screen.is_some()) else { return false };
+        let (Some(room), Some((source, q, chip)), true) = (s.room.clone(), s.screen_source.clone(), s.screen.is_some()) else { return false };
         if pick.is_none() && s.screen_next.is_some() {
             return true; // the desktop is already asking
         }
@@ -1435,13 +1460,13 @@ impl CallEngine {
                 log::info!("screen share: now something else");
             }
         };
-        s.screen_next = Some(screen::ScreenShare::start(source, q, pick, showing, self.own_screen(&room), self.share_ended()));
+        s.screen_next = Some(screen::ScreenShare::start(source, q, chip, pick, showing, self.own_screen(&room), self.share_ended()));
         true
     }
 
     /// For when a share ends by itself or can't start. One that was only waiting to take over, or
     /// was already replaced, doesn't end what is shared now.
-    fn share_ended(&self) -> impl FnOnce(u64, Option<String>) + Send + 'static {
+    fn share_ended(&self) -> impl FnOnce(u64, screen::End) + Send + 'static {
         let me = self.clone();
         let rt = self.inner.rt.clone();
         move |id, why| {
@@ -1456,11 +1481,21 @@ impl CallEngine {
                 if current {
                     me.stop_screen().await;
                 }
-                if let Some(msg) = why {
-                    me.emit(CallEvent::Failed(msg));
+                match why {
+                    screen::End::Closed => {}
+                    screen::End::Failed(msg) => me.emit(CallEvent::Failed(msg)),
+                    screen::End::Chip(pick) => me.share_without_chip(pick).await,
                 }
             });
         }
+    }
+
+    /// The same share again, compressed by the processor.
+    fn share_without_chip(&self, pick: Option<SharePick>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        #[cfg(windows)]
+        gpushare::lost();
+        let me = self.clone();
+        Box::pin(async move { me.share(pick).await })
     }
 
     /// Keeps the pictures of my own share, so I see it in the call like the others do.
@@ -1495,6 +1530,7 @@ impl CallEngine {
             s.screen = Some(screen::ScreenShare::start(
                 source,
                 q,
+                false,
                 None,
                 move |_| {
                     let _ = tx.send(());
@@ -1512,7 +1548,7 @@ impl CallEngine {
             let current = s.screen.is_some() && s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room));
             if current && result.is_ok() {
                 s.screen_track = Some(track.clone());
-                s.screen_source = Some((kept, q));
+                s.screen_source = Some((kept, q, false));
             }
             !current
         };
@@ -1576,6 +1612,22 @@ const RESIZED: Duration = Duration::from_millis(150);
 
 /// Pictures of a shared screen are kept under this prefix plus the sharer's identity.
 pub const SCREEN: &str = "screen:";
+
+/// For a screen that comes compressed. LiveKit's own source for that counts as a camera, and a line that got slow for a moment
+/// then stays slow: only a screen is looked after by trying what the line takes. The usual source sends black pictures until
+/// the first real one, which would go to the wrong encoder; this one goes nowhere, as nobody is listening yet.
+fn encoded_screen(size: VideoResolution) -> NativeVideoSource {
+    let source = NativeVideoSource::new(size, true);
+    source.capture_encoded_frame(&EncodedVideoFrame {
+        codec: EncodedVideoCodec::H264,
+        payload: &[0, 0, 0, 1, 0x65],
+        timestamp_us: 0,
+        frame_type: EncodedFrameType::Delta,
+        resolution: VideoResolution { width: 16, height: 16 },
+        frame_metadata: None,
+    });
+    source
+}
 
 fn send_picture(source: &NativeVideoSource, frame: &VideoFrame<I420Buffer>) {
     source.capture_frame(frame);

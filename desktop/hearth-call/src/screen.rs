@@ -12,6 +12,7 @@ use livekit::webrtc::prelude::{I420Buffer, VideoBuffer, VideoFrame, VideoRotatio
 use livekit::webrtc::video_source::native::NativeVideoSource;
 
 use crate::model::Picture;
+use crate::sharelog;
 use crate::sharefit::{Flow, Motion};
 
 /// Android's three: (label, frames a second, bits a second).
@@ -251,6 +252,16 @@ pub struct Preview {
     pub show: Box<dyn Fn(Picture, &AtomicBool) + Send>,
 }
 
+/// Why a share ended by itself.
+pub enum End {
+    /// What was shared is gone, or the person stopped it outside the app.
+    Closed,
+    Failed(String),
+    /// The graphics chip let it down: this can be shared again without it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Chip(Option<SharePick>),
+}
+
 pub struct ScreenShare {
     stop: Arc<AtomicBool>,
     id: u64,
@@ -262,14 +273,17 @@ impl ScreenShare {
     /// Starts capturing on its own thread. `ended` runs once if the capture cannot start or the
     /// person stops it outside the app (the portal's or the system's own Stop). `showing` runs
     /// once the first picture is there (on Wayland: after the person picked a screen). `preview`
-    /// gets what the others see, in the size it is shown in, for the sharer's own call window.
+    /// gets what the others see, in the size it is shown in, for the sharer's own call window. With `chip`
+    /// the graphics chip compresses the pictures, and `source` takes them compressed.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         source: NativeVideoSource,
         quality: ShareQuality,
+        chip: bool,
         pick: Option<SharePick>,
         showing: impl FnOnce(u64) + Send + 'static,
         preview: Preview,
-        ended: impl FnOnce(u64, Option<String>) + Send + 'static,
+        ended: impl FnOnce(u64, End) + Send + 'static,
     ) -> ScreenShare {
         static IDS: AtomicU64 = AtomicU64::new(1);
         let id = IDS.fetch_add(1, Ordering::Relaxed);
@@ -281,7 +295,7 @@ impl ScreenShare {
         let pace = fps.clone();
         std::thread::Builder::new()
             .name("screen-share".into())
-            .spawn(move || run(source, pick, pace, flag, showing, preview, ended))
+            .spawn(move || run(source, quality, chip, pick, pace, flag, showing, preview, ended))
             .expect("screen share thread");
         ScreenShare { stop, id, pick, fps }
     }
@@ -313,11 +327,11 @@ impl Drop for ScreenShare {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(source: NativeVideoSource, picked: Option<SharePick>, fps: Arc<AtomicU32>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, preview: Preview, ended: impl FnOnce(Option<String>)) {
+fn run(source: NativeVideoSource, quality: ShareQuality, chip: bool, picked: Option<SharePick>, fps: Arc<AtomicU32>, stop: Arc<AtomicBool>, showing: impl FnOnce() + Send + 'static, preview: Preview, ended: impl FnOnce(End)) {
     #[cfg(target_os = "linux")]
     if let Err(why) = linux::ready() {
         log::warn!("screen share: {why}");
-        ended(Some(why));
+        ended(End::Failed(why));
         return;
     }
     // Wayland: the desktop portal's own picker (a screen or a window). Elsewhere: what was picked
@@ -327,7 +341,11 @@ fn run(source: NativeVideoSource, picked: Option<SharePick>, fps: Arc<AtomicU32>
     let kind = if portal { DesktopCaptureSourceType::Generic } else { source_type(picked.map_or(ShareKind::Screen, |p| p.kind)) };
     #[cfg(not(target_os = "linux"))]
     let kind = source_type(picked.map_or(ShareKind::Screen, |p| p.kind));
-    let sender = Arc::new(parking_lot::Mutex::new(Sender::new(source, showing, preview, stop.clone())));
+    let out = match Out::new(source, quality, chip, &stop) {
+        Ok(out) => out,
+        Err(()) => return ended(End::Chip(picked)),
+    };
+    let sender = Arc::new(parking_lot::Mutex::new(Sender::new(out, showing, preview, stop.clone())));
     let period = || Duration::from_micros(1_000_000 / fps.load(Ordering::Relaxed).max(1) as u64);
     #[cfg(windows)]
     if let Some(p) = picked.filter(|p| p.kind == ShareKind::Window) {
@@ -340,25 +358,38 @@ fn run(source: NativeVideoSource, picked: Option<SharePick>, fps: Arc<AtomicU32>
             // it is drawn anew
             std::thread::sleep(Duration::from_millis(250));
         }
-        if !crate::win::borderless_capture() {
+        if !chip_capture() {
             match grab_window(p.id, period(), &stop, &sender) {
                 Grabbed::Stopped => return,
                 Grabbed::Closed => {
                     log::warn!("screen share: capture ended");
-                    ended(None);
+                    ended(End::Closed);
                     return;
                 }
+                Grabbed::ChipLost => return ended(End::Chip(picked)),
                 Grabbed::Unfit(why) => log::info!("screen share: using Windows' own capture, with its border: {why}"),
             }
         }
     }
+    #[cfg(windows)]
+    if chip && chip_capture() {
+        match grab_textures(picked, period(), &stop, &sender) {
+            Grabbed::Stopped => return,
+            Grabbed::Closed => {
+                log::warn!("screen share: capture ended");
+                return ended(End::Closed);
+            }
+            Grabbed::ChipLost => return ended(End::Chip(picked)),
+            Grabbed::Unfit(why) => log::info!("screen share: captured the old way: {why}"),
+        }
+    }
     let Some(mut capturer) = capturer(kind, true) else {
-        ended(Some("Screen sharing isn't available here.".into()));
+        ended(End::Failed("Screen sharing isn't available here.".into()));
         return;
     };
     let pick = if portal { None } else { capturer.get_source_list().into_iter().find(|s| picked.is_none_or(|p| p.id == s.id())) };
     if pick.is_none() && picked.is_some() && !portal {
-        ended(Some("That window or screen isn't there any more.".into()));
+        ended(End::Failed("That window or screen isn't there any more.".into()));
         return;
     }
 
@@ -368,18 +399,21 @@ fn run(source: NativeVideoSource, picked: Option<SharePick>, fps: Arc<AtomicU32>
     capturer.start_capture(pick, move |result| match result {
         // Windows repeats the last picture of a minimised window
         Ok(_) if picked.is_some_and(minimised) => {}
-        Ok(frame) => to.lock().send(frame.data(), frame.stride(), frame.width().max(0) as u32, frame.height().max(0) as u32),
+        Ok(frame) => sharelog::making(|| to.lock().send(frame.data(), frame.stride(), frame.width().max(0) as u32, frame.height().max(0) as u32)),
         Err(CaptureError::Temporary) => {}
         Err(CaptureError::Permanent) => fail.store(true, Ordering::SeqCst),
     });
 
     let mut next = Instant::now();
     while !stop.load(Ordering::SeqCst) {
-        capturer.capture_frame();
+        sharelog::grabbing(|| capturer.capture_frame());
         if failed.load(Ordering::SeqCst) || picked.is_some_and(closed) {
             log::warn!("screen share: capture ended");
-            ended(None);
+            ended(End::Closed);
             return;
+        }
+        if sender.lock().lost {
+            return ended(End::Chip(picked));
         }
         if picked.is_some_and(minimised) {
             sender.lock().pause();
@@ -394,9 +428,33 @@ fn run(source: NativeVideoSource, picked: Option<SharePick>, fps: Arc<AtomicU32>
     }
 }
 
+/// Where the pictures go.
+enum Out {
+    /// To the call's own encoder, which works on the processor.
+    Plain(NativeVideoSource),
+    #[cfg(windows)]
+    Chip(Box<crate::gpushare::GpuOut>),
+}
+
+impl Out {
+    fn new(source: NativeVideoSource, _quality: ShareQuality, _chip: bool, _stop: &Arc<AtomicBool>) -> Result<Out, ()> {
+        #[cfg(windows)]
+        if _chip {
+            return match crate::gpushare::GpuOut::new(source, _quality, _stop.clone()) {
+                Ok(out) => Ok(Out::Chip(Box::new(out))),
+                Err(e) => {
+                    log::warn!("screen share: {e}");
+                    Err(())
+                }
+            };
+        }
+        Ok(Out::Plain(source))
+    }
+}
+
 /// Turns captured pictures into the call's video.
 struct Sender<F: FnOnce()> {
-    source: NativeVideoSource,
+    out: Out,
     showing: Option<F>,
     started: Instant,
     /// The last picture, sent dimmed while the window is minimised.
@@ -405,13 +463,22 @@ struct Sender<F: FnOnce()> {
     own: OwnView,
     motion: Motion,
     flow: Arc<Flow>,
+    /// The graphics chip failed.
+    lost: bool,
 }
 
 impl<F: FnOnce()> Sender<F> {
-    fn new(source: NativeVideoSource, showing: F, preview: Preview, stop: Arc<AtomicBool>) -> Self {
+    fn new(out: Out, showing: F, preview: Preview, stop: Arc<AtomicBool>) -> Self {
         let flow = preview.flow.clone();
-        let own = OwnView::start(preview, stop);
-        Sender { source, showing: Some(showing), started: Instant::now(), last: None, paused: None, own, motion: Motion::default(), flow }
+        let own = OwnView::start(preview, stop, &out);
+        Sender { out, showing: Some(showing), started: Instant::now(), last: None, paused: None, own, motion: Motion::default(), flow, lost: false }
+    }
+
+    fn first(&mut self, w: u32, h: u32) {
+        if let Some(showing) = self.showing.take() {
+            showing();
+            log::info!("screen share: first picture {w}x{h} after {} ms", self.started.elapsed().as_millis());
+        }
     }
 
     /// `data` is B,G,R,A.
@@ -419,10 +486,17 @@ impl<F: FnOnce()> Sender<F> {
         if w < 2 || h < 2 {
             return;
         }
-        if let Some(showing) = self.showing.take() {
-            showing();
-            log::info!("screen share: first picture {w}x{h} after {} ms", self.started.elapsed().as_millis());
-        }
+        self.first(w, h);
+        let time = self.time();
+        let source = match &mut self.out {
+            Out::Plain(source) => source,
+            #[cfg(windows)]
+            Out::Chip(chip) => {
+                self.paused = None;
+                let sent = chip.send(data, stride, w, h, time);
+                return self.sent(sent, true);
+            }
+        };
         // even sizes for I420
         let (w, h) = (w & !1, h & !1);
         let mut buffer = I420Buffer::new(w, h);
@@ -441,11 +515,53 @@ impl<F: FnOnce()> Sender<F> {
             buffer
         };
         self.paused = None;
-        let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: self.time(), frame_metadata: None, buffer };
-        self.source.capture_frame(&frame);
+        let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: time, frame_metadata: None, buffer };
+        source.capture_frame(&frame);
         let frame = Arc::new(parking_lot::Mutex::new(frame));
-        self.own.put(&frame);
+        self.own.put(Shown::Made(frame.clone()));
         self.last = Some(frame);
+    }
+
+    /// After a picture went through the chip. `fresh`: the sharer's own view shows it too.
+    #[cfg(windows)]
+    fn sent(&mut self, sent: windows::core::Result<()>, fresh: bool) {
+        if let Err(e) = sent {
+            if !self.lost {
+                log::warn!("screen share: the graphics chip failed: {e}");
+            }
+            self.lost = true;
+        } else if let (true, Out::Chip(chip)) = (fresh, &self.out) {
+            if let Some(picture) = chip.picture() {
+                self.own.put(Shown::Lying(picture));
+            }
+        }
+    }
+
+    /// The newest picture of Windows' own capture.
+    #[cfg(windows)]
+    fn textures(&mut self, capture: &mut crate::gpushare::Capture) {
+        let time = self.time();
+        let Out::Chip(chip) = &mut self.out else { return };
+        let begun = Instant::now();
+        let sent = capture.send(chip, time);
+        let size = chip.sent_size();
+        if let (Ok(true), Some((w, h))) = (&sent, size) {
+            sharelog::MAKE.took(begun.elapsed());
+            sharelog::GRAB.took(Duration::ZERO);
+            self.paused = None;
+            self.first(w, h);
+        }
+        let fresh = matches!(sent, Ok(true));
+        self.sent(sent.map(|_| ()), fresh);
+    }
+
+    /// Nothing changed: the last picture once more.
+    #[cfg(windows)]
+    fn repeat(&mut self) {
+        let time = self.time();
+        let Out::Chip(chip) = &mut self.out else { return };
+        let sent = chip.again(time);
+        self.sent(sent, false);
     }
 
     /// The window is minimised, so there is nothing to show: its last picture, dimmed, with a
@@ -455,17 +571,46 @@ impl<F: FnOnce()> Sender<F> {
             return;
         }
         let time = self.time();
+        let begins = self.paused.is_none();
+        let source = match &mut self.out {
+            Out::Plain(source) => source,
+            #[cfg(windows)]
+            Out::Chip(chip) => {
+                let sent = if begins {
+                    match chip.last() {
+                        Ok(None) => return,
+                        Ok(Some(p)) => {
+                            let (w, h, mut data) = (p.width, p.height, Arc::unwrap_or_clone(p.rgba));
+                            let mut buffer = I420Buffer::new(w, h);
+                            let (sy, su, sv) = buffer.strides();
+                            let (y, u, v) = buffer.data_mut();
+                            yuv_helper::argb_to_i420(&data, w * 4, y, sy, u, su, v, sv, w as i32, h as i32);
+                            dim(&mut buffer);
+                            let (y, u, v) = buffer.data();
+                            yuv_helper::i420_to_argb(y, sy, u, su, v, sv, &mut data, w * 4, w as i32, h as i32);
+                            log::info!("screen share: paused, the window is minimised");
+                            chip.send(&data, w * 4, w, h, time)
+                        }
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    chip.again(time)
+                };
+                self.paused = Some(Instant::now());
+                return self.sent(sent, begins);
+            }
+        };
         let Some(shared) = self.last.as_ref() else { return };
         let mut frame = shared.lock();
-        if self.paused.is_none() {
+        if begins {
             dim(&mut frame.buffer);
             log::info!("screen share: paused, the window is minimised");
         }
         self.paused = Some(Instant::now());
         frame.timestamp_us = time;
-        self.source.capture_frame(&*frame);
+        source.capture_frame(&*frame);
         drop(frame);
-        self.own.put(shared);
+        self.own.put(Shown::Made(shared.clone()));
     }
 
     /// One clock for every share: a share that takes another's place goes on in the same video.
@@ -478,6 +623,43 @@ impl<F: FnOnce()> Sender<F> {
 /// A picture as it is sent.
 type Shared = Arc<parking_lot::Mutex<VideoFrame<I420Buffer>>>;
 
+/// What the sharer's own view is made of.
+enum Shown {
+    Made(Shared),
+    #[cfg(windows)]
+    Lying(crate::gpushare::Lying),
+}
+
+/// Makes the own view from it.
+enum Maker {
+    Plain,
+    #[cfg(windows)]
+    Chip(crate::gpushare::View),
+}
+
+impl Maker {
+    /// Nothing when it was `made` in the right size already.
+    fn make(&mut self, of: &Shown, size: &dyn Fn((u32, u32)) -> (u32, u32), made: Option<(u32, u32)>) -> Option<Picture> {
+        match (self, of) {
+            (_, Shown::Made(frame)) => {
+                let mut frame = frame.lock();
+                let size = size((frame.buffer.width(), frame.buffer.height()));
+                (made != Some(size)).then(|| picture_in(&mut frame.buffer, size))
+            }
+            #[cfg(windows)]
+            (Maker::Chip(view), Shown::Lying(picture)) => {
+                let size = size(crate::gpushare::whole(picture.1));
+                if made == Some(size) {
+                    return None;
+                }
+                view.make(picture, size).inspect_err(|e| log::debug!("screen share: own view: {e}")).ok()
+            }
+            #[cfg(windows)]
+            (Maker::Plain, Shown::Lying(_)) => None,
+        }
+    }
+}
+
 /// Makes the sharer's own view on a thread of its own, so that it never holds up what the others get.
 struct OwnView {
     slot: Arc<Slot>,
@@ -485,26 +667,31 @@ struct OwnView {
 
 #[derive(Default)]
 struct Slot {
-    waiting: parking_lot::Mutex<(Option<Shared>, bool)>,
+    waiting: parking_lot::Mutex<(Option<Shown>, bool)>,
     news: parking_lot::Condvar,
 }
 
 impl OwnView {
-    fn start(preview: Preview, stop: Arc<AtomicBool>) -> OwnView {
+    fn start(preview: Preview, stop: Arc<AtomicBool>, out: &Out) -> OwnView {
+        let maker = match out {
+            Out::Plain(_) => Maker::Plain,
+            #[cfg(windows)]
+            Out::Chip(chip) => Maker::Chip(chip.view()),
+        };
         let slot = Arc::new(Slot::default());
         let from = slot.clone();
-        std::thread::Builder::new().name("own-screen".into()).spawn(move || Self::run(&from, preview, &stop)).expect("own screen thread");
+        std::thread::Builder::new().name("own-screen".into()).spawn(move || Self::run(&from, preview, maker, &stop)).expect("own screen thread");
         OwnView { slot }
     }
 
     /// A newer picture takes the place of one that wasn't made yet.
-    fn put(&self, frame: &Shared) {
-        self.slot.waiting.lock().0 = Some(frame.clone());
+    fn put(&self, picture: Shown) {
+        self.slot.waiting.lock().0 = Some(picture);
         self.slot.news.notify_one();
     }
 
-    fn run(slot: &Slot, preview: Preview, stop: &AtomicBool) {
-        let mut last: Option<(Shared, (u32, u32))> = None;
+    fn run(slot: &Slot, preview: Preview, mut maker: Maker, stop: &AtomicBool) {
+        let mut last: Option<(Shown, (u32, u32))> = None;
         while !stop.load(Ordering::SeqCst) {
             let new = {
                 let mut waiting = slot.waiting.lock();
@@ -518,18 +705,18 @@ impl OwnView {
             };
             let begun = Instant::now();
             // without a new picture the last one is made again if the space it is shown in changed
-            let made = if new.is_some() { None } else { last.as_ref().map(|l| l.1) };
-            let Some(shared) = new.or_else(|| last.as_ref().map(|l| l.0.clone())) else { continue };
-            let picture = {
-                let mut frame = shared.lock();
-                let size = (preview.size)((frame.buffer.width(), frame.buffer.height()));
-                if made == Some(size) {
-                    continue;
-                }
-                picture_in(&mut frame.buffer, size)
+            let (shared, made) = match (new, last.take()) {
+                (Some(new), _) => (new, None),
+                (None, Some((old, size))) => (old, Some(size)),
+                (None, None) => continue,
+            };
+            let Some(picture) = maker.make(&shared, &preview.size, made) else {
+                last = made.map(|size| (shared, size));
+                continue;
             };
             last = Some((shared, (picture.width, picture.height)));
             (preview.show)(picture, stop);
+            sharelog::OWN.took(begun.elapsed());
             // a little early is fine, or a 30 a second share would lose every other picture
             if let Some(rest) = (PREVIEW_EVERY * 3 / 4).checked_sub(begun.elapsed()) {
                 std::thread::sleep(rest);
@@ -597,6 +784,69 @@ enum Grabbed {
     Closed,
     /// The window can't be shared well this way.
     Unfit(&'static str),
+    ChipLost,
+}
+
+/// Whether Windows' own capture is used, which hands over textures. Before Windows 11 it draws a yellow border.
+#[cfg(windows)]
+fn chip_capture() -> bool {
+    crate::win::borderless_capture() || std::env::var_os("HEARTH_SHARE_BORDER").is_some()
+}
+
+/// Shares a window or a screen without its pictures ever leaving the graphics chip.
+#[cfg(windows)]
+fn grab_textures<F: FnOnce()>(picked: Option<SharePick>, period: Duration, stop: &AtomicBool, sender: &parking_lot::Mutex<Sender<F>>) -> Grabbed {
+    /// A picture that doesn't change goes out this often, for people who join and to get sharper.
+    const STILL: Duration = Duration::from_millis(100);
+    let window = picked.filter(|p| p.kind == ShareKind::Window);
+    let id = match window {
+        Some(p) => p.id,
+        None => match crate::win::monitor(picked.map(|p| p.id)) {
+            Some(m) => m,
+            None => return Grabbed::Unfit("no such screen"),
+        },
+    };
+    let mut capture = {
+        let sender = sender.lock();
+        let Out::Chip(chip) = &sender.out else { return Grabbed::Unfit("no chip") };
+        match crate::gpushare::Capture::new(chip, id, window.is_some()) {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("screen share: {e}");
+                return Grabbed::Unfit("Windows gives no textures");
+            }
+        }
+    };
+    let begun = Instant::now();
+    let (mut next, mut got) = (Instant::now(), false);
+    while !stop.load(Ordering::SeqCst) {
+        let new = capture.wait(STILL);
+        if window.is_some_and(closed) {
+            return Grabbed::Closed;
+        }
+        if new {
+            // a screen may draw more often than the share goes: then every other picture, not a few in a row
+            if let Some(early) = next.checked_duration_since(Instant::now()).filter(|e| *e > period / 4) {
+                std::thread::sleep(early - period / 8);
+            }
+        }
+        let mut sender = sender.lock();
+        if window.is_some_and(minimised) {
+            sender.pause();
+        } else if new {
+            next = (next + period).max(Instant::now());
+            sender.textures(&mut capture);
+            got = true;
+        } else if got {
+            sender.repeat();
+        } else if begun.elapsed() > Duration::from_secs(2) {
+            return Grabbed::Unfit("no picture");
+        }
+        if sender.lost {
+            return Grabbed::ChipLost;
+        }
+    }
+    Grabbed::Stopped
 }
 
 /// Shares a window without the yellow border. Gives up on windows that stay black and on ones
@@ -612,14 +862,17 @@ fn grab_window<F: FnOnce()>(id: u64, period: Duration, stop: &AtomicBool, sender
         if crate::win::closed(id) {
             return Grabbed::Closed;
         }
+        if sender.lock().lost {
+            return Grabbed::ChipLost;
+        }
         if crate::win::minimised(id) {
             sender.lock().pause();
         } else {
             let at = Instant::now();
-            if let Some(shot) = grabber.grab(true) {
+            if let Some(shot) = sharelog::timed(|| grabber.grab(true)) {
                 good = good || !shot.black();
                 if good {
-                    sender.lock().send(shot.data, shot.stride as u32, shot.w as u32, shot.h as u32);
+                    sharelog::making(|| sender.lock().send(shot.data, shot.stride as u32, shot.w as u32, shot.h as u32));
                     n += 1;
                     spent += at.elapsed();
                     if n == 60 {
