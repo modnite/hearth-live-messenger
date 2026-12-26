@@ -41,6 +41,10 @@ mod pulse;
 mod screen;
 mod sharelog;
 mod sharefit;
+#[cfg(not(feature = "test-camera"))]
+mod small;
+#[cfg(feature = "test-camera")]
+pub mod small;
 mod truerate;
 mod uplink;
 #[cfg(any(target_os = "linux", feature = "test-camera"))]
@@ -560,12 +564,9 @@ impl CallEngine {
             self.inner.share_flow.whole();
             return;
         };
-        let sent = stats.iter().find_map(|s| match s {
-            RtcStats::OutboundRtp(o) if o.outbound.media_source_id == *source => Some(o.outbound.frames_per_second),
-            _ => None,
-        });
-        if let Some(sent) = sent {
-            fit.look(&self.inner.share_flow, sent);
+        // not sent at all while the line has just begun, or while everybody watching gets the small one
+        if let Some(o) = small::whole(stats, source).filter(|o| o.outbound.active && o.outbound.frames_per_second > 0.0) {
+            fit.look(&self.inner.share_flow, o.outbound.frames_per_second);
         }
     }
 
@@ -1421,6 +1422,10 @@ impl CallEngine {
         let size = VideoResolution { width: 1920, height: 1080 };
         let source = if chip { encoded_screen(size) } else { NativeVideoSource::new(size, true) };
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        #[cfg(windows)]
+        let small = if chip { small::preset_compressed() } else { small::preset() };
+        #[cfg(not(windows))]
+        let small = small::preset();
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec: if chip || inside { VideoCodec::H264 } else { VideoCodec::VP8 },
@@ -1429,7 +1434,8 @@ impl CallEngine {
                 (_, true) => VideoEncoderBackend::Hardware,
                 _ => VideoEncoderBackend::Auto,
             },
-            simulcast: false,
+            simulcast: true,
+            simulcast_layers: Some(vec![small]),
             // a cap at exactly the share's rate would drop pictures that come a little early
             video_encoding: Some(VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 * 1.25 }),
             degradation_preference: Some(if chip { DegradationPreference::MaintainFramerateAndResolution } else { DegradationPreference::MaintainResolution }),

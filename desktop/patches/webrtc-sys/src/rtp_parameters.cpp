@@ -113,6 +113,12 @@ webrtc::RtpEncodingParameters to_native_rtp_encoding_paramters(
 
   if (parameters.has_min_bitrate_bps)
     native.min_bitrate_bps = parameters.min_bitrate_bps;
+  else if (native.rid == "h" && parameters.has_max_bitrate_bps &&
+           parameters.max_bitrate_bps > 3000000)
+    // Hearth: the whole size of a shared screen (no camera takes that much in
+    // its second size). WebRTC would hold it back until the line has room for
+    // 800 kbit/s on top of the small size, 10 s and more on a slow one.
+    native.min_bitrate_bps = 150000;
 
   native.bitrate_priority = parameters.bitrate_priority;
   native.network_priority =
