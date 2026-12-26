@@ -122,7 +122,7 @@ class Realtime(
 
     private fun open() {
         if (!store.signedIn) return
-        val request = Request.Builder().url(store.server + "/ws?device=" + store.deviceId).build()
+        val request = Request.Builder().url(store.server + "/ws?device=" + store.deviceId + "&callKeys=1").build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 attempt = 0

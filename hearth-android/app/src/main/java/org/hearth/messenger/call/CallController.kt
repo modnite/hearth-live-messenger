@@ -28,6 +28,7 @@ import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +88,8 @@ data class CallState(
     val peerBattery: Map<String, PeerBattery> = emptyMap(),
     /** The network dropped and LiveKit is trying to get the call back. */
     val reconnecting: Boolean = false,
+    /** Sealed end to end, as the server said when the call was joined. */
+    val sealed: Boolean = false,
 )
 
 data class PeerBattery(val name: String, val level: Int)
@@ -245,10 +248,46 @@ class CallController(private val app: HearthApp) {
     private var heartbeat: Job? = null
     private var video = true
     private val telecom = TelecomBridge(app)
+    /** There only while the call is sealed (see [seal]). */
     private var keyProvider: io.livekit.android.e2ee.BaseKeyProvider? = null
+    private val callKeys = CallKeys(app.api, app.e2ee, { app.store.deviceId })
 
-    // H.264 inside an encrypted call has not been seen to arrive from a phone yet (CameraCostTest.arrivesSealed): such a call stays with VP8 until it has.
-    private fun videoCodec() = if (keyProvider != null) "vp8" else CallCodec.name
+    // The chip's H.264, unless the others could not read it: once settles the call, twice settles it for this version of the app.
+    private var refusedNow = false
+    private val refusedKey = "chipVideoRefused-${org.hearth.messenger.BuildConfig.VERSION_CODE}"
+    private fun videoCodec() = if (refusedNow || viewPrefs.getInt(refusedKey, 0) >= 2) "vp8" else CallCodec.name
+    private val cameraRead = Unreadable()
+    private val shareRead = Unreadable()
+
+    /** Once a second: whether the others can read what this phone's chip makes. If not, it goes out the way it did before, which costs more but shows. */
+    private suspend fun watchReadable(r: Room) {
+        if (videoCodec() != "h264") return
+        suspend fun requests(source: Track.Source): Long? {
+            val track = r.localParticipant.getTrackPublication(source)?.track as? LocalVideoTrack ?: return null
+            val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return null
+            return report.statsMap.values.filter { it.type == "outbound-rtp" }
+                .sumOf { s -> listOf("pliCount", "firCount").sumOf { (s.members[it] as? Number)?.toLong() ?: 0L } }
+        }
+        val second = android.os.SystemClock.elapsedRealtime() / 1000
+        val camera = requests(Track.Source.CAMERA)?.let { cameraRead.look(second, it) } ?: false.also { cameraRead.forget() }
+        val share = requests(Track.Source.SCREEN_SHARE)?.let { shareRead.look(second, it) } ?: false.also { shareRead.forget() }
+        if ((!camera && !share) || room !== r) return
+        Log.w("Call", "the others can't read this phone's H.264 (${if (camera) "camera" else "share"}): sending VP8")
+        refusedNow = true
+        viewPrefs.edit().putInt(refusedKey, viewPrefs.getInt(refusedKey, 0) + 1).apply()
+        cameraRead.forget(); shareRead.forget()
+        if (sentCamera != null) {
+            val running = anewJob
+            val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = videoCodec())
+            anewJob = app.scope.launch {
+                running?.join() // two are being sent: first that comes to its end
+                val track = sentCamera ?: return@launch
+                runCatching { sendAnew(r, track, options) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
+            }
+        }
+        if (_state.value.screenOn && !sharingStarting) shareInQuality(shareQuality)
+    }
     private var wantSpeaker = false
 
     fun liveCallExists(roomId: String?): Boolean = roomId != null && app.repo.calls.value.containsKey(roomId)
@@ -306,16 +345,12 @@ class CallController(private val app: HearthApp) {
             com.twilio.audioswitch.AudioDevice.Speakerphone::class.java,
         )
         // Screen sharing is tuned for motion (games, video): 1080p at 60 frames, a high bitrate and one layer.
-        // An encrypted chat's call is sealed end to end: the server only relays frames it cannot read. The key is set before connecting.
-        val encrypted = app.repo.room(_state.value.roomId ?: "")?.encrypted == true
         if (org.hearth.messenger.BuildConfig.DEBUG) { io.livekit.android.LiveKit.loggingLevel = io.livekit.android.util.LoggingLevel.VERBOSE; io.livekit.android.LiveKit.enableWebRTCLogging = true }
-        if (encrypted) System.loadLibrary("lkjingle_peerconnection_so") // the frame encryption lives in the same native library as the call engine
-        keyProvider = if (encrypted) io.livekit.android.e2ee.BaseKeyProvider() else null
+        keyProvider = null // whether the call is sealed comes with the token
         val share = RoomOptions(
             // adaptiveStream is off on purpose: it pauses a picture the moment its view leaves the screen (into the floating window, or while the call
             // screen is not showing), and bringing everyone's pictures back on return then takes seconds in a group. Dynacast still saves the sender's work.
             adaptiveStream = false, dynacast = true,
-            e2eeOptions = keyProvider?.let { io.livekit.android.e2ee.E2EEOptions(keyProvider = it) },
             audioTrackCaptureDefaults = io.livekit.android.room.track.LocalAudioTrackOptions(noiseSuppression = app.prefs.lessNoise.value),
             screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, 60)),
             screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
@@ -324,6 +359,8 @@ class CallController(private val app: HearthApp) {
         )
         val r = LiveKit.create(app, share, LiveKitOverrides(
             okHttpClient = okhttp3.OkHttpClient.Builder().socketFactory(sockets).build(),
+            videoEncoderFactory = if (CallCodec.name == "h264") ChipVideo.ofThisPhone() else null,
+            eglBase = if (CallCodec.name == "h264") ChipVideo.egl else null,
             audioOptions = AudioOptions(
                 audioHandler = audio,
                 // By default the phone's own echo canceller and noise suppressor do the work, as they always did. Settings can switch to WebRTC's
@@ -340,6 +377,21 @@ class CallController(private val app: HearthApp) {
         holdWifi(true)
         return r
     }
+
+    /**
+     * Sealed end to end, the server only relays frames it cannot read. LiveKit looks at this when it connects, so the room the preview runs in is the
+     * one the call is made in, whatever the server says. Everyone takes the key as base64, so all ends derive the same frame keys.
+     */
+    private fun seal(r: Room, key: ByteArray?) {
+        keyProvider = key?.let {
+            System.loadLibrary("lkjingle_peerconnection_so") // the frame encryption lives in the same native library as the call engine
+            io.livekit.android.e2ee.BaseKeyProvider().apply { setSharedKey(android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)) }
+        }
+        r.e2eeOptions = keyProvider?.let { io.livekit.android.e2ee.E2EEOptions(keyProvider = it) }
+        _state.update { it.copy(sealed = key != null) }
+    }
+
+    private fun chatEncrypted(roomId: String) = app.repo.room(roomId)?.encrypted == true
 
     /**
      * How much voice the phone may hold back before playing it. WebRTC's jitter buffer grows when packets arrive in bursts (phone Wi-Fi in
@@ -668,14 +720,12 @@ class CallController(private val app: HearthApp) {
         app.callNotifier.stop(roomId)
         connectJob = app.scope.launch {
             try {
-                val token = app.api.callToken(roomId, app.store.deviceId)
+                // Whoever starts the call makes its key: who it is for is asked while the token is on its way.
+                val devices = if (live == null) async { runCatching { app.api.callDevices(roomId) }.getOrNull() } else null
+                val token = app.api.callToken(roomId, app.store.deviceId, app.e2ee.devicePublicKey)
+                val key = callKeys.mediaKey(roomId, token.encryption, chatEncrypted(roomId), devices)
                 val r = ensureRoom()
-                // Same string the web app uses (the media key in base64), so both ends derive the same frame keys.
-                keyProvider?.let { provider ->
-                    val key = app.e2ee.mediaKey(roomId) ?: error("This call is end-to-end encrypted. Unlock the key first in Settings.")
-                    val shared = android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP)
-                    provider.setSharedKey(shared)
-                }
+                seal(r, key)
                 r.connect(token.url, token.token, fastAudio())
                 val roomAudio = audio
                 roomAudio.registerAudioDeviceChangeListener { _, _ -> if (room === r && audio === roomAudio) { refreshOutputs(); applyDefaultRoute() } }
@@ -893,6 +943,7 @@ class CallController(private val app: HearthApp) {
         stopCamera()
         heldForBackground = false
         resting = false
+        refusedNow = false; cameraRead.forget(); shareRead.forget()
         job?.cancel()
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
@@ -906,6 +957,7 @@ class CallController(private val app: HearthApp) {
             app.scope.launch { delay(1500); if (_state.value.roomId != roomId) app.realtime.leaveCall(roomId) }
         }
         keyProvider = null
+        callKeys.drop()
         routeApplied = false
         projectionWanted = false
         CallService.stop(app)
@@ -950,6 +1002,10 @@ class CallController(private val app: HearthApp) {
                 if (of("t") == "call.end" && of("roomId") == s.roomId && s.phase == Phase.Connected && !rejoining && lostAt == 0L) {
                     Log.i("Call", "the call was ended")
                     hangup()
+                }
+                if (of("t") == "call.key.want" && of("roomId") == s.roomId) {
+                    val to = org.hearth.messenger.data.CallDevice(of("device") ?: return@collect, of("publicKey") ?: return@collect)
+                    app.scope.launch { callKeys.handOver(of("roomId") ?: return@launch, of("keyId") ?: return@launch, to) }
                 }
             }
         }
@@ -1160,6 +1216,7 @@ class CallController(private val app: HearthApp) {
                 if (ok) {
                     if (lostAt != 0L) { lostAt = 0L; _state.update { it.copy(reconnecting = false) } }
                     runCatching { fitCameraToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
+                    runCatching { watchReadable(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     runCatching { fitShareToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 } else {
                     if (lostAt == 0L) { lostAt = now; _state.update { it.copy(reconnecting = true) }; Log.w("Call", "connection lost: state=${r.state} net=$net silent=$silent") }
@@ -1225,12 +1282,10 @@ class CallController(private val app: HearthApp) {
         _state.update { s -> s.copy(reconnecting = true, camOn = wasCam, people = s.people.map { if (it.isLocal) it else it.copy(camera = null, screen = null, speaking = false) }) }
         // The chat connection from before the outage is probably dead too: the call join below must not be lost on it.
         app.realtime.renew()
-        val token = app.api.callToken(roomId, app.store.deviceId)
+        val token = app.api.callToken(roomId, app.store.deviceId, app.e2ee.devicePublicKey)
+        val key = callKeys.mediaKey(roomId, token.encryption, chatEncrypted(roomId))
         val r = ensureRoom()
-        keyProvider?.let { provider ->
-            val key = app.e2ee.mediaKey(roomId) ?: error("The call's key is not available.")
-            provider.setSharedKey(android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP))
-        }
+        seal(r, key)
         r.connect(token.url, token.token, fastAudio())
         if (_state.value.micOn) r.localParticipant.setMicrophoneEnabled(true)
         if (wasCam) { startCamera(); publishCamera() }

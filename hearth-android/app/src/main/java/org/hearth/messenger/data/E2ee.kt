@@ -55,7 +55,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     private var latest: String? = null
     val latestKeyId: String? get() = latest
 
-    private fun secret(): ByteArray {
+    @Synchronized private fun secret(): ByteArray {
         store.e2eeSecret.takeIf { it.isNotEmpty() }?.let { return Base64.decode(it, Base64.NO_WRAP) }
         val fresh = X25519.generatePrivateKey()
         store.e2eeSecret = Base64.encodeToString(fresh, Base64.NO_WRAP)
@@ -68,7 +68,8 @@ class E2ee(private val store: SessionStore, private val api: Api) {
 
     private fun hkdf(ikm: ByteArray, info: String) = Hkdf.computeHkdf("HmacSha256", ikm, salt, info.toByteArray(), 32)
 
-    private fun keyId(group: ByteArray): String =
+    /** A key's name, made from the key. */
+    fun keyId(group: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(group).joinToString("") { "%02x".format(it) }.take(12)
 
     private fun seal(key: ByteArray, plaintext: ByteArray): Pair<ByteArray, ByteArray> {
@@ -79,18 +80,25 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     private fun open(key: ByteArray, nonce: ByteArray, ct: ByteArray): ByteArray =
         XChaCha20Poly1305(key).decrypt(nonce + ct, ByteArray(0))
 
-    private fun wrap(recipientPublic: ByteArray, group: ByteArray): WrapDto {
+    private fun wrap(recipientPublic: ByteArray, group: ByteArray, info: String = "hearth:wrap"): WrapDto {
         val eph = X25519.generatePrivateKey()
         val shared = X25519.computeSharedSecret(eph, recipientPublic)
-        val wrapKey = hkdf(shared, "hearth:wrap")
+        val wrapKey = hkdf(shared, info)
         val (nonce, ct) = seal(wrapKey, group)
         return WrapDto(eph = b64(X25519.publicFromPrivate(eph)), n = b64(nonce), ct = b64(ct))
     }
 
-    private fun unwrap(w: WrapDto, secret: ByteArray = secret()): ByteArray? = runCatching {
+    private fun unwrap(w: WrapDto, secret: ByteArray = secret(), info: String = "hearth:wrap"): ByteArray? = runCatching {
         val shared = X25519.computeSharedSecret(secret, ub64(w.eph))
-        open(hkdf(shared, "hearth:wrap"), ub64(w.n), ub64(w.ct))
+        open(hkdf(shared, info), ub64(w.n), ub64(w.ct))
     }.getOrNull()
+
+    val devicePublicKey: String get() = b64(publicKey())
+
+    /** One call's key for one device (see call/CallKeys). It needs no group key; null when the device's public key is no good. */
+    fun wrapCallKey(roomId: String, publicKey: String, key: ByteArray): WrapDto? = runCatching { wrap(ub64(publicKey), key, "hearth:callwrap:$roomId") }.getOrNull()
+
+    fun openCallKey(roomId: String, w: WrapDto): ByteArray? = unwrap(w, info = "hearth:callwrap:$roomId")
 
     /** Tell the server about this phone and learn which group keys it can open. Safe to call often. */
     suspend fun init(createIfMissing: Boolean = false) = withContext(Dispatchers.Default) { gate.withLock { initLocked(createIfMissing) } }
@@ -186,7 +194,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     val ready get() = latest != null
 
     private fun roomKey(kid: String?, roomId: String, purpose: String): ByteArray? {
-        val group = keys[kid ?: latest] ?: return null
+        val group = keys[kid ?: latest ?: return null] ?: return null
         return hkdf(group, "hearth:$purpose:$roomId")
     }
 
