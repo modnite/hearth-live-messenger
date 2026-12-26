@@ -17,6 +17,7 @@
 #include "livekit/passthrough_video_encoder.h"
 
 #include <algorithm>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -39,6 +40,7 @@
 #include "modules/video_coding/svc/scalable_video_controller_no_layering.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/synchronization/mutex.h"
+#include "rtc_base/time_utils.h"
 
 #ifdef LIVEKIT_TEST
 #include "api/environment/environment_factory.h"
@@ -186,6 +188,36 @@ void FillSingleLayerCodecSpecific(
   }
 }
 
+// Hearth: a share goes out in two sizes. LiveKit only takes one compressed
+// picture at a time, so the small ones wait here for the encoder of the small
+// size, which sends one with each of the large ones. There is one share at most.
+struct SmallPicture {
+  webrtc::scoped_refptr<EncodedImageBuffer> data;
+  bool key;
+  int width;
+  int height;
+};
+
+struct SmallSize {
+  webrtc::Mutex mutex;
+  std::deque<SmallPicture> waiting;
+  bool wants_key = true;
+  // One was left out, so the ones after it can't be read until the next key.
+  bool gap = false;
+  uint32_t bitrate = 0;
+  int64_t asked_ms = -1000000;
+};
+
+SmallSize& Small() {
+  static SmallSize* small = new SmallSize();
+  return *small;
+}
+
+// More than this waiting means nobody takes them.
+constexpr size_t kMostWaiting = 8;
+// Without a large picture for this long nobody wants the small ones either.
+constexpr int64_t kStillAskedMs = 2000;
+
 class PassthroughVideoEncoder final : public VideoEncoder {
  public:
   PassthroughVideoEncoder(const Environment& env, const SdpVideoFormat& format)
@@ -238,6 +270,9 @@ class PassthroughVideoEncoder final : public VideoEncoder {
       RTC_LOG(LS_ERROR)
           << "PassthroughVideoEncoder frame codec does not match sender codec";
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+    }
+    if (codec_.width * 4 < encoded_buffer->width() * 3) {
+      return EncodeSmall(frame, frame_types);
     }
     ForwardPendingRateControl(encoded_buffer);
 
@@ -330,8 +365,9 @@ class PassthroughVideoEncoder final : public VideoEncoder {
     if (result.error != EncodedImageCallback::Result::OK) {
       RTC_LOG(LS_ERROR) << "PassthroughVideoEncoder callback failed "
                         << result.error;
+      // Hearth: not an error for whoever called. With two sizes WebRTC then
+      // takes the picture off its list a second time, and the app ends.
       chain_intact_ = false;
-      return WEBRTC_VIDEO_CODEC_ERROR;
     }
     return WEBRTC_VIDEO_CODEC_OK;
   }
@@ -357,6 +393,74 @@ class PassthroughVideoEncoder final : public VideoEncoder {
   }
 
  private:
+  int32_t EncodeSmall(const VideoFrame& frame,
+                      const std::vector<VideoFrameType>* frame_types) {
+    const bool key_wanted =
+        frame_types != nullptr &&
+        std::any_of(frame_types->begin(), frame_types->end(),
+                    [](VideoFrameType type) {
+                      return type == VideoFrameType::kVideoFrameKey;
+                    });
+    std::optional<SmallPicture> picture;
+    {
+      SmallSize& small = Small();
+      webrtc::MutexLock lock(&small.mutex);
+      small.asked_ms = webrtc::TimeMillis();
+      {
+        webrtc::MutexLock rates(&rate_control_mutex_);
+        if (latest_rate_control_request_.has_value()) {
+          small.bitrate = static_cast<uint32_t>(
+              latest_rate_control_request_->target_bitrate_bps);
+        }
+      }
+      if (!chain_intact_) {
+        // The first one has to be readable without the ones before.
+        while (!small.waiting.empty() && !small.waiting.front().key) {
+          small.waiting.pop_front();
+        }
+      }
+      if (!small.waiting.empty()) {
+        picture = std::move(small.waiting.front());
+        small.waiting.pop_front();
+      }
+      if ((key_wanted || !chain_intact_) && !(picture && picture->key)) {
+        small.wants_key = true;
+      }
+    }
+    if (!picture) {
+      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
+                                              /*spatial_id=*/0,
+                                              /*is_end_of_temporal_unit=*/true);
+      return WEBRTC_VIDEO_CODEC_OK;
+    }
+    EncodedImage image;
+    image._encodedWidth = picture->width;
+    image._encodedHeight = picture->height;
+    image.SetRtpTimestamp(frame.rtp_timestamp());
+    image.SetPresentationTimestamp(frame.presentation_timestamp());
+    image.SetSimulcastIndex(0);
+    image.ntp_time_ms_ = frame.ntp_time_ms();
+    image.capture_time_ms_ = frame.render_time_ms();
+    image.rotation_ = frame.rotation();
+    image.content_type_ = webrtc::VideoContentType::UNSPECIFIED;
+    image.timing_.flags = webrtc::VideoSendTiming::kInvalid;
+    image._frameType = picture->key ? VideoFrameType::kVideoFrameKey
+                                    : VideoFrameType::kVideoFrameDelta;
+    const size_t size = picture->data->size();
+    image.SetEncodedData(picture->data);
+    image.set_size(size);
+    image.qp_ = -1;
+    CodecSpecificInfo info;
+    info.codecSpecific = {};
+    FillSingleLayerCodecSpecific(&info, codec_type_, picture->width,
+                                 picture->height, picture->key,
+                                 &av1_svc_controller_);
+    chain_intact_ =
+        encoded_image_callback_->OnEncodedImage(image, &info).error ==
+        EncodedImageCallback::Result::OK;
+    return WEBRTC_VIDEO_CODEC_OK;
+  }
+
   // A delta frame decodes only if every frame since the last keyframe reached
   // the receiver. WebRTC can drop frames before Encode() (congestion window,
   // paused encoder, newer frame queued) and the receiver cannot see that gap,
@@ -410,6 +514,45 @@ class PassthroughVideoEncoder final : public VideoEncoder {
 };
 
 }  // namespace
+
+// The bitrate the small size may take, or 0 when nobody wants it. `key`: the
+// next one has to be readable without the ones before.
+extern "C" uint32_t hearth_small_wanted(bool* key) {
+  SmallSize& small = Small();
+  webrtc::MutexLock lock(&small.mutex);
+  if (webrtc::TimeMillis() - small.asked_ms > kStillAskedMs) {
+    return 0;
+  }
+  *key = std::exchange(small.wants_key, false);
+  return small.bitrate;
+}
+
+// A new share begins: nothing of the one before may go out with it.
+extern "C" void hearth_small_begin() {
+  SmallSize& small = Small();
+  webrtc::MutexLock lock(&small.mutex);
+  small.waiting.clear();
+  small.wants_key = true;
+  small.gap = true;
+}
+
+extern "C" void hearth_small_picture(const uint8_t* data, size_t size, bool key,
+                                     int32_t width, int32_t height) {
+  SmallSize& small = Small();
+  webrtc::MutexLock lock(&small.mutex);
+  if (key) {
+    small.waiting.clear();
+    small.gap = false;
+  } else if (small.waiting.size() >= kMostWaiting) {
+    small.gap = true;
+  }
+  if (small.gap) {
+    small.wants_key = true;
+    return;
+  }
+  small.waiting.push_back(
+      {EncodedImageBuffer::Create(data, size), key, width, height});
+}
 
 PassthroughVideoEncoderFactory::PassthroughVideoEncoderFactory() {
   std::map<std::string, std::string> h264_parameters = {

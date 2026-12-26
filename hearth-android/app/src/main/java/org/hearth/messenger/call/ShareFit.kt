@@ -1,10 +1,16 @@
 package org.hearth.messenger.call
 
 import android.util.Log
+import io.livekit.android.room.track.CustomVideoPreset
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoEncoding
 import java.util.concurrent.atomic.AtomicInteger
 import livekit.org.webrtc.VideoFrame
 import livekit.org.webrtc.VideoProcessor
 import livekit.org.webrtc.VideoSink
+
+/** A shared screen goes out in this size too. Whoever has a slow line gets it from the call server; the whole one wouldn't get through. */
+internal val SMALL_SHARE = CustomVideoPreset(VideoCaptureParameter(960, 540, 15), VideoEncoding(450_000, 15))
 
 /**
  * How big my shared screen goes out. WebRTC never makes a shared screen smaller, so on a slow line a video or a game came out as a few
@@ -29,6 +35,9 @@ class ShareFit : VideoProcessor {
     private var moving = false
     private var lastAt = 0L
     private var lastSent = 0L
+    private var lastLine = 0.0
+    /** My line still goes up, so a larger size that didn't fit may fit soon. */
+    private var growing = false
 
     override fun setSink(sink: VideoSink?) { this.sink = sink }
     override fun onCapturerStarted(success: Boolean) = Unit
@@ -47,17 +56,30 @@ class ShareFit : VideoProcessor {
 
     private fun even(n: Double) = (n.toInt() and 1.inv()).coerceAtLeast(2)
 
-    /** About once a second. [sent]: all pictures encoded so far. */
-    fun look(now: Long, sent: Long) {
+    /** About once a second. [sent]: all pictures encoded so far in the whole size. [line]: what WebRTC thinks my line takes. */
+    fun look(now: Long, sent: Long, line: Double) {
+        val rise = line / lastLine.coerceAtLeast(1.0)
+        // WebRTC goes up by at most 8 % a second, or in jumps after a test, for as long as nothing gets stuck.
+        growing = rise > 1.05
+        lastLine = line
         val (at, before) = lastAt to lastSent
         lastAt = now; lastSent = sent
         val captured = taken.getAndSet(0)
         if (at == 0L || now <= at) return
         val per = 1000.0 / (now - at)
+        val out = (sent - before) * per
+        if (unknown(captured * per, out, rise)) { choppy = 0; return }
         val was = size
-        size = if (on) step(captured * per, (sent - before) * per) else SIZES[0]
+        size = if (on) step(captured * per, out) else SIZES[0]
         if (size != was) Log.i("Call", "screen share: ${sent - before} of $captured pictures got out, now ${(size * 100).toInt()}% of its size")
     }
+
+    /**
+     * Whether these pictures say nothing about my line. The whole size isn't sent while everybody watching gets the small one, and every line
+     * looks slow at first, while WebRTC still finds out what it takes ([rise]: this second's against the last one's).
+     */
+    internal fun unknown(all: Double, sent: Double, rise: Double) = all >= MOVES && sent < all * ENOUGH &&
+        (sent == 0.0 || rise > 1.1 || (rise > 1.05 && sent > all * ENOUGH / 2))
 
     /** Both in pictures a second. Android only gives a new picture when something on the screen changed, so few of them mean it stands still. */
     internal fun step(all: Double, sent: Double): Double {
@@ -71,7 +93,7 @@ class ShareFit : VideoProcessor {
             if (++choppy >= CHOPPY_LOOKS && level < SIZES.lastIndex) {
                 level++; choppy = 0
                 // The larger size didn't fit after all: wait longer before the next try.
-                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceIn(PATIENCE, PATIENCE_MOST) else FIRST_TRY
+                patience = if ((sinceTry ?: PATIENCE) < PATIENCE && !growing) (patience * 2).coerceIn(PATIENCE, PATIENCE_MOST) else FIRST_TRY
                 sinceTry = null
             }
         } else {

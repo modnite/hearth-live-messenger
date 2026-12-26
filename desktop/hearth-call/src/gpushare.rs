@@ -31,6 +31,7 @@ use crate::gpu::{Chip, Encoder, Moved, Scaler};
 use crate::h264;
 use crate::model::Picture;
 use crate::screen::ShareQuality;
+use crate::small;
 
 /// The largest picture sent.
 const MOST: (u32, u32) = (1920, 1080);
@@ -143,6 +144,126 @@ struct Went {
 
 /// An encoder with what makes the pictures its size, and its number.
 type Working = (Encoder, Scaler, u32);
+/// The same for the small size.
+type WorkingSmall = (Encoder, Scaler);
+
+/// The small size for people on a slow line (small.rs). The share goes on without it when the chip has no room for one more.
+struct Small {
+    encoder: Option<WorkingSmall>,
+    next: Option<Receiver<Result<Moved<WorkingSmall>>>>,
+    /// How many were opened, and whose pictures go out.
+    opened: u32,
+    current: Arc<parking_lot::Mutex<u32>>,
+    /// When what is shared last got another size.
+    resized: Option<Instant>,
+    last: Option<Instant>,
+    /// Its encoder is new, or somebody needs a whole picture.
+    key: bool,
+    off: bool,
+}
+
+impl Small {
+    fn new() -> Small {
+        small::begin();
+        Small { encoder: None, next: None, opened: 0, current: Arc::default(), resized: None, last: None, key: true, off: false }
+    }
+
+    fn close(&mut self) {
+        if let Some(old) = self.encoder.take() {
+            let old = Moved(old);
+            std::thread::spawn(move || drop(old.get()));
+        }
+    }
+
+    /// With every picture of the share, whose full size is `full`.
+    fn add(&mut self, chip: &Arc<Chip>, from: &ID3D11Texture2D, full: (u32, u32), time: i64, now: Instant) {
+        if self.off {
+            return;
+        }
+        let Some((bitrate, key)) = small::wanted() else {
+            self.next = None;
+            return self.close();
+        };
+        self.key |= key;
+        if self.last.is_some_and(|l| now - l < Duration::from_micros(900_000 / small::FPS as u64)) {
+            return;
+        }
+        if let Err(e) = self.make(chip, from, full, time, now, bitrate) {
+            log::info!("screen share: no small size for slow lines ({e})");
+            self.next = None;
+            self.close();
+            self.off = true;
+        } else {
+            self.last = Some(now);
+        }
+    }
+
+    fn make(&mut self, chip: &Arc<Chip>, from: &ID3D11Texture2D, full: (u32, u32), time: i64, now: Instant, bitrate: u32) -> Result<()> {
+        let size = fitted(full, 0.5);
+        if let Some(next) = self.next.take() {
+            match next.try_recv() {
+                Ok(made) => {
+                    let new = made?.get();
+                    self.close();
+                    *self.current.lock() = self.opened;
+                    self.encoder = Some(new);
+                    self.key = true;
+                }
+                Err(TryRecvError::Empty) => self.next = Some(next),
+                Err(_) => return Err(E_FAIL.into()),
+            }
+        }
+        if let Some((e, s)) = self.encoder.as_mut().filter(|(_, s)| s.from != full) {
+            // while a window is being dragged to another size its encoder stays
+            *s = Scaler::new(chip, full, e.size, true)?;
+            self.resized = Some(now);
+        }
+        let dragged = self.resized.is_some_and(|r| now - r < Duration::from_millis(700));
+        if self.next.is_none() && !dragged && self.encoder.as_ref().is_none_or(|(e, _)| e.size != size) {
+            self.open(chip, full, size, bitrate);
+        }
+        let Some((encoder, scaler)) = &mut self.encoder else { return Ok(()) };
+        encoder.set_bitrate(bitrate);
+        if encoder.is_broken() || encoder.is_stuck() {
+            return Err(E_FAIL.into());
+        }
+        if !encoder.ready() {
+            return Ok(());
+        }
+        encoder.encode(time, std::mem::take(&mut self.key), |to| scaler.draw(chip, from, to))
+    }
+
+    /// On another thread, as it takes up to 0.3 s.
+    fn open(&mut self, chip: &Arc<Chip>, full: (u32, u32), size: (u32, u32), bitrate: u32) {
+        self.opened += 1;
+        let (mine, current, chip) = (self.opened, self.current.clone(), Moved(chip.clone()));
+        let (tx, next) = mpsc::channel();
+        std::thread::spawn(move || {
+            let chip = chip.get();
+            let out = move |data: &[u8], _: i64, key: bool| {
+                // a late picture of the encoder before would spoil this one's
+                let current = current.lock();
+                if *current == mine {
+                    small::picture(&h264::tidy(data), key, size);
+                }
+            };
+            let made = Encoder::open(&chip, size, small::FPS, bitrate, out).and_then(|e| {
+                e.settle();
+                Ok(Moved((e, Scaler::new(&chip, full, size, true)?)))
+            });
+            let _ = tx.send(made);
+        });
+        self.next = Some(next);
+    }
+}
+
+impl Drop for Small {
+    fn drop(&mut self) {
+        // nothing of this share may go out with the next one
+        *self.current.lock() = 0;
+    }
+}
+
 /// What a picture was captured at and is sent at.
 type Shape = ((u32, u32), (u32, u32));
 
@@ -160,6 +281,7 @@ pub struct GpuOut {
     /// A new size of what is shared, and since when: while a window is being dragged to another size its encoder stays.
     resized: Option<((u32, u32), Instant)>,
     fit: Fit,
+    small: Small,
     target: u32,
     went: Arc<Went>,
     /// Which encoder's pictures go out.
@@ -191,6 +313,7 @@ impl GpuOut {
             kept: None,
             resized: None,
             fit: Fit::new(quality),
+            small: Small::new(),
             target: 2_500_000,
             went: Arc::default(),
             current: Arc::default(),
@@ -291,6 +414,7 @@ impl GpuOut {
         }
         self.given += 1;
         let chip = &self.chip;
+        self.small.add(chip, &from, full, time, now);
         encoder.encode(time, std::mem::take(&mut self.key), |to| scaler.draw(chip, &from, to))
     }
 

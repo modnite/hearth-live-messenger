@@ -46,3 +46,7 @@ env_logger = "0.11"
 [[example]]
 name = "try_vulkan"
 required-features = ["test-camera"]
+
+[[example]]
+name = "two_sizes"
+required-features = ["test-camera"]

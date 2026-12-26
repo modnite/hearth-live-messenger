@@ -88,12 +88,7 @@ impl ShareLog {
             self.since = None;
             return;
         };
-        let Some(o) = stats.iter().find_map(|s| match s {
-            RtcStats::OutboundRtp(o) if o.outbound.media_source_id == *source => Some(o),
-            _ => None,
-        }) else {
-            return;
-        };
+        let Some(o) = crate::small::whole(stats, source) else { return };
         let was = self.since.map(|at| at.elapsed());
         if was.is_some_and(|w| w < EVERY) {
             return;
