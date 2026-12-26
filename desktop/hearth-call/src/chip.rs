@@ -1,6 +1,7 @@
-//! The camera compressed by the graphics chip. WebRTC opens one encoder here for each size of the camera, as it does with its
-//! own (patches/webrtc-sys/src/chip_video_encoder.cpp), so a size nobody watches still costs nothing. When the chip fails the
-//! processor goes on in the same video. The camera is sent as H.264 then, which every client reads.
+//! Video compressed by the graphics chip: the camera, and on Linux the shared screen too (Windows shares through gpushare.rs).
+//! WebRTC opens one encoder here for each size of the camera, as it does with its own
+//! (patches/webrtc-sys/src/chip_video_encoder.cpp), so a size nobody watches still costs nothing. When the chip fails the
+//! processor goes on in the same video. It is sent as H.264 then, which every client reads.
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -121,7 +122,7 @@ extern "C" fn open(w: i32, h: i32, fps: u32, bitrate: u32, to: *mut c_void, out:
                 drop(encoder);
             }
             (Err(why), _) => {
-                log::warn!("camera: the graphics chip can't do {w}x{h} ({why})");
+                log::warn!("video: the graphics chip can't do {w}x{h} ({why})");
                 *state = State::Failed;
             }
         }
@@ -144,7 +145,7 @@ unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const 
     if let Some(left) = slot.lasts.get() {
         slot.lasts.set(Some(left.saturating_sub(1)));
         if left == 0 {
-            log::warn!("camera: the chip fails on purpose at {}x{}, the processor goes on", slot.size.0, slot.size.1);
+            log::warn!("video: the chip fails on purpose at {}x{}, the processor goes on", slot.size.0, slot.size.1);
             return 2;
         }
     }
@@ -162,7 +163,7 @@ unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const 
         Took::Yes => 0,
         Took::Busy => 1,
         Took::Broken => {
-            log::warn!("camera: the graphics chip gave up at {w}x{h}, the processor goes on");
+            log::warn!("video: the graphics chip gave up at {w}x{h}, the processor goes on");
             2
         }
     }
@@ -180,7 +181,7 @@ unsafe extern "C" fn rate(slot: *mut c_void, bitrate: u32) {
 /// SAFETY: `slot` comes from `open` and is not used again.
 unsafe extern "C" fn close(slot: *mut c_void) {
     let slot = Box::from_raw(slot as *mut Slot);
-    log::info!("camera: the chip is let go at {}x{}", slot.size.0, slot.size.1);
+    log::info!("video: the chip is let go at {}x{}", slot.size.0, slot.size.1);
     let state = std::mem::replace(&mut *slot.shared.state.lock(), State::Closed);
     if let State::Open(encoder) = state {
         // a driver may take its time, and the call doesn't wait
@@ -191,8 +192,7 @@ unsafe extern "C" fn close(slot: *mut c_void) {
 /// Whether the camera goes through the graphics chip. The first question takes a moment, so not on a thread others wait for.
 pub fn available() -> bool {
     #[cfg(feature = "test-camera")]
-    if test::wanted() {
-        offer(test::open);
+    if tried() {
         return true;
     }
     if std::env::var_os("HEARTH_CAMERA_CPU").is_some() {
@@ -209,27 +209,100 @@ pub fn available() -> bool {
     false
 }
 
-/// Linux: LiveKit brings an encoder that reaches Intel and AMD chips through VA-API.
+/// The same for a shared screen that WebRTC gets as ordinary pictures. Windows has its own way for those (gpushare.rs).
+#[cfg(not(windows))]
+pub fn available_for_screens() -> bool {
+    if std::env::var_os("HEARTH_SHARE_CPU").is_some() {
+        return false;
+    }
+    #[cfg(feature = "test-camera")]
+    if tried() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    return linux::available();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// HEARTH_TEST_CHIP: a made-up chip. HEARTH_TEST_VULKAN=1: Vulkan without asking first, also on Windows.
+#[cfg(feature = "test-camera")]
+fn tried() -> bool {
+    if test::wanted() {
+        offer(test::open);
+        return true;
+    }
+    if std::env::var_os("HEARTH_TEST_VULKAN").is_some() {
+        offer(crate::vulkan::open);
+        return true;
+    }
+    false
+}
+
+/// The check in patches/webrtc-sys/src/chip_check.cpp.
+#[cfg(any(target_os = "linux", feature = "test-camera"))]
+mod check {
+    extern "C" {
+        fn hearth_check_chip(which: i32) -> i32;
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(i32)]
+    pub enum Which {
+        #[cfg(target_os = "linux")]
+        VaApi = 0,
+        #[cfg(test)]
+        Processor = 1,
+        /// What was given to `offer`.
+        Offered = 2,
+    }
+
+    /// 0 when each picture came out as it went in.
+    pub fn run(which: Which) -> i32 {
+        // SAFETY: takes and keeps nothing.
+        unsafe { hearth_check_chip(which as i32) }
+    }
+}
+
+/// Tries Vulkan as Linux does before a call uses it, `times` over, to find what stays behind. Prints how it went.
+#[cfg(feature = "test-camera")]
+pub fn try_vulkan(times: u32) -> bool {
+    offer(crate::vulkan::open);
+    (0..times).all(|n| {
+        let begun = Instant::now();
+        let result = check::run(check::Which::Offered);
+        println!("{n}: {result} after {} ms", begun.elapsed().as_millis());
+        result == 0
+    })
+}
+
+/// Linux: LiveKit brings an encoder that reaches Intel and AMD chips through VA-API. Vulkan does it on NVIDIA.
 #[cfg(target_os = "linux")]
 pub mod linux {
+    use super::check::{self, Which};
     use super::*;
     use livekit::options::VideoEncoderBackend;
     use std::process::{Command, Stdio};
     use std::sync::OnceLock;
 
-    /// The app, started with this, only tries the chip and says how it went.
+    /// The app, started with this and a way to the chip, only tries that and says how it went.
     pub const TRY: &str = "--try-graphics-chip";
-
-    extern "C" {
-        fn hearth_check_chip(software: bool) -> i32;
-    }
+    const VAAPI: &str = "va-api";
+    const VULKAN: &str = "vulkan";
 
     /// First thing in `main`. With that argument it doesn't come back.
     pub fn answer() {
-        if std::env::args().nth(1).as_deref() == Some(TRY) {
-            // SAFETY: takes and keeps nothing.
-            std::process::exit(unsafe { hearth_check_chip(false) });
+        let mut args = std::env::args().skip(1);
+        if args.next().as_deref() != Some(TRY) {
+            return;
         }
+        let which = if args.next().as_deref() == Some(VULKAN) {
+            offer(crate::vulkan::open);
+            Which::Offered
+        } else {
+            Which::VaApi
+        };
+        std::process::exit(check::run(which));
     }
 
     /// Asked in a process of its own: a driver may take the program down or never answer.
@@ -237,32 +310,41 @@ pub mod linux {
         static CAN: OnceLock<bool> = OnceLock::new();
         *CAN.get_or_init(|| {
             let begun = Instant::now();
-            let result = ask();
+            let vaapi = if VideoEncoderBackend::list_available().into_iter().any(|b| b == VideoEncoderBackend::Vaapi) { ask(VAAPI) } else { Err("there is none".into()) };
+            let (way, result) = match vaapi {
+                Ok(()) => (VAAPI, Ok(())),
+                Err(first) => {
+                    let vulkan = ask(VULKAN);
+                    if vulkan.is_ok() {
+                        // WebRTC takes what is offered before its own VA-API
+                        offer(crate::vulkan::open);
+                    }
+                    (VULKAN, vulkan.map_err(|second| format!("{VAAPI}: {first}, {VULKAN}: {second}")))
+                }
+            };
             let took = begun.elapsed().as_millis();
             match &result {
-                Ok(()) => log::info!("camera: the graphics chip compresses it ({took} ms to find out)"),
-                Err(why) => log::info!("camera: the processor compresses it, {why} ({took} ms to find out)"),
+                Ok(()) => log::info!("video: the graphics chip compresses it through {way} ({took} ms to find out)"),
+                Err(why) => log::info!("video: the processor compresses it ({why}, {took} ms to find out)"),
             }
             result.is_ok()
         })
     }
 
-    fn ask() -> Result<(), String> {
-        if !VideoEncoderBackend::list_available().into_iter().any(|b| b == VideoEncoderBackend::Vaapi) {
-            return Err("there is no chip for it".into());
-        }
+    fn ask(way: &str) -> Result<(), String> {
         let app = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut child = Command::new(app).arg(TRY).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-        let until = Instant::now() + Duration::from_secs(4);
+        let mut child = Command::new(app).args([TRY, way]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let until = Instant::now() + Duration::from_secs(6);
         loop {
             match child.try_wait() {
                 Ok(Some(end)) if end.success() => return Ok(()),
-                Ok(Some(end)) => return Err(format!("the chip can't be trusted: {end}")),
+                Ok(Some(end)) if end.code() == Some(10) => return Err("there is none".into()),
+                Ok(Some(end)) => return Err(format!("it can't be trusted ({end})")),
                 Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("the chip gives no answer".into());
+                    return Err("no answer".into());
                 }
             }
         }
@@ -270,10 +352,12 @@ pub mod linux {
 
     #[cfg(test)]
     mod tests {
+        use super::*;
+
         /// The check itself, with the processor in place of the chip.
         #[test]
         fn good_pictures_pass() {
-            assert_eq!(unsafe { super::hearth_check_chip(true) }, 0);
+            assert_eq!(check::run(Which::Processor), 0);
         }
     }
 }
@@ -320,7 +404,7 @@ mod win {
             let chip = chip()?;
             let way = (0..WAY).map(|_| chip.upload(size)).collect::<windows::core::Result<Vec<_>>>()?;
             let encoder = Encoder::open(&chip, size, fps, bitrate, move |data, time, key| out(&h264::tidy(data), time, key))?;
-            log::info!("camera: {} compresses {}x{}", encoder.name, size.0, size.1);
+            log::info!("video: {} compresses {}x{}", encoder.name, size.0, size.1);
             Ok(Camera { encoder, chip, way, next: 0, start })
         };
         made().map(|c| Box::new(c) as Box<dyn Encode>).map_err(|e| e.to_string())
@@ -378,7 +462,7 @@ mod win {
             match gone {
                 Ok(()) => Took::Yes,
                 Err(e) => {
-                    log::warn!("camera: the graphics chip takes no more pictures ({e})");
+                    log::warn!("video: the graphics chip takes no more pictures ({e})");
                     Took::Broken
                 }
             }
@@ -415,7 +499,7 @@ mod test {
         let api = unsafe { OpenH264API::from_blob_path_unchecked(std::env::var_os("HEARTH_TEST_CHIP").unwrap()) }.map_err(|e| e.to_string())?;
         let how = EncoderConfig::new().bitrate(BitRate::from_bps(bitrate)).max_frame_rate(FrameRate::from_hz(fps as f32));
         let encoder = Encoder::with_api_config(api, how).map_err(|e| e.to_string())?;
-        log::info!("camera: the test chip compresses {}x{}", size.0, size.1);
+        log::info!("video: the test chip compresses {}x{}", size.0, size.1);
         Ok(Box::new(Fake { size, encoder, out }))
     }
 

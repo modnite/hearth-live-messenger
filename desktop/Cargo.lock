@@ -2963,6 +2963,7 @@ dependencies = [
 name = "hearth-call"
 version = "2.7.1"
 dependencies = [
+ "ash",
  "cpal",
  "env_logger",
  "futures",

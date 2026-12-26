@@ -87,6 +87,7 @@ fn main() {
         "src/encoded_video_frame_buffer.cpp",
         "src/video_encoder_factory.cpp",
         "src/passthrough_video_encoder.cpp",
+        "src/chip_check.cpp",
         "src/chip_video_encoder.cpp",
         "src/video_decoder_factory.cpp",
         "src/synthetic_audio_device.cpp",
@@ -176,8 +177,6 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=dylib=pthread");
             println!("cargo:rustc-link-lib=dylib=m");
-
-            builder.file("src/chip_check.cpp");
 
             configure_hermetic_libcxx(&mut builder, &webrtc_include);
 

@@ -29,7 +29,6 @@ mod gpu;
 mod gpucheck;
 #[cfg(windows)]
 mod gpushare;
-#[cfg(any(windows, test))]
 mod h264;
 #[cfg(windows)]
 mod mf;
@@ -44,6 +43,8 @@ mod sharelog;
 mod sharefit;
 mod truerate;
 mod uplink;
+#[cfg(any(target_os = "linux", feature = "test-camera"))]
+mod vulkan;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -53,6 +54,8 @@ mod v4l2;
 
 #[cfg(target_os = "linux")]
 pub use audio::{MicRecording, RATE};
+#[cfg(feature = "test-camera")]
+pub use chip::try_vulkan;
 #[cfg(target_os = "linux")]
 pub use {chip::linux::answer as answer_chip_question, screen::linux::prepare_session};
 pub use screen::{share_choices, wayland as share_picked_by_desktop, ShareChoice, ShareKind, SharePick, ShareQuality, Thumb};
@@ -1410,13 +1413,22 @@ impl CallEngine {
         let chip = tokio::task::spawn_blocking(gpushare::available).await.unwrap_or(false);
         #[cfg(not(windows))]
         let chip = false;
+        // WebRTC gives the ordinary pictures to the chip itself
+        #[cfg(not(windows))]
+        let inside = tokio::task::spawn_blocking(chip::available_for_screens).await.unwrap_or(false);
+        #[cfg(windows)]
+        let inside = false;
         let size = VideoResolution { width: 1920, height: 1080 };
         let source = if chip { encoded_screen(size) } else { NativeVideoSource::new(size, true) };
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
-            video_codec: if chip { VideoCodec::H264 } else { VideoCodec::VP8 },
-            video_encoder: if chip { VideoEncoderBackend::PreEncoded } else { VideoEncoderBackend::Auto },
+            video_codec: if chip || inside { VideoCodec::H264 } else { VideoCodec::VP8 },
+            video_encoder: match (chip, inside) {
+                (true, _) => VideoEncoderBackend::PreEncoded,
+                (_, true) => VideoEncoderBackend::Hardware,
+                _ => VideoEncoderBackend::Auto,
+            },
             simulcast: false,
             // a cap at exactly the share's rate would drop pictures that come a little early
             video_encoding: Some(VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 * 1.25 }),
