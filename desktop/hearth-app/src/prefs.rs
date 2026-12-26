@@ -37,6 +37,7 @@ pub struct Prefs {
     pub call_background: String, // "off", "blur" or "remove": the room behind me in calls
     pub call_colour: i32,      // which of the colours stands behind me with "remove"
     pub call_fit: bool,        // people's video shown whole (Fit) instead of filling its tile (Fill)
+    pub less_noise: bool,      // background noise is taken out of my microphone in calls
     pub call_on_top: bool,     // the call window stays above other windows (not on Wayland)
     pub send_hd: bool,         // photos and videos go in HD unless told otherwise (Android's switch)
     pub update_notify: bool,   // "Tell me about updates" (Android's switch)
@@ -51,7 +52,7 @@ impl Default for Prefs {
             theme: SYSTEM_THEME, accent: 0, accent_custom: String::new(), says: true, tiles: true, compact: false, footer: true, sounds: true, chat_sounds: true, notify: true, notify_text: true, taskbar: true,
             status: "online".into(), shake_on_nudge: true, keep_running: true, away_minutes: 10, mic: None, speaker: None, camera: None,
             collapsed: vec![], wallpaper: "default".into(), doodles: true, wallpaper_dim: 0, list_w: 310.0, list_h: 700.0,
-            share_quality: "Everyday".into(), mirror_me: true, call_background: "off".into(), call_colour: 0, call_fit: false, call_on_top: false, enter_sends: true, emoji_use: vec![], send_hd: false, update_notify: true, crash_reports: true, update_notified: String::new(),
+            share_quality: "Everyday".into(), mirror_me: true, call_background: "off".into(), call_colour: 0, call_fit: false, less_noise: true, call_on_top: false, enter_sends: true, emoji_use: vec![], send_hd: false, update_notify: true, crash_reports: true, update_notified: String::new(),
         }
     }
 }

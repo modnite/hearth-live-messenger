@@ -288,6 +288,7 @@ class CallController(private val app: HearthApp) {
             // screen is not showing), and bringing everyone's pictures back on return then takes seconds in a group. Dynacast still saves the sender's work.
             adaptiveStream = false, dynacast = true,
             e2eeOptions = keyProvider?.let { io.livekit.android.e2ee.E2EEOptions(keyProvider = it) },
+            audioTrackCaptureDefaults = io.livekit.android.room.track.LocalAudioTrackOptions(noiseSuppression = app.prefs.lessNoise.value),
             screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, 60)),
             screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
                 videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false,
@@ -507,6 +508,12 @@ class CallController(private val app: HearthApp) {
     fun setExtraEcho(on: Boolean) {
         app.prefs.setSoftwareEcho(on)
         if (_state.value.phase == Phase.Connected && !_state.value.screenOn) rejoin("echo cancelling changed")
+    }
+
+    /** Like [setExtraEcho], it needs the microphone opened anew. */
+    fun setLessNoise(on: Boolean) {
+        app.prefs.setLessNoise(on)
+        if (_state.value.phase == Phase.Connected && !_state.value.screenOn) rejoin("noise cancelling changed")
     }
 
     fun selectLens(lens: Lens) {

@@ -70,6 +70,8 @@ impl CallCtl {
             win.set_quality_label(q.label().into());
             win.set_share_by_desktop(hearth_call::share_picked_by_desktop());
             win.set_mirror_me(p.mirror_me);
+            win.set_less_noise(p.less_noise);
+            engine.set_less_noise(p.less_noise);
             win.set_fit_video(p.call_fit);
             win.set_can_stay_on_top(!crate::front::wayland());
             win.set_on_top(p.call_on_top);
@@ -219,6 +221,12 @@ impl CallCtl {
             let _ = &c;
             let mut p = app.prefs.borrow_mut();
             p.mirror_me = on;
+            p.save();
+        });
+        on!(on_pick_less_noise, |c, app, on| {
+            c.engine.set_less_noise(on);
+            let mut p = app.prefs.borrow_mut();
+            p.less_noise = on;
             p.save();
         });
         on!(on_set_fit, |c, app, fit| {

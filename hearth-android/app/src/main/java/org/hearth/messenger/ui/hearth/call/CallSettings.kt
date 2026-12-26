@@ -42,8 +42,9 @@ import org.hearth.messenger.ui.hearth.Palette
 fun CallSettings(
     state: CallSettingsState, onShareScreen: () -> Unit, onQuality: (Int) -> Unit, onLens: (String) -> Unit, onBackground: (CallBackground) -> Unit,
     onColour: (Int) -> Unit, onMirror: (Boolean) -> Unit, onFit: (Boolean) -> Unit, onExtraEcho: (Boolean) -> Unit, onGrid: (Boolean) -> Unit, onDismiss: () -> Unit,
+    onLessNoise: (Boolean) -> Unit = {},
 ) = Dialog(onDismissRequest = onDismiss) {
-    CallSettingsCard(state, onShareScreen, onQuality, onLens, onBackground, onColour, onMirror, onFit, onExtraEcho, onGrid)
+    CallSettingsCard(state, onShareScreen, onQuality, onLens, onBackground, onColour, onMirror, onFit, onExtraEcho, onGrid, onLessNoise = onLessNoise)
 }
 
 // A call is always night sky, whatever the theme, and so is this card.
@@ -53,6 +54,7 @@ private val Night = Palette.Dark
 fun CallSettingsCard(
     state: CallSettingsState, onShareScreen: () -> Unit, onQuality: (Int) -> Unit, onLens: (String) -> Unit, onBackground: (CallBackground) -> Unit,
     onColour: (Int) -> Unit, onMirror: (Boolean) -> Unit, onFit: (Boolean) -> Unit, onExtraEcho: (Boolean) -> Unit, onGrid: (Boolean) -> Unit, modifier: Modifier = Modifier,
+    onLessNoise: (Boolean) -> Unit = {},
 ) {
     var open by remember { mutableStateOf("") }
     val shape = RoundedCornerShape(12.dp)
@@ -83,6 +85,7 @@ fun CallSettingsCard(
         }
         Line("Layout") { Pick("Grid", state.grid) { onGrid(true) }; Pick("Focus", !state.grid) { onGrid(false) } }
         Line("Video") { Pick("Fit", state.fitVideo) { onFit(true) }; Pick("Fill", !state.fitVideo) { onFit(false) } }
+        Line("Noise cancelling") { HearthSwitch(state.lessNoise, onLessNoise, offColour = Night.SwitchOff) }
         Line("Extra echo cancelling") { HearthSwitch(state.extraEcho, onExtraEcho, offColour = Night.SwitchOff) }
     }
 }
