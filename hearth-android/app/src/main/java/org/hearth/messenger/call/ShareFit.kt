@@ -36,6 +36,8 @@ class ShareFit : VideoProcessor {
     private var lastAt = 0L
     private var lastSent = 0L
     private var lastLine = 0.0
+    /** My line still goes up, so a larger size that didn't fit may fit soon. */
+    private var growing = false
 
     override fun setSink(sink: VideoSink?) { this.sink = sink }
     override fun onCapturerStarted(success: Boolean) = Unit
@@ -56,7 +58,9 @@ class ShareFit : VideoProcessor {
 
     /** About once a second. [sent]: all pictures encoded so far in the whole size. [line]: what WebRTC thinks my line takes. */
     fun look(now: Long, sent: Long, line: Double) {
-        val rising = line > lastLine * 1.1
+        val rise = line / lastLine.coerceAtLeast(1.0)
+        // WebRTC goes up by at most 8 % a second, or in jumps after a test, for as long as nothing gets stuck.
+        growing = rise > 1.05
         lastLine = line
         val (at, before) = lastAt to lastSent
         lastAt = now; lastSent = sent
@@ -64,7 +68,7 @@ class ShareFit : VideoProcessor {
         if (at == 0L || now <= at) return
         val per = 1000.0 / (now - at)
         val out = (sent - before) * per
-        if (unknown(captured * per, out, rising)) { choppy = 0; return }
+        if (unknown(captured * per, out, rise)) { choppy = 0; return }
         val was = size
         size = if (on) step(captured * per, out) else SIZES[0]
         if (size != was) Log.i("Call", "screen share: ${sent - before} of $captured pictures got out, now ${(size * 100).toInt()}% of its size")
@@ -72,9 +76,10 @@ class ShareFit : VideoProcessor {
 
     /**
      * Whether these pictures say nothing about my line. The whole size isn't sent while everybody watching gets the small one, and every line
-     * looks slow at first, while WebRTC still finds out what it takes ([rising]).
+     * looks slow at first, while WebRTC still finds out what it takes ([rise]: this second's against the last one's).
      */
-    internal fun unknown(all: Double, sent: Double, rising: Boolean) = all >= MOVES && (sent == 0.0 || (rising && sent < all * ENOUGH))
+    internal fun unknown(all: Double, sent: Double, rise: Double) = all >= MOVES && sent < all * ENOUGH &&
+        (sent == 0.0 || rise > 1.1 || (rise > 1.05 && sent > all * ENOUGH / 2))
 
     /** Both in pictures a second. Android only gives a new picture when something on the screen changed, so few of them mean it stands still. */
     internal fun step(all: Double, sent: Double): Double {
@@ -88,7 +93,7 @@ class ShareFit : VideoProcessor {
             if (++choppy >= CHOPPY_LOOKS && level < SIZES.lastIndex) {
                 level++; choppy = 0
                 // The larger size didn't fit after all: wait longer before the next try.
-                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceIn(PATIENCE, PATIENCE_MOST) else FIRST_TRY
+                patience = if ((sinceTry ?: PATIENCE) < PATIENCE && !growing) (patience * 2).coerceIn(PATIENCE, PATIENCE_MOST) else FIRST_TRY
                 sinceTry = null
             }
         } else {

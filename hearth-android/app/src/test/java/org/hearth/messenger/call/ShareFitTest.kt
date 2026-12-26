@@ -25,11 +25,13 @@ class ShareFitTest {
 
     @Test fun nothingIsKnownWhileOnlyTheSmallSizeGoesOutOrTheLineIsStillMeasured() {
         val f = ShareFit()
-        assertTrue(f.unknown(30.0, 0.0, false))
-        assertTrue(f.unknown(30.0, 5.0, true))
-        assertFalse(f.unknown(30.0, 5.0, false))
-        assertFalse(f.unknown(30.0, 29.0, true))
-        assertFalse("a still page", f.unknown(0.0, 0.0, false))
+        assertTrue(f.unknown(30.0, 0.0, 1.0))
+        assertTrue(f.unknown(30.0, 5.0, 1.5))
+        assertTrue(f.unknown(30.0, 15.0, 1.07))
+        assertFalse(f.unknown(30.0, 5.0, 1.07))
+        assertFalse(f.unknown(30.0, 15.0, 1.02))
+        assertFalse(f.unknown(30.0, 29.0, 1.5))
+        assertFalse("a still page", f.unknown(0.0, 0.0, 1.0))
     }
 
     /** A screen that draws 60 pictures a second in a share of 30 isn't a slow line. */

@@ -55,15 +55,19 @@ pub struct ShareFit {
     tried: Option<u32>,
     /// What WebRTC thought the line takes, at the last look.
     line: f64,
+    /// It still goes up, so a larger size that didn't fit may fit soon.
+    growing: bool,
 }
 
 impl ShareFit {
     /// Once a second. `sent`: pictures that went out in that second.
     /// `line`: what WebRTC thinks the line takes. It begins low on every line, and while it still goes up nothing is known.
     pub fn look(&mut self, flow: &Flow, sent: f64, line: f64) {
-        let rising = line > std::mem::replace(&mut self.line, line) * 1.1;
+        let rise = line / std::mem::replace(&mut self.line, line).max(1.0);
+        // WebRTC goes up by at most 8 % a second, or in jumps after a test, for as long as nothing gets stuck
+        self.growing = rise > 1.05;
         let taken = flow.taken.swap(0, Ordering::Relaxed) as f64;
-        if rising && sent < taken * ENOUGH {
+        if sent < taken * ENOUGH && (rise > 1.1 || self.growing && sent > taken * ENOUGH / 2.0) {
             self.choppy = 0;
         } else if flow.moving.load(Ordering::Relaxed) {
             let before = self.level;
@@ -86,7 +90,7 @@ impl ShareFit {
                 self.level += 1;
                 self.choppy = 0;
                 // the larger size didn't fit after all: wait longer before the next try
-                self.patience = if self.tried.take().is_some_and(|t| t < PATIENCE) { (self.patience * 2).clamp(PATIENCE, PATIENCE_MOST) } else { FIRST_TRY };
+                self.patience = if self.tried.take().is_some_and(|t| t < PATIENCE) && !self.growing { (self.patience * 2).clamp(PATIENCE, PATIENCE_MOST) } else { FIRST_TRY };
             }
         } else {
             self.choppy = 0;
