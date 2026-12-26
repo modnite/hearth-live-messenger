@@ -26,14 +26,19 @@ use std::{
     ptr::{null_mut, NonNull},
     slice,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use as_raw_xcb_connection::AsRawXcbConnection;
 use x11rb::connection::{Connection, SequenceNumber};
 use x11rb::cookie::Cookie;
 use x11rb::errors::{ConnectionError, ReplyError, ReplyOrIdError};
+use x11rb::protocol::present::{self, ConnectionExt as _};
 use x11rb::protocol::shm::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{self, ConnectionExt as _, ImageOrder, VisualClass, Visualid};
+use x11rb::protocol::xfixes::{self, ConnectionExt as _};
+use x11rb::protocol::Event;
+use x11rb::rust_connection::RustConnection;
 use x11rb::xcb_ffi::XCBConnection;
 
 #[derive(Debug)]
@@ -152,8 +157,153 @@ pub struct X11Impl<D: ?Sized, W: ?Sized> {
     /// The current buffer width/height.
     size: Option<(NonZeroU16, NonZeroU16)>,
 
+    /// Hearth: draws in step with the screen, where the server can.
+    in_step: Option<InStep>,
+
     /// Keep the window alive.
     window_handle: W,
+}
+
+/// Hearth: puts a finished picture in the window at once and when the screen is ready for one, with the Present extension. Copied
+/// straight into the window at any moment, it can be shown half new and half old: a tear, seen when scrolling.
+/// desktop/tools/tear-test counts them.
+#[derive(Debug)]
+struct InStep {
+    /// Only hears when a picture is shown. On winit's own connection those events would end up with winit.
+    ears: RustConnection,
+    /// The whole picture on the server's side, and its size.
+    pixmap: Option<(xproto::Pixmap, (NonZeroU16, NonZeroU16))>,
+    serial: u32,
+    /// The picture handed over last isn't shown yet.
+    waiting: bool,
+    /// The screen sleeps or the window is covered up: no waiting until then.
+    pause: Option<Instant>,
+}
+
+impl InStep {
+    /// Longer than this and nobody is showing pictures.
+    const STUCK: Duration = Duration::from_millis(100);
+    const PAUSE: Duration = Duration::from_secs(2);
+
+    /// None when the server can't do it.
+    fn new(conn: &impl Connection, window: xproto::Window) -> Option<Self> {
+        conn.extension_information(present::X11_EXTENSION_NAME).ok()??;
+        conn.extension_information(xfixes::X11_EXTENSION_NAME).ok()??;
+        conn.present_query_version(1, 0).ok()?.reply().ok()?;
+        conn.xfixes_query_version(2, 0).ok()?.reply().ok()?;
+        let (ears, _) = x11rb::connect(None).ok()?;
+        ears.present_query_version(1, 0).ok()?.reply().ok()?;
+        let id = ears.generate_id().ok()?;
+        // fails for a window of another display
+        ears.present_select_input(id, window, present::EventMask::COMPLETE_NOTIFY)
+            .ok()?
+            .check()
+            .ok()?;
+        Some(Self {
+            ears,
+            pixmap: None,
+            serial: 0,
+            waiting: false,
+            pause: None,
+        })
+    }
+
+    /// Waits until the last picture is shown. False when it isn't in time.
+    fn wait(&mut self) -> bool {
+        let limit = if self.pause.is_some_and(|p| Instant::now() < p) {
+            Duration::ZERO
+        } else {
+            Self::STUCK
+        };
+        let from = Instant::now();
+        while self.waiting {
+            match self.ears.poll_for_event() {
+                Ok(Some(Event::PresentCompleteNotify(e))) if e.serial == self.serial => {
+                    self.waiting = false;
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    let left = limit.saturating_sub(from.elapsed());
+                    if left.is_zero() {
+                        if !limit.is_zero() {
+                            self.pause = Some(Instant::now() + Self::PAUSE);
+                        }
+                        return false;
+                    }
+                    let mut fd = [rustix::event::PollFd::new(
+                        self.ears.stream(),
+                        rustix::event::PollFlags::IN,
+                    )];
+                    let left = rustix::event::Timespec {
+                        tv_sec: 0,
+                        tv_nsec: left.as_nanos() as _,
+                    };
+                    let _ = rustix::event::poll(&mut fd, Some(&left));
+                }
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// The pixmap to draw the next picture into, and whether it is a new, empty one.
+    fn pixmap(
+        &mut self,
+        conn: &impl Connection,
+        window: xproto::Window,
+        depth: u8,
+        size: (NonZeroU16, NonZeroU16),
+    ) -> Result<(xproto::Pixmap, bool), PushBufferError> {
+        let shown = self.wait();
+        if let Some((pixmap, had)) = self.pixmap {
+            if shown && had == size {
+                return Ok((pixmap, false));
+            }
+            // the server keeps it for as long as it needs it
+            conn.free_pixmap(pixmap)?.ignore_error();
+            self.pixmap = None;
+        }
+        let pixmap = conn.generate_id()?;
+        conn.create_pixmap(depth, pixmap, window, size.0.get(), size.1.get())?
+            .ignore_error();
+        self.pixmap = Some((pixmap, size));
+        Ok((pixmap, true))
+    }
+
+    /// Hands the pixmap over, to be shown with the next picture of the screen.
+    fn show(
+        &mut self,
+        conn: &impl Connection,
+        window: xproto::Window,
+        pixmap: xproto::Pixmap,
+        changed: &[xproto::Rectangle],
+    ) -> Result<(), PushBufferError> {
+        let region = conn.generate_id()?;
+        conn.xfixes_create_region(region, changed)?.ignore_error();
+        self.serial = self.serial.wrapping_add(1);
+        conn.present_pixmap(
+            window,
+            pixmap,
+            self.serial,
+            x11rb::NONE,
+            region,
+            0,
+            0,
+            x11rb::NONE,
+            x11rb::NONE,
+            x11rb::NONE,
+            // copied, so the pixmap is free again as soon as it is shown
+            present::Option::COPY.into(),
+            0,
+            0,
+            0,
+            &[],
+        )?
+        .ignore_error();
+        conn.xfixes_destroy_region(region)?.ignore_error();
+        self.waiting = true;
+        Ok(())
+    }
 }
 
 /// The buffer that is being drawn to.
@@ -292,7 +442,13 @@ impl<D: HasDisplayHandle + ?Sized, W: HasWindowHandle> SurfaceInterface<D, W> fo
             Buffer::Wire(util::PixelBuffer(Vec::new()))
         };
 
+        let in_step = match buffer {
+            Buffer::Shm(_) => InStep::new(display.connection(), window),
+            Buffer::Wire(_) => None,
+        };
+
         Ok(Self {
+            in_step,
             display: display.clone(),
             window,
             gc,
@@ -460,6 +616,24 @@ impl<D: HasDisplayHandle + ?Sized, W: HasWindowHandle + ?Sized> BufferInterface
                 // SAFETY: We know that we called finish_wait() before this.
                 // Put the image into the window.
                 if let Some((_, segment_id)) = shm.seg {
+                    let conn = imp.display.connection();
+                    let whole = [Rect {
+                        x: 0,
+                        y: 0,
+                        width: surface_width.into(),
+                        height: surface_height.into(),
+                    }];
+                    let mut damage = damage;
+                    let mut target = imp.window;
+                    if let Some(in_step) = &mut imp.in_step {
+                        let (pixmap, new) = in_step
+                            .pixmap(conn, imp.window, imp.depth, (surface_width, surface_height))
+                            .swbuf_err("Failed to draw image to window")?;
+                        target = pixmap;
+                        if new {
+                            damage = &whole;
+                        }
+                    }
                     damage
                         .iter()
                         .try_for_each(|rect| {
@@ -478,7 +652,7 @@ impl<D: HasDisplayHandle + ?Sized, W: HasWindowHandle + ?Sized> BufferInterface
                             imp.display
                                 .connection()
                                 .shm_put_image(
-                                    imp.window,
+                                    target,
                                     imp.gc,
                                     surface_width.get(),
                                     surface_height.get(),
@@ -499,10 +673,29 @@ impl<D: HasDisplayHandle + ?Sized, W: HasWindowHandle + ?Sized> BufferInterface
                                 .swbuf_err("Failed to draw image to window")
                         })
                         .and_then(|()| {
+                            let Some(in_step) = &mut imp.in_step else {
+                                return Ok(());
+                            };
+                            let changed: Vec<_> = damage
+                                .iter()
+                                .map(|r| xproto::Rectangle {
+                                    x: r.x as i16,
+                                    y: r.y as i16,
+                                    width: r.width.get() as u16,
+                                    height: r.height.get() as u16,
+                                })
+                                .collect();
+                            in_step
+                                .show(conn, imp.window, target, &changed)
+                                .swbuf_err("Failed to draw image to window")
+                        })
+                        .and_then(|()| {
                             // Send a short request to act as a notification for when the X server is done processing the image.
                             shm.begin_wait(imp.display.connection())
                                 .swbuf_err("Failed to draw image to window")
                         })?;
+                    // Hearth: on its way now, not when winit next has something to say
+                    let _ = conn.flush();
                 }
             }
         }
@@ -800,6 +993,12 @@ impl<D: ?Sized> Drop for X11DisplayImpl<D> {
 
 impl<D: ?Sized, W: ?Sized> Drop for X11Impl<D, W> {
     fn drop(&mut self) {
+        if let Some((pixmap, _)) = self.in_step.take().and_then(|s| s.pixmap) {
+            if let Ok(token) = self.display.connection().free_pixmap(pixmap) {
+                token.ignore_error();
+            }
+        }
+
         // If we used SHM, make sure it's detached from the server.
         if let Buffer::Shm(mut shm) = mem::replace(
             &mut self.buffer,

@@ -124,6 +124,7 @@ optional = true
 [target.'cfg(not(any(target_os = "android", target_vendor = "apple", target_os = "redox", target_family = "wasm", target_os = "windows")))'.dependencies.rustix]
 version = "1.0.1"
 features = [
+    "event",
     "fs",
     "mm",
     "shm",
@@ -153,7 +154,10 @@ optional = true
 version = "0.13.0"
 features = [
     "allow-unsafe-code",
+    "dri3",
+    "present",
     "shm",
+    "xfixes",
 ]
 optional = true
 

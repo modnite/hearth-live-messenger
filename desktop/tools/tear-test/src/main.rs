@@ -1,4 +1,4 @@
-//! Counts torn pictures on Windows: a window is filled with one grey per picture, and the desktop as Windows puts it together is
+//! Counts torn pictures (Linux: see `linux` below). On Windows: a window is filled with one grey per picture, and the desktop as Windows puts it together is
 //! recorded. A recorded picture with more than one grey in the window is torn.
 //!
 //!     cargo run --release -- [seconds per way]
@@ -11,9 +11,96 @@
 fn main() -> windows::core::Result<()> {
     win::run()
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn main() {
-    println!("Windows only");
+    linux::run()
+}
+
+/// Linux: a full-screen Slint window with a grey per picture in three parts (header, list, message box), looked at over and over.
+/// On X11 straight from the server. On a wlroots desktop (`sway`, also headless) with `grim`: start it with TEAR_GRIM=<its
+/// WAYLAND_DISPLAY>; leave out WAYLAND_DISPLAY itself to test Xwayland.
+#[cfg(target_os = "linux")]
+mod linux {
+    use slint::ComponentHandle;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::time::{Duration, Instant};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
+
+    static DONE: AtomicBool = AtomicBool::new(false);
+
+    slint::slint! {
+        #[edition = "1.19"]
+        export component Grey inherits Window {
+            in property <int> n;
+            background: black;
+            for part in [{ y: 0, h: 0.1 }, { y: 0.15, h: 0.7 }, { y: 0.9, h: 0.1 }]: Rectangle {
+                y: part.y * root.height;
+                height: part.h * root.height;
+                background: rgb(root.n, root.n, root.n);
+            }
+        }
+    }
+
+    /// One column of the screen, as greys.
+    fn grim(display: &str) -> Vec<u8> {
+        let out = std::process::Command::new("grim").env("WAYLAND_DISPLAY", display).args(["-t", "ppm", "-g", "300,0 1x700", "-"]).output().unwrap().stdout;
+        let head = out.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(2).map_or(0, |(i, _)| i + 1);
+        out[head..].chunks(3).map(|p| p[0]).collect()
+    }
+
+    fn watch() -> (u32, u32, u32) {
+        let by_grim = std::env::var("TEAR_GRIM").ok();
+        let x = by_grim.is_none().then(|| x11rb::connect(None).unwrap());
+        let (mut looks, mut torn, mut pictures, mut last) = (0, 0, 0, 0);
+        while !DONE.load(Relaxed) {
+            let column = match (&by_grim, &x) {
+                (Some(d), _) => grim(d),
+                (_, Some((c, s))) => {
+                    let root = &c.setup().roots[*s];
+                    let h = root.height_in_pixels;
+                    c.get_image(ImageFormat::Z_PIXMAP, root.root, 300, 0, 1, h, !0).unwrap().reply().unwrap().data.chunks(4).map(|p| p[0]).collect()
+                }
+                _ => unreachable!(),
+            };
+            // black is between the parts
+            let mut greys = column.iter().filter(|g| **g > 0);
+            let Some(first) = greys.next() else { continue };
+            looks += 1;
+            torn += greys.any(|g| g != first) as u32;
+            pictures += (*first != last) as u32;
+            last = *first;
+        }
+        (looks, torn, pictures)
+    }
+
+    pub fn run() {
+        let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(10);
+        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select().unwrap();
+        let g = Grey::new().unwrap();
+        g.window().set_fullscreen(true);
+        g.show().unwrap();
+        let weak = g.as_weak();
+        let mut n = 0u32;
+        let step = slint::Timer::default();
+        step.start(slint::TimerMode::Repeated, Duration::from_millis(4), move || {
+            n += 1;
+            weak.unwrap().set_n((20 + n % 200) as i32);
+        });
+        let watcher = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let w = watcher.clone();
+        slint::Timer::single_shot(Duration::from_secs(1), move || *w.borrow_mut() = Some((std::thread::spawn(watch), Instant::now())));
+        slint::Timer::single_shot(Duration::from_secs(secs + 1), || {
+            DONE.store(true, Relaxed);
+            slint::quit_event_loop().unwrap();
+        });
+        slint::run_event_loop().unwrap();
+        let (watcher, from) = watcher.borrow_mut().take().unwrap();
+        let took = from.elapsed().as_secs_f64();
+        let (looks, torn, pictures) = watcher.join().unwrap();
+        let size = g.window().size();
+        println!("{}x{}: looked {looks} times, TORN {torn}, saw {:.1} pictures/s", size.width, size.height, pictures as f64 / took);
+    }
 }
 
 #[cfg(windows)]
