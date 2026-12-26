@@ -326,9 +326,19 @@ impl GpuOut {
                 return;
             }
             went.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+            let tidy = h264::tidy(data);
+            // TEMPORARY, for measuring
+            if let Ok(to) = std::env::var("HEARTH_SHARE_DUMP") {
+                use std::io::Write;
+                for (to, what) in [(to.clone() + ".raw.h264", data), (to.clone() + ".h264", &tidy[..]), (to + ".txt", format!("{time} {} {} {key} {mine}\n", data.len(), tidy.len()).as_bytes())] {
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
+                        let _ = f.write_all(what);
+                    }
+                }
+            }
             source.capture_encoded_frame(&EncodedVideoFrame {
                 codec: EncodedVideoCodec::H264,
-                payload: &h264::tidy(data),
+                payload: &tidy,
                 timestamp_us: time,
                 frame_type: if key { EncodedFrameType::Key } else { EncodedFrameType::Delta },
                 resolution: resolution.clone(),
