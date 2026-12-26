@@ -266,6 +266,54 @@ class FailuresHandOver final : public webrtc::VideoEncoder {
   bool failed_ = false;
 };
 
+// The processor's encoder behind a chip. By itself it describes which pictures need which, and the chip doesn't: when that
+// changes within a video, the others can read nothing but its key pictures any more. So it keeps that to itself.
+class PlainPictures final : public webrtc::VideoEncoder, private webrtc::EncodedImageCallback {
+ public:
+  explicit PlainPictures(std::unique_ptr<webrtc::VideoEncoder> encoder) : encoder_(std::move(encoder)) {}
+  ~PlainPictures() override { encoder_->Release(); }
+
+  void SetFecControllerOverride(webrtc::FecControllerOverride* fec) override { encoder_->SetFecControllerOverride(fec); }
+  int InitEncode(const webrtc::VideoCodec* codec, const Settings& settings) override {
+    want_key_ = true;
+    return encoder_->InitEncode(codec, settings);
+  }
+  int32_t RegisterEncodeCompleteCallback(webrtc::EncodedImageCallback* callback) override {
+    callback_ = callback;
+    return encoder_->RegisterEncodeCompleteCallback(callback ? this : nullptr);
+  }
+  int32_t Release() override { return encoder_->Release(); }
+  int32_t Encode(const webrtc::VideoFrame& frame, const std::vector<webrtc::VideoFrameType>* types) override {
+    // the first one here continues nothing
+    const std::vector<webrtc::VideoFrameType> key(types ? types->size() : 1, webrtc::VideoFrameType::kVideoFrameKey);
+    return encoder_->Encode(frame, want_key_ ? &key : types);
+  }
+  void SetRates(const RateControlParameters& parameters) override { encoder_->SetRates(parameters); }
+  void OnPacketLossRateUpdate(float loss) override { encoder_->OnPacketLossRateUpdate(loss); }
+  void OnRttUpdate(int64_t rtt_ms) override { encoder_->OnRttUpdate(rtt_ms); }
+  void OnLossNotification(const LossNotification& loss) override { encoder_->OnLossNotification(loss); }
+  EncoderInfo GetEncoderInfo() const override { return encoder_->GetEncoderInfo(); }
+
+ private:
+  Result OnEncodedImage(const webrtc::EncodedImage& image, const webrtc::CodecSpecificInfo* info) override {
+    want_key_ = false;
+    webrtc::EncodedImage plain = image;
+    plain.SetTemporalIndex(std::nullopt);
+    webrtc::CodecSpecificInfo plain_info = *info;
+    plain_info.generic_frame_info.reset();
+    plain_info.template_structure.reset();
+    plain_info.scalability_mode.reset();
+    plain_info.codecSpecific.H264.temporal_idx = webrtc::kNoTemporalIdx;
+    plain_info.codecSpecific.H264.base_layer_sync = false;
+    return callback_->OnEncodedImage(plain, &plain_info);
+  }
+  void OnFrameDropped(uint32_t rtp_time, int spatial_id, bool end) override { callback_->OnFrameDropped(rtp_time, spatial_id, end); }
+
+  std::unique_ptr<webrtc::VideoEncoder> encoder_;
+  webrtc::EncodedImageCallback* callback_ = nullptr;
+  bool want_key_ = true;
+};
+
 }  // namespace
 
 bool HasChip() {
@@ -282,7 +330,7 @@ std::unique_ptr<webrtc::VideoEncoder> WithSoftwareBehind(const webrtc::Environme
   if (!software) {
     return chip;
   }
-  return webrtc::CreateVideoEncoderSoftwareFallbackWrapper(env, std::move(software),
+  return webrtc::CreateVideoEncoderSoftwareFallbackWrapper(env, std::make_unique<PlainPictures>(std::move(software)),
                                                            std::make_unique<FailuresHandOver>(std::move(chip)), false);
 }
 
