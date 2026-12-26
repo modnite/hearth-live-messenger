@@ -15,7 +15,7 @@ parking_lot = { workspace = true }
 log = { workspace = true }
 futures = { workspace = true }
 cpal = "0.15"
-openh264 = { version = "0.6", default-features = false, features = ["libloading"], optional = true }
+openh264 = { version = "0.9", default-features = false, features = ["libloading"], optional = true }
 zune-jpeg = "0.5.17"  # from here on it can leave a picture in its own colours
 
 # Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.

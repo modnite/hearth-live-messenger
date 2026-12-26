@@ -472,7 +472,7 @@ impl Drop for Encoder {
                 let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
             }
             if !gone(500) {
-                log::info!("screen share: the encoder doesn't run dry");
+                log::info!("graphics chip: the encoder doesn't run dry");
             }
             {
                 let _mine = self.turn.lock();

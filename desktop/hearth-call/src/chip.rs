@@ -369,12 +369,13 @@ mod win {
     }
 }
 
-/// OpenH264 in place of a chip, for testing where there is none: HEARTH_TEST_CHIP=<libopenh264.so>. With
+/// OpenH264 in place of a chip, for testing where there is none: HEARTH_TEST_CHIP=<Cisco's libopenh264.so, 2.6.0 like the one
+/// in WebRTC; with another one the two get mixed up>. With
 /// HEARTH_TEST_CHIP_FAILS=<n> each size breaks after n pictures.
 #[cfg(feature = "test-camera")]
 mod test {
     use super::*;
-    use openh264::encoder::{Encoder, EncoderConfig, FrameType};
+    use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType};
     use openh264::formats::YUVSlices;
     use openh264::OpenH264API;
 
@@ -391,9 +392,9 @@ mod test {
 
     pub fn open(size: (u32, u32), fps: u32, bitrate: u32, out: Out) -> Result<Box<dyn Encode>, String> {
         std::thread::sleep(Duration::from_millis(300));
-        // SAFETY: the library Debian and Ubuntu ship, of the version the crate is made for.
+        // SAFETY: the library is of the version the crate is made for.
         let api = unsafe { OpenH264API::from_blob_path_unchecked(std::env::var_os("HEARTH_TEST_CHIP").unwrap()) }.map_err(|e| e.to_string())?;
-        let how = EncoderConfig::new().set_bitrate_bps(bitrate).max_frame_rate(fps as f32);
+        let how = EncoderConfig::new().bitrate(BitRate::from_bps(bitrate)).max_frame_rate(FrameRate::from_hz(fps as f32));
         let encoder = Encoder::with_api_config(api, how).map_err(|e| e.to_string())?;
         log::info!("camera: the test chip compresses {}x{}", size.0, size.1);
         let left = std::env::var("HEARTH_TEST_CHIP_FAILS").ok().and_then(|n| n.parse().ok());
