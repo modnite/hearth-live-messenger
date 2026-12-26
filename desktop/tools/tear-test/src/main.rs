@@ -1,0 +1,235 @@
+//! Counts torn pictures on Windows: a window is filled with one grey per picture, and the desktop as Windows puts it together is
+//! recorded. A recorded picture with more than one grey in the window is torn.
+//!
+//!     cargo run --release -- [seconds per way]
+//!
+//! Ways: `rects` (three BitBlts at any moment, as softbuffer does), `one` (one BitBlt at any moment), `wait` (DwmFlush, then one
+//! BitBlt), `waitrects` (DwmFlush, then three), `dxgi` (a flip-model swap chain).
+#[cfg(windows)]
+fn main() -> windows::core::Result<()> {
+    win::run()
+}
+#[cfg(not(windows))]
+fn main() {
+    println!("Windows only");
+}
+
+#[cfg(windows)]
+mod win {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::*;
+    use windows::Win32::Graphics::Direct3D::*;
+    use windows::Win32::Graphics::Direct3D11::*;
+    use windows::Win32::Graphics::Dwm::*;
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    use windows::Win32::Graphics::Dxgi::*;
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::*;
+
+    const X: i32 = 40;
+    const Y: i32 = 40;
+    static DONE: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+
+    fn grey(n: u32) -> u32 {
+        20 + n % 200
+    }
+
+    struct Seen {
+        pictures: u32,
+        torn: u32,
+        again: u32,
+        skipped: u32,
+    }
+
+    /// Records the desktop until DONE and looks at one column of the window.
+    fn watch(w: i32, h: i32) -> Result<Seen> {
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let mut found = None;
+            for a in 0.. {
+                let Ok(adapter) = factory.EnumAdapters1(a) else { break };
+                for o in 0.. {
+                    let Ok(out) = adapter.EnumOutputs(o) else { break };
+                    let r = out.GetDesc()?.DesktopCoordinates;
+                    if r.left == 0 && r.top == 0 {
+                        found = Some((adapter.clone(), out));
+                    }
+                }
+            }
+            let (adapter, out) = found.expect("no main screen");
+            let mut dev = None;
+            let mut ctx = None;
+            D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx))?;
+            let (dev, ctx) = (dev.unwrap(), ctx.unwrap());
+            let dup = out.cast::<IDXGIOutput1>()?.DuplicateOutput(&dev)?;
+            let mut copy: Option<ID3D11Texture2D> = None;
+            let mut seen = Seen { pictures: 0, torn: 0, again: 0, skipped: 0 };
+            let mut last = None;
+            while !DONE.load(Relaxed) {
+                let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+                let mut res = None;
+                if dup.AcquireNextFrame(200, &mut info, &mut res).is_err() {
+                    continue;
+                }
+                if info.LastPresentTime != 0 {
+                    let tex: ID3D11Texture2D = res.unwrap().cast()?;
+                    if copy.is_none() {
+                        let mut d = D3D11_TEXTURE2D_DESC::default();
+                        tex.GetDesc(&mut d);
+                        d.Usage = D3D11_USAGE_STAGING;
+                        d.BindFlags = 0;
+                        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                        d.MiscFlags = 0;
+                        dev.CreateTexture2D(&d, None, Some(&mut copy))?;
+                    }
+                    let copy = copy.as_ref().unwrap();
+                    let part = D3D11_BOX { left: (X + w / 2) as u32, right: (X + w / 2 + 1) as u32, top: (Y + 2) as u32, bottom: (Y + h - 2) as u32, front: 0, back: 1 };
+                    ctx.CopySubresourceRegion(copy, 0, 0, 0, 0, &tex, 0, Some(&part));
+                    let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                    ctx.Map(copy, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+                    let at = |y: i32| *(map.pData as *const u8).add(y as usize * map.RowPitch as usize);
+                    let first = at(0);
+                    let torn = (0..h - 4).any(|y| at(y) != first);
+                    ctx.Unmap(copy, 0);
+                    seen.pictures += 1;
+                    if torn {
+                        seen.torn += 1;
+                        last = None;
+                    } else {
+                        if let Some(l) = last {
+                            match (first as i32 - l as i32).rem_euclid(200) {
+                                0 => seen.again += 1,
+                                1 => {}
+                                n => seen.skipped += n as u32 - 1,
+                            }
+                        }
+                        last = Some(first);
+                    }
+                }
+                dup.ReleaseFrame()?;
+            }
+            Ok(seen)
+        }
+    }
+
+    fn processor() -> Duration {
+        let mut t = [FILETIME::default(); 4];
+        let [a, b, c, d] = &mut t;
+        unsafe { GetProcessTimes(GetCurrentProcess(), a, b, c, d).unwrap() };
+        let n = |f: &FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+        Duration::from_nanos((n(&t[2]) + n(&t[3])) * 100)
+    }
+
+    pub fn run() -> Result<()> {
+        let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(10);
+        for way in ["rects", "one", "wait", "waitrects", "dxgi"] {
+            if let Err(e) = one_way(way, secs) {
+                println!("{way}: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    fn one_way(way: &str, secs: u64) -> Result<()> {
+        unsafe {
+            let inst: HINSTANCE = GetModuleHandleW(None)?.into();
+            let class = w!("HearthTearTest");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: class, ..Default::default() });
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN) - 2 * X, GetSystemMetrics(SM_CYSCREEN) - 2 * Y);
+            let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, class, w!("tear test"), WS_POPUP | WS_VISIBLE, X, Y, w, h, None, None, Some(inst), None)?;
+            let dc = GetDC(Some(hwnd));
+            let mem = CreateCompatibleDC(Some(dc));
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bmp = CreateDIBSection(Some(mem), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            SelectObject(mem, bmp.into());
+            let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+
+            let mut chain = None;
+            if way == "dxgi" {
+                let mut dev = None;
+                let mut ctx = None;
+                D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx))?;
+                let dev = dev.unwrap();
+                let factory: IDXGIFactory2 = CreateDXGIFactory1()?;
+                let d = DXGI_SWAP_CHAIN_DESC1 {
+                    Width: w as u32,
+                    Height: h as u32,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 2,
+                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                    ..Default::default()
+                };
+                chain = Some((factory.CreateSwapChainForHwnd(&dev, hwnd, &d, None, None)?, ctx.unwrap()));
+            }
+
+            DONE.store(false, Relaxed);
+            let watcher = std::thread::spawn(move || watch(w, h));
+            let start = Instant::now();
+            let used = processor();
+            let mut n = 0u32;
+            let mut waited = Duration::ZERO;
+            let mut drawn = Duration::ZERO;
+            let mut next = start;
+            while start.elapsed() < Duration::from_secs(secs) {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                pixels.fill(0xff000000 | grey(n) * 0x010101);
+                // Slint's timer: a picture every 16 ms at the most
+                next = (next + Duration::from_millis(16)).max(Instant::now());
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                let t = Instant::now();
+                if way.starts_with("wait") {
+                    DwmFlush()?;
+                    waited += t.elapsed();
+                }
+                let t = Instant::now();
+                if let Some((chain, ctx)) = &chain {
+                    let back: ID3D11Texture2D = chain.GetBuffer(0)?;
+                    ctx.UpdateSubresource(&back, 0, None, bits, w as u32 * 4, 0);
+                    chain.Present(1, DXGI_PRESENT(0)).ok()?;
+                } else {
+                    let cuts: &[i32] = if way.ends_with("rects") { &[0, 90, h - 70, h] } else { &[0, h] };
+                    for c in cuts.windows(2) {
+                        let _ = BitBlt(dc, 0, c[0], w, c[1] - c[0], Some(mem), 0, c[0], SRCCOPY);
+                    }
+                    let _ = GdiFlush();
+                }
+                drawn += t.elapsed();
+                n += 1;
+            }
+            let took = start.elapsed();
+            let used = processor() - used;
+            DONE.store(true, Relaxed);
+            let seen = watcher.join().unwrap();
+            drop(chain);
+            let _ = DeleteDC(mem);
+            let _ = DeleteObject(bmp.into());
+            ReleaseDC(Some(hwnd), dc);
+            DestroyWindow(hwnd)?;
+            let s = seen?;
+            println!(
+                "{way:9} {w}x{h}: drew {:.1}/s, recorded {}, TORN {}, shown twice {}, skipped {}, waited {:.2} ms, copy {:.2} ms, processor {:.0} %",
+                n as f64 / took.as_secs_f64(), s.pictures, s.torn, s.again, s.skipped,
+                waited.as_secs_f64() * 1000. / n as f64, drawn.as_secs_f64() * 1000. / n as f64,
+                used.as_secs_f64() * 100. / took.as_secs_f64(),
+            );
+        }
+        Ok(())
+    }
+}
