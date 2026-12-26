@@ -72,7 +72,9 @@ fun previewOf(
     inCall: Boolean,
     mimeOf: (Attachment) -> String = { it.mime },
     textOf: (String) -> String? = { it },
+    sending: Pair<String, String>? = null,
 ): Pair<String, PreviewKind> {
+    if (sending != null) return ((if (room.isDm) "" else sending.first + " is ") + org.hearth.messenger.data.doing(sending.second) + "…") to PreviewKind.Typing
     if (typingNames.isNotEmpty()) return (if (room.isDm) "typing…" else typingNames.first() + " is typing…") to PreviewKind.Typing
     if (inCall) return "In a call" to PreviewKind.InCall
     val last: Message = room.lastMessage ?: return "No messages yet" to PreviewKind.Text
@@ -109,11 +111,12 @@ fun chatItem(
     server: String,
     mimeOf: (Attachment) -> String = { it.mime },
     textOf: (String) -> String? = { it },
+    sending: Map<String, String> = emptyMap(),
 ): ChatItem {
-    val typingNames = typing.filter { it != meId }.map { id ->
-        (users[id] ?: room.members.firstOrNull { it.id == id })?.displayName?.substringBefore(' ')?.ifBlank { null } ?: "Someone"
-    }
-    val (preview, kind) = previewOf(room, meId, typingNames, inCall, mimeOf, textOf)
+    fun first(id: String) = (users[id] ?: room.members.firstOrNull { it.id == id })?.displayName?.substringBefore(' ')?.ifBlank { null } ?: "Someone"
+    val typingNames = typing.filter { it != meId }.map(::first)
+    val sender = sending.entries.firstOrNull()?.let { first(it.key) to it.value }
+    val (preview, kind) = previewOf(room, meId, typingNames, inCall, mimeOf, textOf, sender)
     val other = room.other(meId)?.let { users[it.id] ?: it }
     return ChatItem(
         id = room.id,

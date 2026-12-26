@@ -89,6 +89,7 @@ fun HearthHome(nav: NavHostController) {
     val contacts by app.repo.contacts.collectAsState()
     val blockedUsers by app.repo.blocked.collectAsState()
     val typing by app.repo.typing.collectAsState()
+    val sending by app.repo.sending.collectAsState()
     val calls by app.repo.calls.collectAsState()
     val selected by app.selectedRoom.collectAsState()
     val meId = me?.id ?: ""
@@ -136,15 +137,19 @@ fun HearthHome(nav: NavHostController) {
             r, meId, users, typing[r.id].orEmpty(), calls.containsKey(r.id), server,
             mimeOf = { a -> if (a.encrypted != 0) app.e2ee.mimeOf(a.envelope) ?: a.mime else a.mime },
             textOf = { app.repo.textOf(r.id, it) },
+            sending = sending[r.id].orEmpty(),
         )
     }
     val dmTyping = remember(rooms, typing, meId) {
         rooms.filter { it.isDm }.mapNotNull { r -> r.other(meId)?.id?.takeIf { typing[r.id]?.contains(it) == true } }.toSet()
     }
+    val dmSending = remember(rooms, sending, meId) {
+        rooms.filter { it.isDm }.mapNotNull { r -> r.other(meId)?.id?.let { id -> sending[r.id]?.get(id)?.let { id to it } } }.toMap()
+    }
     val buddies = contacts.contacts.mapNotNull { users[it] }
         .filter { query.isBlank() || it.displayName.contains(query, true) || it.username.contains(query, true) }
         .sortedBy { it.displayName.ifBlank { it.username }.lowercase() }
-        .map { buddyOf(it, it.id in dmTyping) }
+        .map { buddyOf(it, it.id in dmTyping).copy(sending = dmSending[it.id]) }
 
     fun openRoom(id: String, @Suppress("UNUSED_PARAMETER") wide: Boolean) { nav.openChat(id) }
     fun openDm(userId: String, wide: Boolean) = scope.launch { runCatching { app.repo.openDm(userId) }.onSuccess { openRoom(it.id, wide) } }

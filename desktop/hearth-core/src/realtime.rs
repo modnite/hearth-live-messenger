@@ -50,6 +50,7 @@ pub enum FrameKind {
     PinHistory,
     Read,
     Typing,
+    Sending,
     Nudge,
     NudgeSurprise,
     RoomUpdated,
@@ -78,6 +79,7 @@ impl FrameKind {
             "pinHistory" => FrameKind::PinHistory,
             "read" => FrameKind::Read,
             "typing" => FrameKind::Typing,
+            "sending" => FrameKind::Sending,
             "nudge" => FrameKind::Nudge,
             "nudge.surprise" => FrameKind::NudgeSurprise,
             "room.updated" => FrameKind::RoomUpdated,
@@ -275,6 +277,8 @@ pub enum RealtimeEvent {
     Read { room_id: Option<String>, user_id: Option<String>, at: Option<i64> },
     /// `typing` is `None` when the frame left the flag out (it must not read as true).
     Typing { room_id: Option<String>, user_id: Option<String>, typing: Option<bool> },
+    /// Someone is sending (or recording) something; `what` is `None` when it is over.
+    Sending { room_id: Option<String>, user_id: Option<String>, what: Option<String> },
     /// `count`: how many nudges the frame stands for (a fast sender's come together).
     Nudge { room_id: Option<String>, user_id: Option<String>, count: u32 },
     /// Words to show large to the person who just sent a long run of nudges.
@@ -309,6 +313,7 @@ impl RealtimeEvent {
             FrameKind::Pins => RealtimeEvent::Pins { room_id: f.room_id(), pinned: f.pinned().unwrap_or_default() },
             FrameKind::PinHistory => RealtimeEvent::PinHistory { room_id: f.room_id(), closed: f.value("closed").unwrap_or_default() },
             FrameKind::Read => RealtimeEvent::Read { room_id: f.room_id(), user_id: f.user_id(), at: f.at() },
+            FrameKind::Sending => RealtimeEvent::Sending { room_id: f.room_id(), user_id: f.user_id(), what: f.str("what") },
             FrameKind::Typing => RealtimeEvent::Typing { room_id: f.room_id(), user_id: f.user_id(), typing: f.typing() },
             FrameKind::Nudge => RealtimeEvent::Nudge { room_id: f.room_id(), user_id: f.user_id(), count: f.long("count").unwrap_or(1).clamp(1, 1_000_000) as u32 },
             FrameKind::NudgeSurprise => RealtimeEvent::NudgeSurprise { text: f.text() },
@@ -539,6 +544,11 @@ impl Realtime {
 
     pub async fn subscribe_room(&self, room_id: &str) -> Result<()> {
         self.send(&json!({ "t": "subscribe", "roomId": room_id })).await
+    }
+
+    /// What I am sending in a chat, `None` when it is over.
+    pub async fn set_sending(&self, room_id: &str, what: Option<&str>) -> Result<()> {
+        self.send(&json!({ "t": "sending", "roomId": room_id, "what": what })).await
     }
 
     pub async fn set_typing(&self, room_id: &str, typing: bool) -> Result<()> {
@@ -862,6 +872,7 @@ mod tests {
             ("pins", FrameKind::Pins),
             ("pinHistory", FrameKind::PinHistory),
             ("read", FrameKind::Read),
+            ("sending", FrameKind::Sending),
             ("typing", FrameKind::Typing),
             ("nudge", FrameKind::Nudge),
             ("nudge.surprise", FrameKind::NudgeSurprise),

@@ -98,6 +98,10 @@ class Realtime(
         socket?.send(frame.toString())
     }
 
+    /** What I am sending in a chat; null when it is over. */
+    fun sending(roomId: String, what: String?) =
+        send(buildJsonObject { put("t", "sending"); put("roomId", roomId); put("what", what) })
+
     fun typing(roomId: String, typing: Boolean) =
         send(buildJsonObject { put("t", "typing"); put("roomId", roomId); put("typing", typing) })
 

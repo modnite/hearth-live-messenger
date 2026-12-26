@@ -139,7 +139,7 @@ class ServerStickers(private val app: HearthApp) {
         _state.update { s -> s?.copy(recents = (listOf(sticker) + s.recents.filterNot { it.id == sticker.id }).take(32)) }
         val repo = app.repo
         if (repo.room(roomId)?.encrypted == true) {
-            repo.sendBytes(roomId, repo.api.stickerBytes(sticker), sticker.fileName, "image/webp")
+            repo.uploadBytes(roomId, repo.api.stickerBytes(sticker), sticker.fileName, "image/webp")
             runCatching { repo.api.stickerUsed(sticker.id) }
         } else {
             repo.applySent(repo.api.sendSticker(roomId, sticker.id, replyTo))

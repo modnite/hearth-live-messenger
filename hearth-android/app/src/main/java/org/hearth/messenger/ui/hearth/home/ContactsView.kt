@@ -33,7 +33,7 @@ import org.hearth.messenger.ui.hearth.PresenceSquare
 import org.hearth.messenger.ui.hearth.SectionTitle
 
 @Immutable
-data class Buddy(val id: String, val name: String, val presence: Presence, val note: String = "", val typing: Boolean = false)
+data class Buddy(val id: String, val name: String, val presence: Presence, val note: String = "", val typing: Boolean = false, val sending: String? = null)
 
 @Immutable
 data class Request(val id: String, val name: String, val incoming: Boolean)
@@ -58,9 +58,9 @@ fun ContactsList(
             if (!folded) items(people, key = { "b-" + it.id }) { b ->
                 BuddyRow(selected = b.id == selected, onClick = { onOpen(b) }, onLongClick = { onMenu(b) }) {
                     PresenceSquare(b.presence)
-                    Text(b.name, style = H.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (b.typing) Modifier.weight(1f) else Modifier.weight(1f, fill = false))
-                    if (b.typing) {
-                        Text("writing…", style = H.body.copy(fontSize = 12.sp, color = H.Typing))
+                    Text(b.name, style = H.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (b.typing || b.sending != null) Modifier.weight(1f) else Modifier.weight(1f, fill = false))
+                    if (b.typing || b.sending != null) {
+                        Text(b.sending?.let { org.hearth.messenger.data.doing(it) + "…" } ?: "writing…", maxLines = 1, style = H.body.copy(fontSize = 12.sp, color = H.Typing))
                     } else if (b.note.isNotEmpty()) {
                         Text(b.note, style = H.body.copy(fontSize = 12.sp, color = H.TextFaint), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
