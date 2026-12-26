@@ -42,6 +42,7 @@ mod pulse;
 mod screen;
 mod sharelog;
 mod sharefit;
+mod truerate;
 mod uplink;
 #[cfg(windows)]
 mod win;

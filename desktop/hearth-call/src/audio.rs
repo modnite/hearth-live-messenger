@@ -17,6 +17,7 @@
 //!   suppression, automatic gain, high-pass) and pushed into the published track in 10 ms frames.
 //!   Both sides carry the moment they are played or recorded (`echo`), so late threads don't let echo through.
 //! - Picking another microphone or speaker reopens only that device, at once, also mid-call.
+//! - A device that runs at another rate than it says is noticed and converted right (`truerate`).
 //! - A device that is unplugged mid-call is replaced by the system's default, and used again once it is back.
 //! - Earbuds or a headset connected mid-call take over (`route` decides).
 //!
@@ -45,6 +46,7 @@ use crate::model::{Devices, MediaDevice};
 #[cfg(target_os = "linux")]
 use crate::pulse::{self, Pulse};
 use crate::route::{Device, Router};
+use crate::truerate::TrueRate;
 
 /// The rate Hearth works at internally (WebRTC/Opus native).
 pub const RATE: u32 = 48_000;
@@ -162,12 +164,26 @@ impl Resampler {
         Resampler { step: from as f64 / to as f64, pos: 0.0, hist: [0.0; 4], input: VecDeque::new() }
     }
 
+    /// The rates turned out to be others; what is waiting stays.
+    fn change(&mut self, from: u32, to: u32) {
+        self.step = from as f64 / to as f64;
+    }
+
     pub fn passthrough(&self) -> bool {
         self.step == 1.0
     }
 
     pub fn push(&mut self, samples: &[f32]) {
         self.input.extend(samples.iter().copied());
+    }
+
+    /// Everything that can be made once `samples` are added.
+    fn convert(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.push(samples);
+        let mut out = vec![0.0; (self.input.len() as f64 / self.step).ceil() as usize + 2];
+        let made = self.pull(&mut out);
+        out.truncate(made);
+        out
     }
 
     /// Input samples still needed before `n` more output samples can be made.
@@ -941,15 +957,32 @@ fn server_play(server: &Arc<Pulse>, id: Option<&str>, title: &str, role: &str, l
     }
     // shared, because a picked device that will not open is followed by a try on the default one
     let fill = Arc::new(Mutex::new(fill));
+    let real = Arc::new(Mutex::new(TrueRate::new(RATE)));
     let open = |device: Option<&str>| {
-        let fill = fill.clone();
-        server.play(device, title, role, latency_ms, move |out| (*fill.lock())(out))
+        let (fill, real) = (fill.clone(), real.clone());
+        let (mut rs, mut mixed) = (Resampler::new(RATE, RATE), Vec::new());
+        server.play(device, title, role, latency_ms, move |out| {
+            rs.change(RATE, real.lock().count(out.len(), Instant::now()));
+            if rs.passthrough() {
+                return (*fill.lock())(out);
+            }
+            let need = rs.needed_for(out.len());
+            if need > 0 {
+                mixed.resize(need, 0.0);
+                (*fill.lock())(&mut mixed);
+                rs.push(&mixed);
+            }
+            let made = rs.pull(out);
+            out[made..].fill(0.0);
+        })
     };
     let picked = on_server(id, &devices, "speaker");
     let s = open(picked)
         .or_else(|e| if picked.is_some() { open(None) } else { Err(e) })
         .map_err(|e| format!("The speakers could not be opened ({e})."))?;
-    log::info!("{title} speakers: {:?} through the sound server", s.device());
+    let device = s.device();
+    log::info!("{title} speakers: {device:?} through the sound server");
+    real.lock().on(format!("speaker {device}"));
     Ok(s)
 }
 
@@ -962,15 +995,26 @@ fn server_record(server: &Arc<Pulse>, id: Option<&str>, title: &str, got: impl F
     }
     // "phone" lets the server switch a Bluetooth headset to the mode that has a microphone.
     let got = Arc::new(Mutex::new(got));
+    let real = Arc::new(Mutex::new(TrueRate::new(RATE)));
     let open = |device: Option<&str>| {
-        let got = got.clone();
-        server.record(device, title, "phone", move |d, waited| (*got.lock())(d, waited))
+        let (got, real) = (got.clone(), real.clone());
+        let mut rs = Resampler::new(RATE, RATE);
+        server.record(device, title, "phone", move |d, waited| {
+            rs.change(real.lock().count(d.len(), Instant::now()), RATE);
+            if rs.passthrough() {
+                return (*got.lock())(d, waited);
+            }
+            let sound = rs.convert(d);
+            (*got.lock())(&sound, (waited as f64 / rs.step) as usize)
+        })
     };
     let picked = on_server(id, &devices, "microphone");
     let s = open(picked)
         .or_else(|e| if picked.is_some() { open(None) } else { Err(e) })
         .map_err(|e| format!("The microphone could not be opened ({e})."))?;
-    log::info!("{title} microphone: {:?} through the sound server", s.device());
+    let device = s.device();
+    log::info!("{title} microphone: {device:?} through the sound server");
+    real.lock().on(format!("microphone {device}"));
     Ok(s)
 }
 
@@ -1018,6 +1062,8 @@ where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
     let mut rs = Resampler::new(RATE, rate);
+    let mut real = TrueRate::new(rate);
+    real.on(format!("speaker {}", dev.name().unwrap_or_default()));
     let mut mixed: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
     let (mut queue, mut place) = (Queue::default(), Place::new(3, PERIOD));
@@ -1028,6 +1074,8 @@ where
         move |data: &mut [T], _| {
             beat.tick();
             let frames = data.len() / channels;
+            let rate = real.count(frames, Instant::now());
+            rs.change(RATE, rate);
             let need = rs.needed_for(frames);
             let left = queue.left(frames, rate);
             if need > 0 {
@@ -1079,6 +1127,8 @@ where
 {
     use cpal::Sample;
     let mut rs = Resampler::new(rate, RATE);
+    let mut real = TrueRate::new(rate);
+    real.on(format!("microphone {}", dev.name().unwrap_or_default()));
     let mut mono: Vec<f32> = Vec::new();
     let mut place = Place::new(3, PERIOD);
     let failed = beat.clone();
@@ -1086,6 +1136,8 @@ where
         sc,
         move |data: &[T], info| {
             beat.tick();
+            let rate = real.count(data.len() / channels, Instant::now());
+            rs.change(rate, RATE);
             let stamp = info.timestamp();
             let length = Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64));
             // some drivers don't say when they recorded it
@@ -1093,15 +1145,7 @@ where
             let recorded = echo::now() - (age.as_secs_f64() * RATE as f64) as i64;
             mono.clear();
             mono.extend(data.chunks(channels).map(|c| c.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32));
-            let block = if rs.passthrough() {
-                mono.clone()
-            } else {
-                rs.push(&mono);
-                let mut out = vec![0.0; (mono.len() as f64 / rs.step).ceil() as usize + 2];
-                let n = rs.pull(&mut out);
-                out.truncate(n);
-                out
-            };
+            let block = rs.convert(&mono);
             let _ = tx.try_send(Recorded::new(place.of(recorded, block.len()), block));
         },
         move |e| failed.failed("microphone", &e),
@@ -1373,6 +1417,88 @@ mod tests {
             }
             panic!("nothing is sent");
         });
+    }
+
+    /// A microphone and speakers that say one rate and run at another (or at the one they say), at the sound server.
+    /// The "device" is a pipe that this test fills and empties at the real rate.
+    #[test]
+    #[ignore = "needs a spare sound server"]
+    #[cfg(target_os = "linux")]
+    fn voices_keep_their_pitch() {
+        use std::io::{Read, Write};
+        let sh = |c: String| {
+            let out = std::process::Command::new("sh").args(["-c", &c]).output().unwrap();
+            assert!(out.status.success(), "{c}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let check = |(says, real): (u32, u32)| {
+            let (name, dir) = (format!("p{says}_{real}"), std::env::temp_dir());
+            let (mic, spk) = (dir.join(format!("{name}.mic")), dir.join(format!("{name}.spk")));
+            let form = format!("format=s16le rate={says} channels=1");
+            let source = sh(format!("pactl load-module module-pipe-source source_name=mic_{name} file={} {form}", mic.display()));
+            let sink = sh(format!("pactl load-module module-pipe-sink sink_name=spk_{name} file={} {form}", spk.display()));
+            let done = Arc::new(AtomicBool::new(false));
+            let heard = Arc::new(Mutex::new(Vec::<f32>::new()));
+            let piece = real as usize / 100;
+            let wait = move |start: Instant, i: u64| std::thread::sleep((start + Duration::from_millis(i * 10)).saturating_duration_since(Instant::now()));
+            let speaking = std::thread::spawn({
+                let (done, mut pipe) = (done.clone(), std::fs::OpenOptions::new().read(true).write(true).open(&mic).unwrap());
+                move || {
+                    let tone = sine(440.0, real, real as usize);
+                    let start = Instant::now();
+                    for i in 0.. {
+                        if done.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        wait(start, i);
+                        let at = i as usize % 100 * piece;
+                        let _ = pipe.write_all(&tone[at..at + piece].iter().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()).collect::<Vec<_>>());
+                    }
+                }
+            });
+            let listening = std::thread::spawn({
+                let (done, heard, mut pipe) = (done.clone(), heard.clone(), std::fs::OpenOptions::new().read(true).write(true).open(&spk).unwrap());
+                move || {
+                    let mut buf = vec![0u8; piece * 2];
+                    let start = Instant::now();
+                    for i in 0.. {
+                        if done.load(Ordering::Relaxed) || pipe.read_exact(&mut buf).is_err() {
+                            break;
+                        }
+                        heard.lock().extend(buf.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
+                        wait(start, i);
+                    }
+                }
+            });
+            let server = Pulse::connect(|| {}).expect("a sound server");
+            let said = Arc::new(Mutex::new(Vec::<f32>::new()));
+            let input = server_record(&server, Some(&format!("mic_{name}")), "Test", {
+                let said = said.clone();
+                move |d, _| said.lock().extend_from_slice(d)
+            });
+            let mut n = 0usize;
+            let out = server_play(&server, Some(&format!("spk_{name}")), "Test", "phone", 40, move |out| {
+                for o in out {
+                    *o = (2.0 * std::f64::consts::PI * 440.0 * n as f64 / RATE as f64).sin() as f32 * 0.5;
+                    n += 1;
+                }
+            });
+            assert!(input.is_ok() && out.is_ok());
+            // the pipe itself holds up to two seconds
+            std::thread::sleep(Duration::from_secs(8));
+            let last_second = |v: &[f32], rate: u32| freq(&v[v.len().saturating_sub(rate as usize)..], rate);
+            let (mic_hz, spk_hz) = (last_second(&said.lock(), RATE), last_second(&heard.lock(), real));
+            println!("says {says}, runs at {real}: microphone {mic_hz:.0} Hz, speakers {spk_hz:.0} Hz (440 is right)");
+            done.store(true, Ordering::Relaxed);
+            speaking.join().unwrap();
+            listening.join().unwrap();
+            drop((input, out));
+            sh(format!("pactl unload-module {source}; pactl unload-module {sink}"));
+            (mic_hz - 440.0).abs() < 9.0 && (spk_hz - 440.0).abs() < 9.0
+        };
+        let rates = [(48_000, 48_000), (44_100, 44_100), (48_000, 16_000), (44_100, 16_000), (48_000, 44_100), (44_100, 48_000), (48_000, 96_000)];
+        let right: Vec<bool> = std::thread::scope(|s| rates.map(|r| s.spawn(move || check(r))).map(|t| t.join().unwrap())).into();
+        assert!(right.iter().all(|r| *r), "wrong pitch: {rates:?} {right:?}");
     }
 
     /// The whole route against a real sound server (PulseAudio or PipeWire): names, picking,
