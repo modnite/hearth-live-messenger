@@ -1,13 +1,13 @@
 //! How big my shared screen goes out. On a line that can't take all of it, a screen that moves (a video, a game) would
 //! come out as a few pictures a second, and WebRTC's own way out of that leaves a page of text at 360 lines long after
 //! it stopped moving. So: a still screen always goes out whole, and one that moves gets smaller until the pictures get
-//! through. Only for "Everyday": "Sharp text" always stays whole, and "Gaming" leaves it to WebRTC to keep the pace.
+//! through. "Sharp text" always stays whole.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// Lines of the largest picture sent, and what a slow line gets while the picture moves.
-const LINES: [u32; 3] = [1080, 720, 540];
+/// Lines of a full picture, and what is left of it on a slow line while it moves. A smaller window shrinks alike.
+const LINES: [u32; 4] = [1080, 720, 540, 360];
 /// Fewer than this part of the pictures getting through is choppy.
 const ENOUGH: f64 = 0.7;
 const CHOPPY_LOOKS: u32 = 2;
@@ -33,10 +33,10 @@ impl Flow {
         self.taken.fetch_add(1, Ordering::Relaxed);
         self.moving.store(moving, Ordering::Relaxed);
     }
-    /// The largest picture to send now. A still one is always whole.
-    pub fn most(&self) -> (u32, u32) {
+    /// The part of its size a picture is sent at now. A still one is always whole.
+    pub fn part(&self) -> f64 {
         let lines = if self.moving.load(Ordering::Relaxed) { self.lines.load(Ordering::Relaxed) } else { LINES[0] };
-        (lines * 16 / 9, lines)
+        lines as f64 / LINES[0] as f64
     }
     pub fn whole(&self) {
         self.lines.store(LINES[0], Ordering::Relaxed);
