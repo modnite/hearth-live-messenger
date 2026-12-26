@@ -103,6 +103,10 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 const CAMERA_GONE: Duration = Duration::from_secs(2);
 /// A new camera was announced: its picture gets longer to arrive.
 const CAMERA_COMING: Duration = Duration::from_secs(5);
+/// A camera sent anew counts as arrived this long after its first picture went out: the others need a moment to get it.
+const CAMERA_ARRIVES: Duration = Duration::from_secs(3);
+/// With nobody looking, no picture ever goes out.
+const CAMERA_FLOWS: Duration = Duration::from_secs(6);
 /// One attempt to move the call to another network gets this long before the next.
 const MOVE_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
@@ -123,6 +127,10 @@ struct State {
     camera: Option<Camera>,
     cam_source: Option<NativeVideoSource>,
     cam_track: Option<LocalVideoTrack>,
+    /// The camera sent anew, until the others have a picture of it. Both run until then.
+    cam_next: Option<(NativeVideoSource, LocalVideoTrack)>,
+    /// The way it is sent no longer fits, so the next picture sends it anew.
+    cam_anew: bool,
     /// Width, height and pictures per second.
     cam_size: (u32, u32, u32),
     cam_publishing: bool,
@@ -133,6 +141,9 @@ struct State {
     showing: HashMap<String, String>,
     /// Cameras that just stopped, and since when: their last picture stays for a moment (see [`keeps_picture`]).
     held: HashMap<String, Instant>,
+    /// The others in the order they came, and since when they are gone (see [`keep_people`]).
+    people: Vec<(CallParticipant, Option<Instant>)>,
+    people_timer: bool,
     events_task: Option<JoinHandle<()>>,
     mic_device: Option<String>,
     keep_noise: bool,
@@ -558,6 +569,9 @@ impl CallEngine {
     fn fit_camera_to_line(&self, room: &Room, stats: &[RtcStats], uplink: &mut Uplink, cam_was_on: &mut bool, now: Instant) {
         let (size, sid) = {
             let s = self.inner.state.lock();
+            if s.cam_publishing {
+                return; // two may be sent now
+            }
             (s.cam_size, s.cam_track.as_ref().map(|t| t.sid().to_string()))
         };
         if sid.is_none() {
@@ -709,6 +723,13 @@ impl CallEngine {
                     }
                     s.room.clone()
                 };
+                // My own line is gone: nothing is known in that time, so it doesn't count.
+                if room.as_ref().is_some_and(|r| r.connection_state() != ConnectionState::Connected) {
+                    if let Some(since) = me.inner.state.lock().held.get_mut(&key) {
+                        *since = Instant::now();
+                    }
+                    continue;
+                }
                 let coming = room.is_some_and(|r| {
                     r.remote_participants().into_values().filter(|p| p.identity().to_string() == key).any(|p| {
                         p.track_publications().into_values().any(|x| x.kind() == TrackKind::Video && x.source() != TrackSource::Screenshare && !x.is_muted())
@@ -959,7 +980,7 @@ impl CallEngine {
             self.background_failed();
             return;
         }
-        let (source, publish) = {
+        let (sources, publish) = {
             let mut s = self.inner.state.lock();
             if !s.cam_on {
                 return;
@@ -968,19 +989,21 @@ impl CallEngine {
             let room_up = s.room.is_some();
             if s.cam_size != size {
                 s.cam_size = size;
-                s.cam_source = None;
+                s.cam_anew = true;
             }
-            let publish = room_up && s.cam_source.is_none() && !s.cam_publishing;
+            let publish = room_up && (s.cam_source.is_none() || s.cam_anew) && !s.cam_publishing;
             if publish {
                 s.cam_publishing = true;
             }
-            (s.cam_source.clone(), publish)
+            ([s.cam_source.clone(), s.cam_next.as_ref().map(|(source, _)| source.clone())], publish)
         };
-        if let Some(source) = source {
+        if sources.iter().any(Option::is_some) {
             // A real capture time: with 0 on every frame WebRTC saw no time pass between
             // pictures, which upset its frame-rate and bitrate control (slow, choppy video).
             let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: captured_us, frame_metadata: None, buffer: picture };
-            source.capture_frame(&frame);
+            for source in sources.iter().flatten() {
+                send_picture(source, &frame);
+            }
             picture = frame.buffer;
         }
         if !self.hidden() {
@@ -994,55 +1017,98 @@ impl CallEngine {
         }
     }
 
+    /// The next picture sends the camera, anew if it already goes out.
     fn ensure_camera_published(&self) {
-        let mut s = self.inner.state.lock();
-        // The next picture publishes it.
-        s.cam_source = None;
-        s.cam_size = (0, 0, 0);
-        s.cam_publishing = false;
+        self.inner.state.lock().cam_anew = true;
     }
 
+    /// A track keeps the sizes it was published with. So when the camera already goes out, another track with the same
+    /// pictures is published, and the old one goes only once the others can be expected to have the new one: they always
+    /// have a picture that runs.
     async fn publish_camera(&self) {
         let (room, size, single) = {
-            let s = self.inner.state.lock();
-            (s.room.clone(), s.cam_size, s.cam_single)
+            let mut s = self.inner.state.lock();
+            let Some(room) = s.room.clone() else {
+                s.cam_publishing = false;
+                return;
+            };
+            s.cam_anew = false;
+            (room, s.cam_size, s.cam_single)
         };
-        let Some(room) = room else {
-            self.inner.state.lock().cam_publishing = false;
-            return;
-        };
-        self.unpublish_camera(&room).await;
         let source = NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false);
         let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
         let options = camera_options(size.0, size.1, size.2, single);
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
-        let kept = {
+        let same_room = |s: &State| s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room));
+        let (kept, anew) = {
             let mut s = self.inner.state.lock();
-            s.cam_publishing = false;
-            let kept = result.is_ok() && s.cam_on;
-            if kept {
-                s.cam_source = Some(source);
-                s.cam_track = Some(track.clone());
+            if !same_room(&s) {
+                return; // that room is closed, and the next one starts afresh
             }
-            kept
+            let anew = s.cam_source.is_some();
+            let kept = result.is_ok() && s.cam_on;
+            if kept && anew {
+                s.cam_next = Some((source, track.clone()));
+            } else {
+                s.cam_publishing = false;
+                if kept {
+                    s.cam_source = Some(source);
+                    s.cam_track = Some(track.clone());
+                }
+            }
+            (kept, anew)
         };
         match result {
+            Ok(_) if kept && anew => self.change_over(&room, track).await,
             Ok(_) if kept => self.report_participants(),
             Ok(_) => {
                 // Turned off while it was being published: nothing may stay behind.
                 let _ = room.local_participant().unpublish_track(&track.sid()).await;
             }
+            Err(e) if anew => log::warn!("call: the camera could not be sent anew, it goes on as it was: {e}"),
             Err(e) => self.emit(CallEvent::Failed(format!("Your camera could not be sent ({e})."))),
         }
     }
 
+    /// Both cameras run; the old one goes when the new one has arrived.
+    async fn change_over(&self, room: &Arc<Room>, track: LocalVideoTrack) {
+        let began = Instant::now();
+        let mut flows: Option<Instant> = None;
+        let old = loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if flows.is_none() {
+                let stats = tokio::time::timeout(Duration::from_secs(1), track.get_stats()).await;
+                let sent = stats.is_ok_and(|r| r.is_ok_and(|all| all.iter().any(|s| matches!(s, RtcStats::OutboundRtp(o) if o.outbound.frames_sent > 0))));
+                flows = sent.then(Instant::now);
+            }
+            let mut s = self.inner.state.lock();
+            if !s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, room)) {
+                return;
+            }
+            let id = track.rtc_track().id();
+            if !s.cam_next.as_ref().is_some_and(|(_, t)| t.rtc_track().id() == id) {
+                s.cam_publishing = false;
+                return; // turned off meanwhile, which stopped both
+            }
+            if match flows { Some(t) => t.elapsed() >= CAMERA_ARRIVES, None => began.elapsed() >= CAMERA_FLOWS } {
+                s.cam_publishing = false;
+                let (source, track) = s.cam_next.take().unzip();
+                s.cam_source = source;
+                break std::mem::replace(&mut s.cam_track, track);
+            }
+        };
+        if let Some(old) = old {
+            let _ = room.local_participant().unpublish_track(&old.sid()).await;
+        }
+    }
+
     async fn unpublish_camera(&self, room: &Room) {
-        let track = {
+        let tracks = {
             let mut s = self.inner.state.lock();
             s.cam_source = None;
-            s.cam_track.take()
+            [s.cam_track.take(), s.cam_next.take().map(|(_, t)| t)]
         };
-        if let Some(t) = track {
+        for t in tracks.into_iter().flatten() {
             let _ = room.local_participant().unpublish_track(&t.sid()).await;
         }
     }
@@ -1136,14 +1202,16 @@ impl CallEngine {
                     id: format!("{SCREEN}{id}"),
                 });
             }
-            let mut remotes: Vec<_> = room.remote_participants().into_values().collect();
-            remotes.sort_by_key(|p| p.identity().to_string());
-            for p in remotes {
+            let mut here = Vec::new();
+            let mut sharers = HashSet::new();
+            for p in room.remote_participants().into_values() {
                 let id = p.identity().to_string();
                 let pubs: Vec<_> = p.track_publications().into_values().collect();
                 let showing = |x: &&RemoteTrackPublication| x.kind() == TrackKind::Video && !x.is_muted() && x.track().is_some();
-                let sharing = pubs.iter().any(|x| showing(&x) && x.source() == TrackSource::Screenshare);
-                list.push(CallParticipant {
+                if pubs.iter().any(|x| showing(&x) && x.source() == TrackSource::Screenshare) {
+                    sharers.insert(id.clone());
+                }
+                here.push(CallParticipant {
                     user_id: user_of(&id),
                     name: p.name(),
                     has_video: held.contains(&id) || pubs.iter().any(|x| showing(&x) && x.source() != TrackSource::Screenshare),
@@ -1152,26 +1220,42 @@ impl CallEngine {
                     muted_for_me: muted.contains(&id),
                     is_local: false,
                     is_screen: false,
-                    id: id.clone(),
+                    id,
                 });
+            }
+            let connected = room.connection_state() == ConnectionState::Connected;
+            for p in self.with_who_is_coming_back(here, connected) {
+                let share = sharers.contains(&p.id).then(|| CallParticipant {
+                    has_video: true,
+                    mic_on: true,
+                    speaking: false,
+                    muted_for_me: false,
+                    is_screen: true,
+                    id: format!("{SCREEN}{}", p.id),
+                    ..p.clone()
+                });
+                list.push(p);
                 // A shared screen is a tile of its own (it used to land on the sharer's camera tile,
                 // and the two pictures took turns there).
-                if sharing {
-                    list.push(CallParticipant {
-                        user_id: user_of(&id),
-                        name: p.name(),
-                        has_video: true,
-                        mic_on: true,
-                        speaking: false,
-                        muted_for_me: false,
-                        is_local: false,
-                        is_screen: true,
-                        id: format!("{SCREEN}{id}"),
-                    });
-                }
+                list.extend(share);
             }
         }
         self.emit(CallEvent::Participants(list));
+    }
+
+    /// Who is in the call now, and who just went (see [`keep_people`]).
+    fn with_who_is_coming_back(&self, here: Vec<CallParticipant>, connected: bool) -> Vec<CallParticipant> {
+        let mut s = self.inner.state.lock();
+        let again = keep_people(&mut s.people, here, connected, Instant::now());
+        if let Some(wait) = again.filter(|_| !std::mem::replace(&mut s.people_timer, true)) {
+            let me = self.clone();
+            self.inner.rt.spawn(async move {
+                tokio::time::sleep(wait + Duration::from_millis(20)).await;
+                me.inner.state.lock().people_timer = false;
+                me.report_participants();
+            });
+        }
+        s.people.iter().map(|(p, _)| p.clone()).collect()
     }
 
     /// Diagnostics: samples decoded from each remote voice (WebRTC inbound-rtp stats).
@@ -1217,6 +1301,7 @@ impl CallEngine {
             let mut s = self.inner.state.lock();
             s.cam_source = None;
             s.cam_track = None;
+            s.cam_next = None;
             s.cam_publishing = false;
             s.cam_size = (0, 0, 0);
             s.mic_track = None;
@@ -1226,6 +1311,7 @@ impl CallEngine {
             s.screen_source = None;
             s.showing.clear();
             s.held.clear();
+            s.people.clear();
             (s.room.take(), std::mem::take(&mut s.video_readers), s.events_task.take())
         };
         for (_, h) in readers {
@@ -1543,6 +1629,30 @@ fn encoded_screen(size: VideoResolution) -> NativeVideoSource {
     source
 }
 
+fn send_picture(source: &NativeVideoSource, frame: &VideoFrame<I420Buffer>) {
+    source.capture_frame(frame);
+}
+
+/// Someone whose line changes leaves the call for a moment and comes straight back: they keep their place for that long.
+/// Whether someone means to leave can't be told: an app that only moves to another network says the same.
+/// While my own line is gone (`connected` is false) nothing is known, so everyone stays. Returns when to look again.
+fn keep_people(seen: &mut Vec<(CallParticipant, Option<Instant>)>, here: Vec<CallParticipant>, connected: bool, now: Instant) -> Option<Duration> {
+    let mut again: Option<Duration> = None;
+    seen.retain_mut(|(p, gone)| {
+        if here.iter().any(|h| h.id == p.id) {
+            return false; // comes in below as they are now
+        }
+        p.speaking = false;
+        let since = if connected { *gone.get_or_insert(now) } else { *gone.insert(now) };
+        let left = CAMERA_GONE.saturating_sub(now.duration_since(since));
+        again = Some(again.map_or(left, |a| a.min(left)));
+        !left.is_zero()
+    });
+    seen.extend(here.into_iter().map(|p| (p, None)));
+    seen.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+    again.filter(|left| !left.is_zero())
+}
+
 /// Whether the last picture of a camera that stopped `gone` ago is still shown.
 fn keeps_picture(gone: Duration, coming: bool) -> bool {
     gone < if coming { CAMERA_COMING } else { CAMERA_GONE }
@@ -1777,7 +1887,26 @@ mod tests {
         b.leave().await;
     }
 
-    /// While a camera is sent anew the other side always has a picture of it, and it goes once the camera is off:
+    #[test]
+    fn who_comes_straight_back_keeps_their_place() {
+        let person = |id: &str| CallParticipant { user_id: id.into(), name: id.into(), has_video: true, mic_on: true, speaking: true, muted_for_me: false, is_local: false, is_screen: false, id: id.into() };
+        let names = |seen: &Vec<(CallParticipant, Option<Instant>)>| seen.iter().map(|(p, _)| p.id.clone()).collect::<String>();
+        let (start, mut seen) = (Instant::now(), Vec::new());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(keep_people(&mut seen, vec![person("b"), person("a")], true, at(0)), None);
+        assert_eq!(keep_people(&mut seen, vec![person("b")], true, at(100)), Some(CAMERA_GONE));
+        assert_eq!((names(&seen).as_str(), seen[0].0.speaking), ("ab", false));
+        // my own line goes, and comes back much later
+        keep_people(&mut seen, vec![], false, at(1_000));
+        keep_people(&mut seen, vec![], false, at(30_000));
+        assert_eq!(names(&seen), "ab");
+        keep_people(&mut seen, vec![person("a")], true, at(30_100));
+        assert_eq!(names(&seen), "ab");
+        assert_eq!(keep_people(&mut seen, vec![person("a")], true, at(32_100)), None);
+        assert_eq!(names(&seen), "a");
+    }
+
+    /// While a camera is sent anew the other side always has a picture that moves, and it goes once the camera is off:
     /// LK_URL, TOKEN_A (identity "a") and TOKEN_B in the environment, a `livekit-server --dev` running.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs a LiveKit server"]
@@ -1789,7 +1918,7 @@ mod tests {
         a.inner.state.lock().cam_on = true;
         let feeder = a.clone();
         std::thread::spawn(move || {
-            for n in 0..30 * 14u32 {
+            for n in 0..30 * 28u32 {
                 let rgba: Vec<u8> = (0..640u32 * 360).flat_map(|i| [(i + n * 7) as u8, (i / 640) as u8, n as u8, 255]).collect();
                 feeder.on_camera_picture(pixels::from_rgba(&rgba, 640, 360), model::now_us(), 30);
                 std::thread::sleep(Duration::from_millis(33));
@@ -1801,9 +1930,14 @@ mod tests {
         for _ in 0..2 {
             a.ensure_camera_published();
             let began = Instant::now();
-            while began.elapsed() < Duration::from_secs(4) {
+            let mut newest = (0, Instant::now());
+            while began.elapsed() < Duration::from_secs(6) {
                 let p = b.picture("a").unwrap_or_else(|| panic!("no picture {:?} after the camera was sent anew", began.elapsed()));
                 let light = p.rgba.iter().map(|x| *x as u64).sum::<u64>() / p.rgba.len() as u64;
+                if p.serial != newest.0 {
+                    newest = (p.serial, Instant::now());
+                }
+                assert!(newest.1.elapsed() < Duration::from_millis(400), "the picture stood still {:?} after the camera was sent anew", began.elapsed());
                 assert!(p.width > 100 && light > 90, "a black picture of {}x{} after {:?}", p.width, p.height, began.elapsed());
                 while let Ok(e) = events.try_recv() {
                     if let CallEvent::Participants(list) = e {
@@ -1814,6 +1948,22 @@ mod tests {
             }
         }
         assert!(b.picture("a").unwrap().serial > first, "the new camera is shown");
+        // Each of the two moves to another network: the last picture stays until the next one.
+        for who in [&a, &b] {
+            let room = who.inner.state.lock().room.clone().unwrap();
+            tokio::spawn(async move { room.simulate_scenario(livekit::SimulateScenario::FullReconnect).await });
+            let (began, before) = (Instant::now(), b.picture("a").unwrap().serial);
+            while began.elapsed() < Duration::from_secs(5) {
+                assert!(b.picture("a").is_some(), "no picture {:?} into the move", began.elapsed());
+                while let Ok(e) = events.try_recv() {
+                    if let CallEvent::Participants(list) = e {
+                        assert!(list.iter().any(|p| p.id == "a" && p.has_video), "gone or shown as off {:?} into the move: {list:?}", began.elapsed());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(b.picture("a").unwrap().serial > before + 30, "the picture runs again");
+        }
         a.set_camera(false).await;
         a.inner.state.lock().cam_on = false;
         tokio::time::sleep(Duration::from_millis(3_000)).await;
