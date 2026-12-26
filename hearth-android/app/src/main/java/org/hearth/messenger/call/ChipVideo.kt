@@ -94,6 +94,7 @@ class ChipVideo(chip: VideoEncoderFactory, private val tidy: Boolean = true) : V
     }
 
     companion object {
+        init { System.loadLibrary("lkjingle_peerconnection_so") } // made before LiveKit has loaded it, and the software encoders live in there
         /** The drawing context the camera's pictures and the encoders share. One for the app: LiveKit does not close one it was given. */
         val egl: EglBase by lazy { EglBase.create() }
 
