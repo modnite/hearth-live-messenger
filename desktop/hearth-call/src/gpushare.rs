@@ -544,6 +544,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_few_lost_pictures_are_not_an_unreadable_share() {
+        let t = Instant::now();
+        let at = |ms: &[u64]| ms.iter().map(|m| t + Duration::from_millis(*m)).collect::<VecDeque<_>>();
+        assert!(!unreadable(&at(&[])));
+        assert!(!unreadable(&at(&[0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950, 4000])));
+        assert!(unreadable(&at(&[0, 1100, 2100, 3100, 4100, 5100, 6100, 7100, 8100, 9100])));
+    }
+
+    #[test]
     fn a_slow_line_gets_a_smaller_moving_picture_but_a_whole_page() {
         let mut fit = Fit::new(ShareQuality::Everyday);
         let begun = Instant::now();
