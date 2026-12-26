@@ -18,8 +18,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 123
-        versionName = "1.25.1"
+        versionCode = 124
+        versionName = "1.25.2"
         // Where Hearth Live Messenger looks for newer versions of itself.
         buildConfigField("String", "UPDATE_REPO", "\"modnite/hearth-live-messenger\"")
     }

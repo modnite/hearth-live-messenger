@@ -2,7 +2,8 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.25.2 (26 Dec)
+- Fixed: someone on a slow connection got no picture of a shared screen. Now they get a smaller one.
 - Video calls and screen sharing in chats without encryption are lighter on phones whose chip can't make VP8, such as the Galaxy S23: the chip now makes the video instead of the processor.
 - In a call, the app asks for other people's cameras only as large as they are drawn.
 - Typing in a chat is smoother, and the call clock no longer redraws the whole call.
