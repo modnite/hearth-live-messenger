@@ -7,6 +7,8 @@ import android.view.Surface
 import androidx.test.platform.app.InstrumentationRegistry
 import io.livekit.android.LiveKit
 import io.livekit.android.RoomOptions
+import io.livekit.android.e2ee.BaseKeyProvider
+import io.livekit.android.e2ee.E2EEOptions
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.VideoTrackPublishOptions
 import io.livekit.android.room.track.LocalVideoTrack
@@ -23,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import livekit.org.webrtc.CapturerObserver
 import livekit.org.webrtc.SurfaceTextureHelper
 import livekit.org.webrtc.VideoCapturer
+import livekit.org.webrtc.VideoFrame
 import livekit.org.webrtc.VideoSink
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -124,6 +127,38 @@ class CameraCostTest {
         }
     }
 
+    /** In an encrypted call too, what this phone sends must arrive as a picture and not as grey or nothing. About 15 seconds; needs both tokens. */
+    @Test fun arrivesSealed() = runBlocking<Unit>(Dispatchers.Main) {
+        val args = InstrumentationRegistry.getArguments()
+        val url = args.getString("url")
+        val tokenB = args.getString("tokenB")
+        assumeTrue("no call server given", url != null && tokenB != null)
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        fun sealed() = RoomOptions(dynacast = true, e2eeOptions = E2EEOptions(keyProvider = BaseKeyProvider().also { it.setSharedKey("a key for this test only") }))
+        val sender = LiveKit.create(app, sealed())
+        val viewer = LiveKit.create(app, sealed())
+        try {
+            sender.connect(url!!, args.getString("tokenA")!!)
+            viewer.connect(url, tokenB!!)
+            val track = sender.localParticipant.createVideoTrack("camera", MovingPicture(), LocalVideoTrackOptions(captureParams = VideoCaptureParameter(1280, 720, 30)))
+            track.startCapture()
+            assertTrue(sender.localParticipant.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = CallCodec.name)))
+            var spread = 0
+            val got = watch(viewer) { f ->
+                val b = f.buffer.toI420() ?: return@watch
+                val row = List(b.width) { x -> b.dataY.get(b.height / 2 * b.strideY + x).toInt() and 255 }
+                spread = row.max() - row.min()
+                b.release()
+            }
+            delay(8_000)
+            Log.i(TAG, "sealed ${CallCodec.name}: ${got.first.get()} pictures in 8 s, last ${got.second()}, light to dark $spread; ${made(track)}")
+            assertTrue("pictures arrive", got.first.get() > 40)
+            assertTrue("with something on them", spread > 60)
+        } finally {
+            sender.disconnect(); viewer.disconnect(); sender.release(); viewer.release()
+        }
+    }
+
     private suspend fun encoded(track: LocalVideoTrack): Map<String, Long> = track.getRTCStats()?.statsMap?.values.orEmpty()
         .filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }.associate { "${it.members["rid"]}" to ((it.members["framesEncoded"] as? Number)?.toLong() ?: 0L) }
 
@@ -162,14 +197,14 @@ class CameraCostTest {
     private suspend fun made(track: LocalVideoTrack) = track.getRTCStats()?.statsMap?.values.orEmpty().filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }
         .joinToString { "${it.members["rid"]}:${it.members["frameWidth"]}x${it.members["frameHeight"]}@${it.members["framesPerSecond"]} by ${it.members["encoderImplementation"]}, held back by ${it.members["qualityLimitationReason"]}" }
 
-    private suspend fun watch(viewer: Room): Pair<AtomicInteger, () -> String> {
+    private suspend fun watch(viewer: Room, look: (VideoFrame) -> Unit = {}): Pair<AtomicInteger, () -> String> {
         val n = AtomicInteger()
         var size = ""
         repeat(100) {
             val pub = viewer.remoteParticipants.values.firstOrNull()?.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication
             val track = pub?.track as? RemoteVideoTrack
             if (track != null) {
-                track.addRenderer(VideoSink { f -> n.incrementAndGet(); size = "${f.rotatedWidth}x${f.rotatedHeight}" })
+                track.addRenderer(VideoSink { f -> n.incrementAndGet(); size = "${f.rotatedWidth}x${f.rotatedHeight}"; look(f) })
                 return n to { size }
             }
             delay(100)
