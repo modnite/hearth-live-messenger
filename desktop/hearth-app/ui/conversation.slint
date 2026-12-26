@@ -640,7 +640,7 @@ export component ConversationWindow inherits Window {
     background: H.surface;
     default-font-family: T.font;
     default-font-size: T.body;
-    icon: @image-url("icons/hearth.png");
+    icon: H.mode == 0 ? @image-url("icons/hearth.png") : @image-url("icons/hearth-dark.png");
 
     public function focus-composer() { composer.focus(); }
     public function scroll-to-end() { transcript.follow = true; transcript.viewport-y = min(0, transcript.visible-height - transcript.content-height); }

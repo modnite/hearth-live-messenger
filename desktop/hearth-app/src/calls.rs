@@ -73,6 +73,8 @@ impl CallCtl {
             win.set_less_noise(p.less_noise);
             engine.set_less_noise(p.less_noise);
             win.set_fit_video(p.call_fit);
+            win.set_can_stay_on_top(!crate::front::wayland());
+            win.set_on_top(p.call_on_top);
             win.set_backdrop(BACKGROUNDS.iter().position(|b| *b == p.call_background).unwrap_or(0) as i32);
             win.set_colours(colours());
             win.set_colour_index(p.call_colour.clamp(0, COLOURS.len() as i32 - 1));
@@ -129,6 +131,7 @@ impl CallCtl {
         crate::front::watch(ctl.win.window());
         ctl.win.show()?;
         crate::front::raise(&ctl.win);
+        crate::front::keep_call_on_top(&ctl.win);
         step("call window shown");
         Ok(ctl)
     }
@@ -230,6 +233,12 @@ impl CallCtl {
             c.win.set_fit_video(fit);
             let mut p = app.prefs.borrow_mut();
             p.call_fit = fit;
+            p.save();
+        });
+        on!(on_set_on_top, |c, app, on| {
+            let _ = &c;
+            let mut p = app.prefs.borrow_mut();
+            p.call_on_top = on;
             p.save();
         });
         on!(on_pick_background, |c, app, kind, colour| {

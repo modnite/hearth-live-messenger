@@ -232,7 +232,10 @@ pub fn demo_call(group: bool, people: usize, focus: bool) -> anyhow::Result<Call
     if let Some(a) = std::env::args().find(|a| a.starts_with("--settings")) {
         c.set_backdrop(a.strip_prefix("--settings=").and_then(|n| n.parse().ok()).unwrap_or(0));
         c.invoke_open_settings();
+        c.set_can_stay_on_top(!crate::front::wayland());
     }
+    c.set_on_top(std::env::args().any(|a| a == "--on-top"));
+    crate::front::keep_call_on_top(&c);
     c.set_state_line(if group { format!("{people} connected · 12:40") } else { "2 connected · 3:12".into() }.into());
     let t = |n: &str, local: bool, mic: bool, sp: bool| CallTile { id: n.into(), name: n.into(), letter: n[..1].to_uppercase().into(),
         fill: crate::pictures::name_colour(n, None), mic_on: mic, speaking: sp, is_local: local, ..Default::default() };

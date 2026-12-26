@@ -187,6 +187,10 @@ export component CallWindow inherits Window {
     in-out property <bool> full: false;
     // Fit: every camera picture whole (bars around it). Fill: cropped to fill its tile. Like Android.
     in-out property <bool> fit-video: false;
+    // the call stays above other windows; Wayland leaves that to the desktop, so there is no switch there
+    in-out property <bool> on-top: false;
+    in property <bool> can-stay-on-top: true;
+    callback set-on-top(bool);
     // screen sharing, with Android's three qualities
     in-out property <bool> sharing: false;
     in-out property <[string]> qualities;
@@ -237,6 +241,7 @@ export component CallWindow inherits Window {
     callback pick-device(string, int);   // "mic" / "speaker" / "camera", index
 
     title: call-title + " - Call";
+    always-on-top: root.on-top && root.can-stay-on-top;
     preferred-width: 746px;
     preferred-height: 520px;
     min-width: 420px;
@@ -244,7 +249,7 @@ export component CallWindow inherits Window {
     background: @linear-gradient(160deg, #13293a 0%, #0b1620 60%, #0d1b26 100%);
     default-font-family: T.font;
     default-font-size: T.body;
-    icon: @image-url("icons/hearth.png");
+    icon: H.mode == 0 ? @image-url("icons/hearth.png") : @image-url("icons/hearth-dark.png");
     forward-focus: keys;
 
     keys := FocusScope {
@@ -606,6 +611,7 @@ export component CallWindow inherits Window {
                     Choice { text: "Fill"; on: !root.fit-video; clicked => { root.set-fit(false); } }
                 }
                 SettingRow { text: "Full screen"; HearthSwitch { off-colour: #3a4b57; checked: root.full; toggled => { root.toggle-full(); } } }
+                if root.can-stay-on-top: SettingRow { text: "Keep on top"; HearthSwitch { off-colour: #3a4b57; checked <=> root.on-top; toggled(on) => { root.set-on-top(on); } } }
                 SettingRow { text: "Screen sharing quality"; value: root.quality-label; open: root.list-open == "quality"; clicked => { root.list-open = root.list-open == "quality" ? "" : "quality"; } }
                 if root.list-open == "quality": ChoiceList { names: root.qualities; picked: root.quality-index; pick(i) => { root.pick-quality(i); root.list-open = ""; } }
             }

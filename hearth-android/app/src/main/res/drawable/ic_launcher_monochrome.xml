@@ -1,7 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <!-- The themed (single colour) launcher icon. Made by tools/app-icon/make.mjs; change it there. -->
-    <group android:translateX="48" android:translateY="57" android:rotation="20" android:scaleX="0.288" android:scaleY="0.288">
+    <group android:translateX="49.5" android:translateY="56.4" android:rotation="20" android:scaleX="0.288" android:scaleY="0.288">
         <group android:scaleX="-0.86" android:scaleY="0.94">
             <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z M35.4,-46 A7.6,7.6 0 1 1 50.6,-46 A7.6,7.6 0 1 1 35.4,-46Z M56,-52 A7,7 0 1 1 70,-52 A7,7 0 1 1 56,-52Z M74.7,-43 A6.3,6.3 0 1 1 87.3,-43 A6.3,6.3 0 1 1 74.7,-43Z" />
             <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z" />

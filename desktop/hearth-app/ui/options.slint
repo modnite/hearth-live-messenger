@@ -72,7 +72,7 @@ export component OptionsWindow inherits Window {
     background: H.surface;
     default-font-family: T.font;
     default-font-size: T.body;
-    icon: @image-url("icons/hearth.png");
+    icon: H.mode == 0 ? @image-url("icons/hearth.png") : @image-url("icons/hearth-dark.png");
 
     HorizontalLayout {
         // page list

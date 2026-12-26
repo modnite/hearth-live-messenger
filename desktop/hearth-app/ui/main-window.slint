@@ -138,7 +138,7 @@ component SignInView inherits Rectangle {
                         letter: "";
                         fill: MainState.me.fill;
                         // your picture once known, otherwise the Hearth mark (as on Android)
-                        picture: MainState.me.has-picture ? MainState.me.picture : @image-url("icons/hearth-tile.png");
+                        picture: MainState.me.has-picture ? MainState.me.picture : H.mode == 0 ? @image-url("icons/hearth-tile.png") : @image-url("icons/hearth-tile-dark.png");
                         has-picture: true;
                         status: "offline";
                     }
@@ -503,7 +503,7 @@ export component MainWindow inherits Window {
     background: H.surface;
     default-font-family: T.font;
     default-font-size: T.body;
-    icon: @image-url("icons/hearth.png");
+    icon: H.mode == 0 ? @image-url("icons/hearth.png") : @image-url("icons/hearth-dark.png");
 
     // The computer's light or dark, live: Windows' setting, or the desktop portal's color-scheme on Linux (Slint
     // listens to both).
