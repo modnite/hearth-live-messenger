@@ -64,6 +64,13 @@ pub use chip::try_vulkan;
 pub use {chip::linux::answer as answer_chip_question, screen::linux::prepare_session};
 pub use screen::{share_choices, wayland as share_picked_by_desktop, ShareChoice, ShareKind, SharePick, ShareQuality, Thumb};
 
+/// Call this last when the app quits on purpose. Without it, quitting in a call could look like the graphics chip
+/// had taken the app down.
+pub fn quitting() {
+    #[cfg(windows)]
+    gpucheck::quitting();
+}
+
 pub use model::{CallEvent, CallParticipant, Connection, Devices, LocalMedia, MediaDevice, Picture};
 
 use std::collections::{HashMap, HashSet};
