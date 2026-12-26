@@ -297,6 +297,7 @@ impl Encoder {
                         log::warn!("screen share: the encoder stopped: {e}");
                     }
                 }
+                drop((transform, events));
                 broken.store(true, Ordering::SeqCst);
             })
             .map_err(|_| Error::from(E_FAIL))?;
@@ -311,6 +312,9 @@ impl Encoder {
             let event = events.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))?;
             event.GetStatus()?.ok()?;
             let kind = event.GetType()?;
+            if kind == METransformDrainComplete.0 as u32 {
+                return Ok(());
+            }
             if kind == METransformNeedInput.0 as u32 {
                 asks.fetch_add(1, Ordering::SeqCst);
             } else if kind == METransformHaveOutput.0 as u32 {
@@ -431,19 +435,32 @@ impl Encoder {
 
 impl Drop for Encoder {
     fn drop(&mut self) {
-        // SAFETY: the last calls; the shutdown ends the encoder's thread.
-        unsafe {
-            let _mine = self.turn.lock();
-            let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-            if let Ok(s) = self.transform.cast::<IMFShutdown>() {
-                let _ = s.Shutdown();
+        let gone = |most: u64| {
+            let until = Instant::now() + Duration::from_millis(most);
+            while !self.is_broken() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
             }
-        }
-        // its thread still holds the encoder; the chip's driver must not go away under it when the app closes
-        let until = Instant::now() + Duration::from_millis(500);
-        while !self.is_broken() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(1));
+            self.is_broken()
+        };
+        // It runs dry first, and its thread leaves with the last picture: a shutdown while that thread is still inside brought
+        // the app down now and then.
+        // SAFETY: the last calls of a live encoder.
+        unsafe {
+            {
+                let _mine = self.turn.lock();
+                let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+                let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+            }
+            if !gone(500) {
+                log::info!("screen share: the encoder doesn't run dry");
+            }
+            {
+                let _mine = self.turn.lock();
+                if let Ok(s) = self.transform.cast::<IMFShutdown>() {
+                    let _ = s.Shutdown();
+                }
+            }
+            gone(500);
         }
     }
 }
