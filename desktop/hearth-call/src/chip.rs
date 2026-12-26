@@ -144,6 +144,7 @@ unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const 
     if let Some(left) = slot.lasts.get() {
         slot.lasts.set(Some(left.saturating_sub(1)));
         if left == 0 {
+            log::warn!("camera: the chip fails on purpose at {}x{}, the processor goes on", slot.size.0, slot.size.1);
             return 2;
         }
     }
@@ -160,7 +161,10 @@ unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const 
     match took {
         Took::Yes => 0,
         Took::Busy => 1,
-        Took::Broken => 2,
+        Took::Broken => {
+            log::warn!("camera: the graphics chip gave up at {w}x{h}, the processor goes on");
+            2
+        }
     }
 }
 
@@ -176,6 +180,7 @@ unsafe extern "C" fn rate(slot: *mut c_void, bitrate: u32) {
 /// SAFETY: `slot` comes from `open` and is not used again.
 unsafe extern "C" fn close(slot: *mut c_void) {
     let slot = Box::from_raw(slot as *mut Slot);
+    log::info!("camera: the chip is let go at {}x{}", slot.size.0, slot.size.1);
     let state = std::mem::replace(&mut *slot.shared.state.lock(), State::Closed);
     if let State::Open(encoder) = state {
         // a driver may take its time, and the call doesn't wait

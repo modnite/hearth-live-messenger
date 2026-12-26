@@ -360,9 +360,8 @@ impl CallEngine {
             s.cam_on = cam;
         }
         self.drop_room().await;
-        // trying out the graphics chip takes a moment, which a share shouldn't have to wait for
-        #[cfg(windows)]
-        drop(tokio::task::spawn_blocking(gpushare::available));
+        // trying out the graphics chip takes a moment, which neither the camera nor a share should have to wait for
+        drop(tokio::task::spawn_blocking(chip::available));
 
         // Speakers and microphone (kept across rejoins).
         {

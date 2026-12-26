@@ -2,8 +2,13 @@
 
 #include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <deque>
+#include <optional>
+#include <set>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "api/video/encoded_image.h"
 #include "api/video/video_frame.h"
@@ -13,6 +18,7 @@
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/synchronization/mutex.h"
+#include "rtc_base/time_utils.h"
 
 namespace {
 std::atomic<const HearthChip*> g_chip{nullptr};
@@ -107,9 +113,71 @@ void Done(void* to) {
   delete static_cast<Held*>(to);
 }
 
-class ChipVideoEncoder final : public webrtc::VideoEncoder {
+// WebRTC keeps an encoder until the call ends, also after its camera was turned off or when nobody watches its size.
+// A chip has places for only a few, so one without pictures gives its place back; the next picture takes one again.
+class Resting {
  public:
+  virtual ~Resting() = default;
+  virtual void RestIfIdle(int64_t now_ms) = 0;
+
+ protected:
+  static constexpr int64_t kRestAfterMs = 2000;
+  void Watch();
+  // first thing in a destructor
+  void Unwatch();
+};
+
+class RestWatch {
+ public:
+  static RestWatch& Get() {
+    static RestWatch* const watch = new RestWatch();
+    return *watch;
+  }
+  void Add(Resting* one) {
+    webrtc::MutexLock lock(&lock_);
+    all_.insert(one);
+    if (!running_) {
+      running_ = true;
+      std::thread([this] { Run(); }).detach();
+    }
+  }
+  void Remove(Resting* one) {
+    webrtc::MutexLock lock(&lock_);
+    all_.erase(one);
+  }
+
+ private:
+  void Run() {
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      webrtc::MutexLock lock(&lock_);
+      if (all_.empty()) {
+        running_ = false;
+        return;
+      }
+      for (Resting* one : all_) {
+        one->RestIfIdle(webrtc::TimeMillis());
+      }
+    }
+  }
+  webrtc::Mutex lock_;
+  std::set<Resting*> all_;
+  bool running_ = false;
+};
+
+void Resting::Watch() {
+  RestWatch::Get().Add(this);
+}
+
+void Resting::Unwatch() {
+  RestWatch::Get().Remove(this);
+}
+
+class ChipVideoEncoder final : public webrtc::VideoEncoder, private Resting {
+ public:
+  ChipVideoEncoder() { Watch(); }
   ~ChipVideoEncoder() override {
+    Unwatch();
     outlet_->To(nullptr);
     Close();
   }
@@ -118,6 +186,7 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
     if (!codec || codec->codecType != webrtc::kVideoCodecH264 || codec->width < 2 || codec->height < 2) {
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
+    webrtc::MutexLock lock(&lock_);
     const HearthChip* chip = g_chip.load();
     // once it failed here the processor keeps this size: trying again would make a gap each time
     if (failed_ || !chip || (codec->width | codec->height) & 1) {
@@ -135,13 +204,8 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
     width_ = codec->width;
     height_ = codec->height;
     most_ = most;
-    Held* to = new Held(outlet_);
+    fps_ = codec->maxFramerate;
     chip_ = chip;
-    encoder_ = chip->open(width_, height_, codec->maxFramerate, most * 1000, to, &Out, &Done);
-    if (!encoder_) {
-      failed_ = true;
-      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-    }
     return WEBRTC_VIDEO_CODEC_OK;
   }
 
@@ -156,7 +220,8 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
   }
 
   int32_t Encode(const webrtc::VideoFrame& frame, const std::vector<webrtc::VideoFrameType>* types) override {
-    if (failed_ || !encoder_) {
+    webrtc::MutexLock lock(&lock_);
+    if (failed_ || !chip_) {
       return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     }
     if (types && !types->empty()) {
@@ -171,6 +236,18 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
     auto picture = frame.video_frame_buffer()->ToI420();
     if (!picture || picture->width() != width_ || picture->height() != height_) {
       return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+    }
+    last_picture_ms_ = webrtc::TimeMillis();
+    // only now: a size nobody watches takes no place on the chip
+    if (!encoder_) {
+      encoder_ = chip_->open(width_, height_, fps_, most_ * 1000, new Held(outlet_), &Out, &Done);
+      if (!encoder_) {
+        failed_ = true;
+        return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+      }
+      if (bitrate_) {
+        chip_->rate(encoder_, bitrate_);
+      }
     }
     // its own clock, always forwards
     const int64_t time = std::max(frame.timestamp_us(), last_time_ + 1000);
@@ -192,13 +269,17 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
   }
 
   void SetRates(const RateControlParameters& parameters) override {
+    webrtc::MutexLock lock(&lock_);
     const uint32_t bitrate = parameters.bitrate.get_sum_bps();
     if (bitrate > 0 && paused_) {
       want_key_ = true;
     }
     paused_ = bitrate == 0;
-    if (encoder_ && !paused_) {
-      chip_->rate(encoder_, bitrate);
+    if (!paused_) {
+      bitrate_ = bitrate;
+      if (encoder_) {
+        chip_->rate(encoder_, bitrate);
+      }
     }
   }
 
@@ -215,6 +296,14 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
   }
 
  private:
+  void RestIfIdle(int64_t now_ms) override {
+    webrtc::MutexLock lock(&lock_);
+    if (encoder_ && now_ms - last_picture_ms_ > kRestAfterMs) {
+      Close();
+      want_key_ = true;
+    }
+  }
+
   void Close() {
     if (encoder_) {
       chip_->close(encoder_);
@@ -222,12 +311,16 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
     }
   }
 
+  webrtc::Mutex lock_;
+  int64_t last_picture_ms_ = 0;
   Held outlet_ = std::make_shared<Outlet>();
   const HearthChip* chip_ = nullptr;
   void* encoder_ = nullptr;
   int width_ = 0;
   int height_ = 0;
   uint32_t most_ = 0;
+  uint32_t fps_ = 0;
+  uint32_t bitrate_ = 0;
   int64_t last_time_ = 0;
   bool want_key_ = true;
   bool paused_ = false;
@@ -235,26 +328,74 @@ class ChipVideoEncoder final : public webrtc::VideoEncoder {
 };
 
 // LiveKit's encoders report a failure as an error, on which WebRTC would only try the next picture.
-class FailuresHandOver final : public webrtc::VideoEncoder {
+class FailuresHandOver final : public webrtc::VideoEncoder, private Resting {
  public:
-  explicit FailuresHandOver(std::unique_ptr<webrtc::VideoEncoder> encoder) : encoder_(std::move(encoder)) {}
+  explicit FailuresHandOver(std::unique_ptr<webrtc::VideoEncoder> encoder) : encoder_(std::move(encoder)) { Watch(); }
+  ~FailuresHandOver() override { Unwatch(); }
 
   int InitEncode(const webrtc::VideoCodec* codec, const Settings& settings) override {
-    return failed_ ? WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE : HandOver(encoder_->InitEncode(codec, settings));
+    webrtc::MutexLock lock(&lock_);
+    if (failed_ || !codec) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+    codec_ = *codec;
+    settings_.emplace(settings);
+    resting_ = false;
+    last_picture_ms_ = webrtc::TimeMillis();
+    return HandOver(encoder_->InitEncode(codec, settings));
   }
   int32_t RegisterEncodeCompleteCallback(webrtc::EncodedImageCallback* callback) override {
+    webrtc::MutexLock lock(&lock_);
     return encoder_->RegisterEncodeCompleteCallback(callback);
   }
-  int32_t Release() override { return encoder_->Release(); }
-  int32_t Encode(const webrtc::VideoFrame& frame, const std::vector<webrtc::VideoFrameType>* types) override {
-    return HandOver(encoder_->Encode(frame, types));
+  int32_t Release() override {
+    webrtc::MutexLock lock(&lock_);
+    settings_.reset();
+    resting_ = false;
+    return encoder_->Release();
   }
-  void SetRates(const RateControlParameters& parameters) override { encoder_->SetRates(parameters); }
+  int32_t Encode(const webrtc::VideoFrame& frame, const std::vector<webrtc::VideoFrameType>* types) override {
+    webrtc::MutexLock lock(&lock_);
+    if (failed_) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+    if (!types || types->empty() || (*types)[0] != webrtc::VideoFrameType::kEmptyFrame) {
+      last_picture_ms_ = webrtc::TimeMillis();
+    }
+    if (!resting_) {
+      return HandOver(encoder_->Encode(frame, types));
+    }
+    resting_ = false;
+    const int32_t begun = HandOver(encoder_->InitEncode(&codec_, *settings_));
+    if (begun != WEBRTC_VIDEO_CODEC_OK) {
+      return begun;
+    }
+    if (rates_) {
+      encoder_->SetRates(*rates_);
+    }
+    const std::vector<webrtc::VideoFrameType> key = {webrtc::VideoFrameType::kVideoFrameKey};
+    return HandOver(encoder_->Encode(frame, &key));
+  }
+  void SetRates(const RateControlParameters& parameters) override {
+    webrtc::MutexLock lock(&lock_);
+    rates_ = parameters;
+    if (!resting_) {
+      encoder_->SetRates(parameters);
+    }
+  }
   void OnPacketLossRateUpdate(float loss) override { encoder_->OnPacketLossRateUpdate(loss); }
   void OnRttUpdate(int64_t rtt_ms) override { encoder_->OnRttUpdate(rtt_ms); }
   EncoderInfo GetEncoderInfo() const override { return encoder_->GetEncoderInfo(); }
 
  private:
+  void RestIfIdle(int64_t now_ms) override {
+    webrtc::MutexLock lock(&lock_);
+    if (settings_ && !resting_ && !failed_ && now_ms - last_picture_ms_ > kRestAfterMs) {
+      encoder_->Release();
+      resting_ = true;
+    }
+  }
+
   int32_t HandOver(int32_t result) {
     if (result >= 0) {
       return result;
@@ -262,7 +403,14 @@ class FailuresHandOver final : public webrtc::VideoEncoder {
     failed_ = true;
     return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
   }
+
+  webrtc::Mutex lock_;
   std::unique_ptr<webrtc::VideoEncoder> encoder_;
+  webrtc::VideoCodec codec_;
+  std::optional<Settings> settings_;
+  std::optional<RateControlParameters> rates_;
+  int64_t last_picture_ms_ = 0;
+  bool resting_ = false;
   bool failed_ = false;
 };
 
