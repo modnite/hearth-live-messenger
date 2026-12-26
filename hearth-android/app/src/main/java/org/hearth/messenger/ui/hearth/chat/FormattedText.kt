@@ -37,6 +37,27 @@ class RichBody(val blocks: List<Pair<Formatting.Block, AnnotatedString>>)
 fun richBody(text: String, members: List<User>, meId: String, mine: Boolean): RichBody =
     RichBody(Formatting.parse(text).map { it to styled(it, members, meId, mine) })
 
+/**
+ * The bodies of one chat's messages, so that something small changing in the chat (someone reads it, comes online, a message is picked) does not
+ * read every message again. The same body is also the same object, which lets the bubbles that did not change stay as they are.
+ */
+class BodyCache {
+    private val known = HashMap<Pair<String, Boolean>, RichBody>()
+    private var made: List<Any?> = emptyList()
+    private var members: List<User> = emptyList()
+    private var meId = ""
+
+    /** Before a round of [of]: who can be named in the chat. Forgets everything when a name or the colours changed. */
+    fun begin(members: List<User>, meId: String) {
+        val now = listOf(members.map { Triple(it.id, it.username, it.displayName) }, meId, H.OutText, H.Link, H.Text, H.SelBottom)
+        if (now != made || known.size > 6000) { known.clear(); made = now }
+        this.members = members
+        this.meId = meId
+    }
+
+    fun of(text: String, mine: Boolean): RichBody = known.getOrPut(text to mine) { richBody(text, members, meId, mine) }
+}
+
 private fun styled(block: Formatting.Block, members: List<User>, meId: String, mine: Boolean): AnnotatedString = buildAnnotatedString {
     // In my own bubble the accent-tinted link colour would sit on the same tint, so links and names there take the bubble's ink.
     val linkInk = if (mine) H.OutText else H.Link
