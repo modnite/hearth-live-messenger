@@ -3,6 +3,7 @@
 //! cargo run --release -p hearth-call --features test-camera --example call_peer -- <ws url> <token> <seconds>
 //! SHOWN=352x264 in the environment: it shows the other person's camera in that size (else as large as it comes).
 //! SHOWN=352x264,1280x720: it changes between them every 10 seconds. SAVE=<file.ppm>: the last picture. CAMERA=off.
+//! FLIP=3: its own camera goes off and on again every 3 seconds.
 use std::time::{Duration, Instant};
 
 #[tokio::main]
@@ -23,12 +24,18 @@ async fn main() {
     let (mut count, mut gap, mut size) = (0, Duration::ZERO, (0, 0));
     let mut tick = tokio::time::interval(Duration::from_millis(4));
     let mut kept = None;
+    let flip: Option<u64> = std::env::var("FLIP").ok().and_then(|n| n.parse().ok());
+    let mut flips = 0;
     while Instant::now() < end {
         tick.tick().await;
         while let Ok(event) = events.try_recv() {
             if let hearth_call::CallEvent::Participants(all) = event {
                 other = all.iter().find(|p| !p.is_local).map(|p| p.id.clone());
             }
+        }
+        if flip.is_some_and(|every| begun.elapsed().as_secs() / every > flips) {
+            flips += 1;
+            call.set_camera(flips % 2 == 0).await;
         }
         let Some(id) = &other else { continue };
         if !shown.is_empty() {
