@@ -28,6 +28,8 @@ import kotlinx.coroutines.runBlocking
 import livekit.org.webrtc.CapturerObserver
 import livekit.org.webrtc.SurfaceTextureHelper
 import livekit.org.webrtc.VideoCapturer
+import livekit.org.webrtc.SoftChip
+import livekit.org.webrtc.VideoEncoderFactory
 import livekit.org.webrtc.VideoFrame
 import livekit.org.webrtc.VideoSink
 import org.junit.Assert.assertTrue
@@ -130,23 +132,45 @@ class CameraCostTest {
         }
     }
 
-    /** In an encrypted call too, what this phone sends must arrive as a picture and not as grey or nothing. About 15 seconds; needs both tokens. */
+    /** In an encrypted call too, what this phone sends must arrive as a picture and not as grey or nothing. Needs both tokens. With -e seconds 120 there is time to join
+     * the room with another app too; the key is "a key for this test only". */
     @Test fun arrivesSealed() = runBlocking<Unit>(Dispatchers.Main) {
+        val (n, spread, _) = sealed(if (CallCodec.name == "h264") ChipVideo.ofThisPhone() else ChipVideo(SoftChip(ChipVideo.egl.eglBaseContext, false)), "tidy",
+            InstrumentationRegistry.getArguments().getString("seconds")?.toInt() ?: 12)
+        assertTrue("pictures arrive", n > 40)
+        assertTrue("with something on them", spread > 60)
+    }
+
+    /** A chip that writes marker parts and short start codes. */
+    @Test fun arrivesSealedFromAMessyChip() = runBlocking<Unit>(Dispatchers.Main) {
+        val (n, spread, _) = sealed(ChipVideo(SoftChip(ChipVideo.egl.eglBaseContext, true)), "messy, tidied")
+        assertTrue("pictures arrive", n > 40)
+        assertTrue("with something on them", spread > 60)
+    }
+
+    /** The same without tidying can't be read, and that is noticed soon. */
+    @Test fun unreadableIsNoticed() = runBlocking<Unit>(Dispatchers.Main) {
+        val (n, _, noticed) = sealed(ChipVideo(SoftChip(ChipVideo.egl.eglBaseContext, true), tidy = false), "messy, as it is", 30)
+        assertTrue("$n pictures arrived although they should not", n < 5)
+        assertTrue("noticed after $noticed s", noticed in 1..20)
+    }
+
+    private suspend fun sealed(chip: VideoEncoderFactory, name: String, seconds: Int = 12): Triple<Int, Int, Int> {
         val args = InstrumentationRegistry.getArguments()
         val url = args.getString("url")
         val tokenB = args.getString("tokenB")
         assumeTrue("no call server given", url != null && tokenB != null)
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         System.loadLibrary("lkjingle_peerconnection_so") // the key needs it before LiveKit has loaded it
-        fun sealed() = RoomOptions(dynacast = true, e2eeOptions = E2EEOptions(keyProvider = BaseKeyProvider().also { it.setSharedKey("a key for this test only") }))
-        val sender = silent(app, sealed())
-        val viewer = silent(app, sealed())
+        fun options() = RoomOptions(dynacast = true, e2eeOptions = E2EEOptions(keyProvider = BaseKeyProvider().also { it.setSharedKey("a key for this test only") }))
+        val sender = silent(app, options(), chip)
+        val viewer = silent(app, options())
         try {
             sender.connect(url!!, args.getString("tokenA")!!)
             viewer.connect(url, tokenB!!)
             val track = sender.localParticipant.createVideoTrack("camera", MovingPicture(), LocalVideoTrackOptions(captureParams = VideoCaptureParameter(1280, 720, 30)))
             track.startCapture()
-            assertTrue(sender.localParticipant.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = CallCodec.name)))
+            assertTrue(sender.localParticipant.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = "h264")))
             var spread = 0
             val got = watch(viewer) { f ->
                 val b = f.buffer.toI420() ?: return@watch
@@ -154,12 +178,20 @@ class CameraCostTest {
                 spread = row.max() - row.min()
                 b.release()
             }
-            delay(8_000)
-            Log.i(TAG, "sealed ${CallCodec.name}: ${got.first.get()} pictures in 8 s, last ${got.second()}, light to dark $spread; ${made(track)}")
-            assertTrue("pictures arrive", got.first.get() > 40)
-            assertTrue("with something on them", spread > 60)
+            val unreadable = Unreadable()
+            var noticed = -1
+            var asked = ""
+            for (t in 1..seconds) {
+                delay(1_000)
+                val n = track.getRTCStats()?.statsMap?.values.orEmpty().filter { it.type == "outbound-rtp" }.sumOf { (it.members["pliCount"] as? Number)?.toLong() ?: 0L }
+                asked += " $n"
+                if (unreadable.look(t.toLong(), n) && noticed < 0) noticed = t
+            }
+            Log.i(TAG, "sealed h264, $name: ${got.first.get()} pictures in $seconds s, last ${got.second()}, light to dark $spread; asked anew$asked, noticed at $noticed; ${made(track)}")
+            return Triple(got.first.get(), spread, noticed)
         } finally {
             sender.disconnect(); viewer.disconnect(); sender.release(); viewer.release()
+            delay(1_500)
         }
     }
 
@@ -167,11 +199,13 @@ class CameraCostTest {
      * A call that leaves the phone's sound alone. A normal one takes the sound and switches between speaker and earpiece, which pauses the music or
      * video of whoever is using the phone. While something plays, the test does not run at all.
      */
-    private fun silent(app: android.content.Context, options: RoomOptions): Room {
+    private fun silent(app: android.content.Context, options: RoomOptions, chip: VideoEncoderFactory? = null): Room {
         val sound = app.getSystemService(android.media.AudioManager::class.java)
         assumeTrue("the phone is playing something", !sound.isMusicActive)
         assumeTrue("the phone is in a call", sound.mode == android.media.AudioManager.MODE_NORMAL)
-        return LiveKit.create(app, options, LiveKitOverrides(audioOptions = AudioOptions(audioHandler = NoAudioHandler())))
+        return LiveKit.create(app, options, LiveKitOverrides(
+            audioOptions = AudioOptions(audioHandler = NoAudioHandler()), videoEncoderFactory = chip, eglBase = if (chip != null) ChipVideo.egl else null,
+        ))
     }
 
     private suspend fun encoded(track: LocalVideoTrack): Map<String, Long> = track.getRTCStats()?.statsMap?.values.orEmpty()
