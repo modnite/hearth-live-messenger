@@ -163,17 +163,15 @@ class Notifier(private val context: Context) {
     }
 
     /** A message for a chat. [showText] false hides the words ("New message") for lock-screen privacy. */
-    fun message(payload: PushPayload, showText: Boolean) {
+    fun message(payload: PushPayload, showText: Boolean, at: Long = System.currentTimeMillis()) {
         if (!allowed()) return
         val roomId = payload.roomId ?: return
         val id = roomId.hashCode()
         val who = Person.Builder().setName(payload.title.ifBlank { "Hearth" }).setKey(roomId).build()
         val style = NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
-        val previous = lines[roomId].orEmpty()
         val text = if (showText) org.hearth.messenger.data.Formatting.strip(payload.body) else "New message"
-        val all = (previous + text).takeLast(6)
-        lines[roomId] = all
-        for (line in all) style.addMessage(line, System.currentTimeMillis(), who)
+        val all = lines.merge(roomId, listOf(Line(text, at))) { before, new -> (before + new).takeLast(6) }!!
+        for (line in all) style.addMessage(line.text, line.at, who)
 
         val reply = RemoteInput.Builder(KEY_REPLY).setLabel("Reply").build()
         val replyIntent = Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_REPLY).putExtra(EXTRA_ROOM, roomId)
@@ -194,6 +192,7 @@ class Notifier(private val context: Context) {
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(openChat(roomId))
+            .setDeleteIntent(PendingIntent.getBroadcast(context, id, Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_DISMISSED).putExtra(EXTRA_ROOM, roomId), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)
             .setGroup(GROUP)
             // Every new message makes its sound and buzz, even when that chat's notification is still showing.
@@ -204,6 +203,8 @@ class Notifier(private val context: Context) {
             .setColor(0xFF2F93C4.toInt())
             .build()
         manager.notify(roomId, id, notification)
+        // Android drops an app's updates past about five a second, and what it drops is the newest: the group's own card is only sent when it is missing.
+        if (context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == SUMMARY_ID && it.tag == null }) return
         val summary = NotificationCompat.Builder(context, messagesChannel)
             .setSmallIcon(R.drawable.ic_stat_hearth)
             .setGroup(GROUP)
@@ -219,6 +220,11 @@ class Notifier(private val context: Context) {
         lines.remove(roomId)
         manager.cancel(roomId, roomId.hashCode())
         if (lines.isEmpty()) manager.cancel(SUMMARY_ID)
+    }
+
+    /** Swiped away: the next message starts afresh instead of bringing the old lines back. */
+    fun dismissed(roomId: String) {
+        lines.remove(roomId)
     }
 
     fun cancelAll() {
@@ -256,8 +262,10 @@ class Notifier(private val context: Context) {
         const val ACTION_OPEN_CHAT = "org.hearth.messenger.OPEN_CHAT"
         const val ACTION_REPLY = "org.hearth.messenger.REPLY"
         const val ACTION_READ = "org.hearth.messenger.READ"
+        const val ACTION_DISMISSED = "org.hearth.messenger.DISMISSED"
         const val EXTRA_ROOM = "room"
         const val KEY_REPLY = "reply"
-        private val lines = HashMap<String, List<String>>()
+        private class Line(val text: String, val at: Long)
+        private val lines = java.util.concurrent.ConcurrentHashMap<String, List<Line>>()
     }
 }

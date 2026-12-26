@@ -58,6 +58,8 @@ import org.hearth.messenger.ui.settings.ProfileScreen
 import org.hearth.messenger.ui.theme.AppTheme
 
 open class MainActivity : ComponentActivity() {
+    private companion object { val started = HashSet<MainActivity>() }
+
     /** Set in a chat's own window (DeX, desktop windowing): the chat that window shows. */
     protected open val windowRoom: String? get() = null
 
@@ -175,6 +177,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        started.add(this)
         hearth.repo.onForeground()
         if (BuildConfig.DEBUG && shotReceiver == null) {
             // Debug builds only: save a picture of this window alone (not other windows over it) for review screenshots.
@@ -201,7 +204,9 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        hearth.repo.onBackground()
+        // Another Hearth window may still be showing.
+        started.remove(this)
+        if (started.isEmpty()) hearth.repo.onBackground()
         super.onStop()
     }
 

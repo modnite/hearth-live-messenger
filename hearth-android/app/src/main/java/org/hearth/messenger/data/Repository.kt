@@ -304,6 +304,17 @@ class Repository(
         }
     }
 
+    /** Chats on a screen now, counted because one can show in two windows. Unlike [viewingRoom], a chat in a window that was put away is not here. */
+    private val onScreen = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    fun isOnScreen(roomId: String) = onScreen.containsKey(roomId)
+    fun shown(roomId: String) {
+        onScreen.merge(roomId, 1, Int::plus)
+        markRead(roomId)
+    }
+    fun hidden(roomId: String) {
+        onScreen.computeIfPresent(roomId) { _, n -> if (n > 1) n - 1 else null }
+    }
+
     fun leaveRoomView(roomId: String) {
         if (viewingRoom == roomId) viewingRoom = null
     }
@@ -339,7 +350,7 @@ class Repository(
     }
 
     fun markReadIfViewing(roomId: String) {
-        if (viewingRoom == roomId && appVisible) markRead(roomId)
+        if (isOnScreen(roomId)) markRead(roomId)
     }
 
     // ------------------------------------------------------------------ sending
@@ -560,7 +571,7 @@ class Repository(
                 list.map { room ->
                     if (room.id != message.roomId) room
                     else {
-                        val viewing = viewingRoom == room.id && appVisible
+                        val viewing = isOnScreen(room.id)
                         room.copy(
                             lastMessage = message,
                             unread = if (mine || viewing) 0 else room.unread + 1,
@@ -738,7 +749,6 @@ class Repository(
         appVisible = true
         realtime.nudge()
         realtime.presence(true)
-        viewingRoom?.let { markRead(it) }
     }
 
     fun onBackground() {
