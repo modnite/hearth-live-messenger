@@ -1,7 +1,9 @@
 package org.hearth.messenger.call
 
+import android.graphics.Bitmap
 import android.os.Process
 import android.util.Log
+import android.view.Surface
 import androidx.test.platform.app.InstrumentationRegistry
 import io.livekit.android.LiveKit
 import io.livekit.android.RoomOptions
@@ -18,12 +20,9 @@ import io.livekit.android.room.track.CustomVideoPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import livekit.org.webrtc.CapturerObserver
-import livekit.org.webrtc.JavaI420Buffer
 import livekit.org.webrtc.SurfaceTextureHelper
 import livekit.org.webrtc.VideoCapturer
-import livekit.org.webrtc.VideoFrame
 import livekit.org.webrtc.VideoSink
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -33,93 +32,103 @@ import kotlin.concurrent.thread
 
 /**
  * What sending a camera costs this phone's processor, as VP8 and as H.264, through a real call server. Nothing shows on the screen and the camera
- * stays off: the pictures are made up. Needs a livekit-server and two tokens for one room:
- * adb shell am instrument -w -e class org.hearth.messenger.call.CameraCostTest -e url ws://127.0.0.1:7880 -e tokenA .. -e tokenB .. <package>.test/androidx.test.runner.AndroidJUnitRunner
+ * stays off: the pictures are made up. Needs a livekit-server and a token (or two) for one room:
+ * adb shell am instrument -w -e class org.hearth.messenger.call.CameraCostTest -e url ws://127.0.0.1:7880 -e tokenA .. [-e tokenB ..] <package>.test/androidx.test.runner.AndroidJUnitRunner
  * Results: adb logcat -s CameraCost
  */
 class CameraCostTest {
+    /** A picture that moves, handed over the way a camera does it: as a texture on the graphics chip, not as bytes in memory. */
     private class MovingPicture : VideoCapturer {
+        private lateinit var from: SurfaceTextureHelper
         private lateinit var to: CapturerObserver
         @Volatile private var on = false
-        override fun initialize(helper: SurfaceTextureHelper?, context: android.content.Context?, observer: CapturerObserver) { to = observer }
+        private var drawing: Thread? = null
+        override fun initialize(helper: SurfaceTextureHelper?, context: android.content.Context?, observer: CapturerObserver) { from = helper!!; to = observer }
         override fun startCapture(width: Int, height: Int, framerate: Int) {
             on = true
+            from.setTextureSize(width, height)
+            from.startListening { f -> to.onFrameCaptured(f) }
             to.onCapturerStarted(true)
-            // A few pictures made beforehand, so making them does not count.
+            // Made beforehand, a little larger than the picture, and moved about: the same small cost for every codec.
             val noise = java.util.Random(1)
-            val pictures = List(12) { n ->
-                JavaI420Buffer.allocate(width, height).also { b ->
-                    val row = ByteArray(width)
-                    for (y in 0 until height) {
-                        for (x in 0 until width) row[x] = (((x + n * 9) / 5 xor (y + n * 4) / 7) and 127).plus(64 + noise.nextInt(6)).toByte()
-                        b.dataY.position(y * b.strideY); b.dataY.put(row)
-                    }
-                    val half = ByteArray(width / 2)
-                    for (y in 0 until height / 2) {
-                        for (x in half.indices) half[x] = (110 + ((x + n * 5) / 16 + y / 16) % 30).toByte()
-                        b.dataU.position(y * b.strideU); b.dataU.put(half); b.dataV.position(y * b.strideV); b.dataV.put(half)
-                    }
-                    b.dataY.position(0); b.dataU.position(0); b.dataV.position(0)
-                }
-            }
-            thread {
+            val w = width + 64
+            val h = height + 64
+            val picture = Bitmap.createBitmap(IntArray(w * h) { n ->
+                val v = ((n % w / 5 xor n / w / 7) and 127) + 64 + noise.nextInt(6)
+                (0xFF shl 24) or (v shl 16) or ((v + n % w / 16) % 256 shl 8) or (255 - v)
+            }, w, h, Bitmap.Config.ARGB_8888)
+            drawing = thread {
+                val surface = Surface(from.surfaceTexture)
                 var n = 0
                 var next = System.nanoTime()
                 while (on) {
-                    val p = pictures[n++ % pictures.size]
-                    p.retain()
-                    val f = VideoFrame(p, 0, System.nanoTime())
-                    to.onFrameCaptured(f)
-                    f.release()
+                    val c = surface.lockHardwareCanvas()
+                    c.drawBitmap(picture, -(n * 3 % 64).toFloat(), -(n % 64).toFloat(), null)
+                    surface.unlockCanvasAndPost(c)
+                    n++
                     next += 1_000_000_000L / framerate
                     val wait = next - System.nanoTime()
                     if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt()) else next = System.nanoTime()
                 }
+                surface.release()
             }
         }
-        override fun stopCapture() { on = false }
+        override fun stopCapture() { on = false; drawing?.join(500); drawing = null; from.stopListening() }
         override fun changeCaptureFormat(width: Int, height: Int, framerate: Int) = Unit
         override fun dispose() = stopCapture()
         override fun isScreencast() = false
     }
 
-    @Test fun cost() = runBlocking(Dispatchers.Main) {
+    @Test fun cost() = runBlocking<Unit>(Dispatchers.Main) {
         val args = InstrumentationRegistry.getArguments()
         val url = args.getString("url")
         assumeTrue("no call server given", url != null)
         Log.i(TAG, "${android.os.Build.MODEL}: the app would send ${CallCodec.name}")
-        for (codec in listOf("vp8", "h264")) for (everySize in listOf(false, true)) once(url!!, args.getString("tokenA")!!, args.getString("tokenB")!!, codec, everySize)
+        // Turn and turn about, so that a phone that gets warmer does not favour either.
+        for (codec in listOf("vp8", "h264", "h264", "vp8", "vp8", "h264")) once(url!!, args.getString("tokenA")!!, args.getString("tokenB"), codec)
     }
 
-    /** With [everySize] all three sizes are made, as in a group; otherwise only the one that is watched. */
-    private suspend fun once(url: String, tokenA: String, tokenB: String, codec: String, everySize: Boolean) {
+    /**
+     * All three sizes, as in a group. Without [tokenB] only sending is measured: somebody else has to be in the room and take the video
+     * (`lk room join --auto-subscribe`). With it this phone also watches, which shows that the video arrives but adds the cost of unpacking it.
+     */
+    private suspend fun once(url: String, tokenA: String, tokenB: String?, codec: String) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
-        val sender = LiveKit.create(app, RoomOptions(dynacast = !everySize))
-        val viewer = LiveKit.create(app, RoomOptions())
+        val sender = LiveKit.create(app, RoomOptions(dynacast = false))
+        val viewer = tokenB?.let { LiveKit.create(app, RoomOptions()) }
         try {
             sender.connect(url, tokenA)
-            viewer.connect(url, tokenB)
+            viewer?.connect(url, tokenB)
             val track = sender.localParticipant.createVideoTrack("camera", MovingPicture(), LocalVideoTrackOptions(captureParams = VideoCaptureParameter(1280, 720, 30)))
             track.startCapture()
             assertTrue(sender.localParticipant.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = codec)))
-            val got = watch(viewer)
-            delay(8_000)
-            val pictures = got.first.get()
+            val got = viewer?.let { watch(it) }
+            delay(12_000)
+            Log.i(TAG, "$codec begins")
+            val pictures = got?.first?.get() ?: 0
+            val before = encoded(track)
             val cpu = Process.getElapsedCpuTime()
             val t = android.os.SystemClock.elapsedRealtime()
-            delay(15_000)
+            delay(20_000)
             val share = 100.0 * (Process.getElapsedCpuTime() - cpu) / (android.os.SystemClock.elapsedRealtime() - t)
-            val seen = (got.first.get() - pictures) / 15.0
-            Log.i(TAG, "$codec, ${if (everySize) "all sizes" else "watched size"}: ${"%.0f".format(share)} % of one core; arrived ${got.second()} at ${"%.1f".format(seen)}/s; sent ${made(track)}")
-            assertTrue("$codec arrives", seen > 5)
+            val after = encoded(track)
+            Log.i(TAG, "$codec ends: ${"%.0f".format(share)} % of one core; pictures/s ${after.mapValues { (k, v) -> "%.1f".format((v - (before[k] ?: 0L)) / 20.0) }}; ${made(track)}")
+            if (got != null) {
+                val seen = (got.first.get() - pictures) / 20.0
+                Log.i(TAG, "$codec arrived ${got.second()} at ${"%.1f".format(seen)}/s")
+                assertTrue("$codec arrives", seen > 5)
+            }
         } finally {
-            withContext(Dispatchers.Main) { sender.disconnect(); viewer.disconnect(); sender.release(); viewer.release() }
+            sender.disconnect(); viewer?.disconnect(); sender.release(); viewer?.release()
             delay(2_000)
         }
     }
 
+    private suspend fun encoded(track: LocalVideoTrack): Map<String, Long> = track.getRTCStats()?.statsMap?.values.orEmpty()
+        .filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }.associate { "${it.members["rid"]}" to ((it.members["framesEncoded"] as? Number)?.toLong() ?: 0L) }
+
     /** Whether the chip makes a shared screen in two sizes next to the camera's three. Only logs: what a phone manages differs. */
-    @Test fun shareInTwoSizes() = runBlocking(Dispatchers.Main) {
+    @Test fun shareInTwoSizes() = runBlocking<Unit>(Dispatchers.Main) {
         val args = InstrumentationRegistry.getArguments()
         val url = args.getString("url")
         assumeTrue("no call server given", url != null)
@@ -128,7 +137,7 @@ class CameraCostTest {
         val viewer = LiveKit.create(app, RoomOptions())
         try {
             sender.connect(url!!, args.getString("tokenA")!!)
-            viewer.connect(url, args.getString("tokenB")!!)
+            args.getString("tokenB")?.let { viewer.connect(url, it) }
             val me = sender.localParticipant
             val camera = me.createVideoTrack("camera", MovingPicture(), LocalVideoTrackOptions(captureParams = VideoCaptureParameter(1280, 720, 30)))
             camera.startCapture()
@@ -151,7 +160,7 @@ class CameraCostTest {
     }
 
     private suspend fun made(track: LocalVideoTrack) = track.getRTCStats()?.statsMap?.values.orEmpty().filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }
-        .joinToString { "${it.members["rid"]}:${it.members["frameWidth"]}x${it.members["frameHeight"]}@${it.members["framesPerSecond"]} by ${it.members["encoderImplementation"]}" }
+        .joinToString { "${it.members["rid"]}:${it.members["frameWidth"]}x${it.members["frameHeight"]}@${it.members["framesPerSecond"]} by ${it.members["encoderImplementation"]}, held back by ${it.members["qualityLimitationReason"]}" }
 
     private suspend fun watch(viewer: Room): Pair<AtomicInteger, () -> String> {
         val n = AtomicInteger()
