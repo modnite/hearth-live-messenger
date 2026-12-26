@@ -2,7 +2,7 @@
 
 One entry per release. All dates are 2026.
 
-## Next
+## 1.26.0 (26 Dec)
 - Calls have their own encryption key, in chats without encryption too. It starts once the server and everyone's app are up to date.
 - Encrypted video calls and screen sharing are lighter too on phones whose chip can't make VP8. If the others can't show the new video, the phone goes back to the old one by itself.
 - Fixed: when someone ended a call for everyone, the phone could join it again by itself and stay in it alone.
