@@ -16,7 +16,7 @@ use crate::e2ee::{E2ee, E2eeKeyStore};
 use crate::error::{Error, Result};
 use crate::history;
 use crate::message_store::MessageStore;
-use crate::models::{presence, Attachment, CallState, CallToken, HearthUser, Message, ReadState, RememberedDevice, Room};
+use crate::models::{presence, Attachment, CallState, HearthUser, Message, ReadState, RememberedDevice, Room};
 use crate::realtime::{ConnectionState, Realtime, RealtimeEvent, RealtimeOptions};
 use crate::sending::{Busy, Change, SendingNotice};
 use crate::stickers::StickerService;
@@ -111,8 +111,19 @@ struct Inner {
     resyncing: AtomicBool,
     resync_wanted: AtomicBool,
     realtime_options: RealtimeOptions,
+    /// The keys of the calls this computer is in, by chat. Never on disk.
+    call_keys: Mutex<HashMap<String, crate::call_key::CallKey>>,
     /// What I am sending, on its way to the server (see [`Session::sending`]).
     sending: OnceLock<mpsc::UnboundedSender<Change>>,
+}
+
+/// What it takes to join a call.
+#[derive(Clone, Default)]
+pub struct CallAccess {
+    pub url: String,
+    pub token: String,
+    /// `None`: this call isn't encrypted.
+    pub secret: Option<String>,
 }
 
 /// A signed-in session. Cheap to clone.
@@ -147,6 +158,7 @@ impl Session {
                 resyncing: AtomicBool::new(false),
                 resync_wanted: AtomicBool::new(false),
                 realtime_options,
+                call_keys: Mutex::new(HashMap::new()),
                 sending: OnceLock::new(),
             }),
         }
@@ -761,26 +773,57 @@ impl Session {
     fn require_realtime(&self) -> Result<Realtime> {
         self.realtime().ok_or_else(|| Error::InvalidOperation("realtime channel is not started".into()))
     }
-
-    // ---------------------------------------------------------------- calls
-
-    /// LiveKit credentials for a chat's call, for this device. The device is the socket's `?device=`, as the
-    /// server requires.
-    pub async fn call_token(&self, room_id: &str) -> Result<CallToken> {
-        self.inner.api.call_token(room_id, &self.inner.device_id).await
+    /// Everything needed to join a chat's call: where, with what token, and the secret its media is sealed with. The
+    /// server says how the call is encrypted; without a key it asks for, this computer stays out rather than send in
+    /// the clear.
+    pub async fn call_access(&self, room_id: &str) -> Result<CallAccess> {
+        let e2ee = self.e2ee();
+        let mine = match &e2ee {
+            Some(e) => Some((e.device_id(), crate::e2ee::b64(&e.public_key()?))),
+            None => None,
+        };
+        let t = self.inner.api.call_token(room_id, &self.inner.device_id, mine.as_ref().map(|(d, k)| (d.as_str(), k.as_str()))).await?;
+        // Without a word (a server from before call keys) only encrypted chats have encrypted calls. Those stay encrypted
+        // whatever the server says.
+        let sealed_chat = self.find_room(room_id).map(|r| r.encrypted).unwrap_or(false);
+        let mode = match t.encryption.as_ref().map(|e| e.mode.as_str()).unwrap_or("none") {
+            "none" if sealed_chat => "chat",
+            m => m,
+        };
+        let secret = match mode {
+            "none" => None,
+            "chat" => Some(self.chat_call_secret(room_id)?),
+            "call" => {
+                let e2ee = e2ee.ok_or_else(|| Error::Crypto("This call is encrypted, and this computer has no key yet.".into()))?;
+                let held = self.inner.call_keys.lock().get(room_id).cloned();
+                let key = crate::call_key::obtain(&self.inner.api, &e2ee, room_id, t.encryption.clone().unwrap_or_default(), held).await?;
+                let secret = key.secret();
+                self.inner.call_keys.lock().insert(room_id.to_string(), key);
+                Some(secret)
+            }
+            other => return Err(Error::Crypto(format!("This call is encrypted in a way this version doesn't know ({other}). Update Hearth to join."))),
+        };
+        Ok(CallAccess { url: t.url.unwrap_or_default(), token: t.token.unwrap_or_default(), secret })
     }
 
-    /// The secret a call in this chat is sealed with, or `None` in an ordinary chat. All clients use the media key
-    /// in base64 text, so their frame keys come out the same. An encrypted chat whose key this device does not have
-    /// is an error: its call must not go out in the clear.
-    pub fn call_key(&self, room_id: &str) -> Result<Option<String>> {
-        if !self.find_room(room_id).map(|r| r.encrypted).unwrap_or(false) {
-            return Ok(None);
-        }
+    /// The secret made from the chat's own key. All clients use it in base64 text, so their frame keys come out the same.
+    fn chat_call_secret(&self, room_id: &str) -> Result<String> {
         match self.e2ee().and_then(|e| e.media_key(room_id)) {
-            Some(k) => Ok(Some(crate::e2ee::b64(&k))),
+            Some(k) => Ok(crate::e2ee::b64(&k)),
             None => Err(Error::Crypto("This call is end-to-end encrypted, and this device does not have the chat's key yet.".into())),
         }
+    }
+
+    /// Someone joining a call this computer is in needs its key.
+    fn hand_call_key(&self, room_id: String, key_id: String, to: crate::call_key::KeyDevice) {
+        let Some(key) = self.inner.call_keys.lock().get(&room_id).filter(|k| k.id == key_id).cloned() else { return };
+        let Some(e2ee) = self.e2ee() else { return };
+        let api = self.inner.api.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::call_key::hand_over(&api, &e2ee.device_id(), &room_id, &key, &to).await {
+                log::warn!("call: could not hand over the call's key: {e}");
+            }
+        });
     }
 
     pub async fn call_start(&self, room_id: &str) -> Result<()> {
@@ -796,6 +839,7 @@ impl Session {
         self.require_realtime()?.call_join(room_id).await
     }
     pub async fn call_leave(&self, room_id: &str) -> Result<()> {
+        self.inner.call_keys.lock().remove(room_id);
         self.require_realtime()?.call_leave(room_id).await
     }
     pub async fn call_end(&self, room_id: &str) -> Result<()> {
@@ -1017,8 +1061,12 @@ impl Session {
             RealtimeEvent::CallDeclined { room_id: Some(room_id), user_id } if !room_id.is_empty() => {
                 self.emit(SessionEvent::CallDeclined { room_id, user_id: opt(&user_id) })
             }
+            RealtimeEvent::CallKeyWant { room_id: Some(room_id), key_id: Some(key_id), device: Some(id), public_key: Some(public_key) } => {
+                self.hand_call_key(room_id, key_id, crate::call_key::KeyDevice { id, public_key });
+            }
             RealtimeEvent::CallEnd { room_id: Some(room_id) } if !room_id.is_empty() => {
                 self.inner.state.lock().active_calls.retain(|c| c.room_id.as_deref() != Some(room_id.as_str()));
+                self.inner.call_keys.lock().remove(&room_id);
                 self.emit(SessionEvent::CallEnded { room_id });
             }
             _ => {}
@@ -1078,7 +1126,7 @@ mod tests {
         let s = Session::new(ApiClient::new("https://example.invalid").unwrap(), &"d".repeat(100));
         assert_eq!(s.device_id().len(), 64);
         let rt = Realtime::new(s.api().base_url(), Arc::new(|| None), s.device_id(), RealtimeOptions::default());
-        assert!(rt.endpoint().as_str().ends_with(&format!("device={}", s.device_id())));
+        assert!(rt.endpoint().as_str().ends_with(&format!("device={}&callKeys=1", s.device_id())));
     }
 
     #[tokio::test]

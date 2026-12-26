@@ -798,10 +798,16 @@ impl ApiClient {
 
     /// LiveKit join credentials. `device` must be the same id the realtime socket was opened with
     /// (`/ws?device=`), so the server can match the LiveKit identity `userId:device` to the socket.
-    pub async fn call_token(&self, room_id: &str, device: &str) -> Result<CallToken> {
+    pub async fn call_token(&self, room_id: &str, device: &str, key: Option<(&str, &str)>) -> Result<CallToken> {
         let device = if device.is_empty() { "wlm" } else { device };
         let device: String = device.chars().take(64).collect();
-        self.post(&format!("api/rooms/{}/call/token", escape(room_id)), &json!({ "device": device })).await
+        let mut body = json!({ "device": device });
+        if let Some((key_device, public_key)) = key {
+            body["callKeys"] = json!(1);
+            body["keyDevice"] = json!(key_device);
+            body["publicKey"] = json!(public_key);
+        }
+        self.post(&format!("api/rooms/{}/call/token", escape(room_id)), &body).await
     }
 
     // ---------------------------------------------------------------- link previews, crash reports

@@ -82,17 +82,16 @@
 //!
 //! Signalling goes over the realtime socket; media uses the call token. **Device rule:** the call token is minted for the same
 //! device id the realtime socket connected with (`/ws?device=<id>`), so the server can tie the media connection to this
-//! socket. [`Session::call_token`] uses the session's device id for this; do not call [`ApiClient::call_token`] with another one.
+//! socket. [`Session::call_access`] uses the session's device id for this; do not call [`ApiClient::call_token`] with another one.
 //!
 //! ```no_run
 //! # async fn demo(session: hearth_core::Session) -> hearth_core::Result<()> {
+//! let access = session.call_access("room-id").await?;      // url and token for the media server, and the call's secret
 //! session.call_start("room-id").await?;                    // others get SessionEvent::IncomingCall
-//! let token = session.call_token("room-id").await?;        // { url, token, room } for the media server
-//! let key = session.call_key("room-id")?;                  // Some(secret) in encrypted chats: frame encryption
 //! session.call_state("room-id", true, false).await?;       // mic on, camera off
 //! session.call_leave("room-id").await?;
 //! // Answering: session.call_accept(room) then call_join(room); refusing: call_decline(room).
-//! # let _ = (token, key); Ok(()) }
+//! # let _ = access; Ok(()) }
 //! ```
 
 pub mod format;
@@ -103,6 +102,7 @@ pub mod backup;
 pub mod backup_service;
 pub mod backup_sync;
 pub mod backup_targets;
+pub mod call_key;
 pub mod e2ee;
 pub mod error;
 pub mod history;
