@@ -9,29 +9,23 @@ class UplinkTest {
         (from until to step 2).mapNotNull { at -> val before = sending; look(at, kbps * 1000, heldBack, two).takeIf { it != before }?.let { at to it } }
 
     @Test fun aGoodLineIsLeftAlone() = assertEquals(emptyList<Any>(), Uplink(NEED).run(0, 120, 4000, false))
-    @Test fun oneOnASlowLine() = assertEquals(listOf(16L to Sending.One), Uplink(NEED).run(0, 60, 900, true))
+    @Test fun oneOnASlowLine() = assertEquals(listOf(36L to Sending.One), Uplink(NEED).run(0, 60, 900, true))
     @Test fun aPictureThatNeedsLittle() = assertEquals(emptyList<Any>(), Uplink(NEED).run(0, 120, 900, false))
 
     @Test fun everySizeInAGroup() {
         val u = Uplink(NEED)
         assertEquals(emptyList<Any>(), u.run(0, 60, 900, true, two = false))
-        assertEquals(listOf(66L to Sending.One), u.run(60, 80, 900, true))
-        assertEquals(listOf(80L to Sending.All), u.run(80, 90, 900, true, two = false))
+        assertEquals(listOf(76L to Sending.One), u.run(60, 90, 900, true))
+        assertEquals(listOf(90L to Sending.All), u.run(90, 100, 900, true, two = false))
     }
 
-    @Test fun waitsLongerAfterEachFailure() {
+    @Test fun changesOnceEachWayAtMost() {
         val u = Uplink(NEED)
-        u.run(0, 20, 900, true)
-        assertEquals(listOf(36L to Sending.All), u.run(20, 60, 3000, false))
-        assertEquals(listOf(66L to Sending.One), u.run(60, 80, 900, true))
-        assertEquals(listOf(100L to Sending.All), u.run(80, 140, 3000, false))
-    }
-
-    @Test fun forgetsTheOldLine() {
-        val u = Uplink(NEED)
-        u.run(0, 20, 900, true)
-        u.newLine(20)
-        assertEquals(listOf(40L to Sending.All), u.run(20, 60, 3000, false))
+        u.run(0, 50, 900, true)
+        assertEquals(listOf(116L to Sending.All), u.run(50, 200, 3000, false))
+        assertEquals(emptyList<Any>(), u.run(200, 900, 900, true))
+        u.newLine(900)
+        assertEquals(listOf(936L to Sending.One), u.run(900, 960, 900, true))
     }
 
     @Test fun aStarvedBigPictureIsHeldBack() {
