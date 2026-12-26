@@ -4,6 +4,7 @@ package org.hearth.messenger.call
  * How my camera goes out. Normally in three sizes at once, so that everyone in the call gets the one their own line can take. On a slow upload
  * (mobile data) the three compete: the small ones are paid for first, the big one never fits, and the other person sees 360 or 180 lines while
  * part of the line stays unused. With only one other person in the call one picture that adapts to the line looks much better, so that is sent then.
+ * Changing takes the picture away for a second or two, so on one line it happens at most once each way.
  *
  * The same rule and numbers are in the web app (uplink.ts) and the desktop app (uplink.rs): change all three together.
  */
@@ -18,8 +19,7 @@ class Uplink(
     private var changed: Long? = null
     private var weak: Long? = null
     private var good: Long? = null
-    private var patience = GOOD_FOR
-    private var triedBefore = false
+    private var wentBack = false
 
     /**
      * What to send from now on. [at] is in seconds from any start, [available] is what the network could take (null when not known yet),
@@ -33,15 +33,13 @@ class Uplink(
         }
         if (available == null || at - since < SETTLE) return sending
         if (sending == Sending.All) {
-            weak = if (heldBack && available < need * 3 / 4) weak ?: at else null
-            if (weak?.let { at - it >= WEAK_FOR } == true) {
-                patience = if (triedBefore && at - since < SOON) minOf(patience * 2, GOOD_FOR_MOST) else GOOD_FOR
-                change(Sending.One, at)
-            }
+            // Below this the big picture doesn't fit next to the small ones, or only just.
+            weak = if (heldBack && !wentBack && available < need * 45 / 100) weak ?: at else null
+            if (weak?.let { at - it >= WEAK_FOR } == true) change(Sending.One, at)
         } else {
             good = if (available >= need * 11 / 10) good ?: at else null
-            if (good?.let { at - it >= patience } == true) {
-                triedBefore = true
+            if (good?.let { at - it >= GOOD_FOR } == true) {
+                wentBack = true
                 change(Sending.All, at)
             }
         }
@@ -52,8 +50,7 @@ class Uplink(
     fun newLine(at: Long) {
         changed = at
         weak = null; good = null
-        patience = GOOD_FOR
-        triedBefore = false
+        wentBack = false
     }
 
     private fun change(to: Sending, at: Long) {
@@ -62,7 +59,7 @@ class Uplink(
         weak = null; good = null
     }
 
-    /** One of the sizes being sent, with its pictures a second and the reason WebRTC gives for holding it back. */
+    /** One of the sizes being sent (not those nobody wants, which stand still on purpose), with its pictures a second and the reason WebRTC gives for holding it back. */
     data class Size(val biggest: Boolean, val rate: Double, val reason: String?)
 
     companion object {
@@ -80,11 +77,8 @@ class Uplink(
         }
 
         /** A new picture needs this long before the estimate of the line means anything. */
-        private const val SETTLE = 10L
-        private const val WEAK_FOR = 6L
-        private const val GOOD_FOR = 10L
-        private const val GOOD_FOR_MOST = 300L
-        /** Going back to three sizes and failing again within this time makes the next try wait twice as long. */
-        private const val SOON = 60L
+        private const val SETTLE = 20L
+        private const val WEAK_FOR = 15L
+        private const val GOOD_FOR = 60L
     }
 }
