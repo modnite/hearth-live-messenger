@@ -235,7 +235,10 @@ fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mi
     )
     DisposableEffect(track, room) {
         val view = renderer[0]
-        if (view != null && track != null) track.addRenderer(view)
+        // A held picture's track may be gone already (see HeldCameras).
+        // A camera that stops can send one last black picture of a few pixels: the picture before it stays instead.
+        val pictures = livekit.org.webrtc.VideoSink { frame -> if (frame.rotatedWidth > 16 && frame.rotatedHeight > 16) view?.onFrame(frame) }
+        if (view != null && track != null) runCatching { track.addRenderer(pictures) }
         // A second listener on the same track, only to learn the picture's real shape: the renderer itself reports nothing unless it is
         // given an events object when it is set up, and the room sets it up without one.
         val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -245,15 +248,15 @@ fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mi
         val shape = livekit.org.webrtc.VideoSink { frame ->
             val w = frame.rotatedWidth
             val h = frame.rotatedHeight
-            if (w > 0 && h > 0) {
+            if (w > 16 && h > 16) {
                 val r = w.toFloat() / h
                 if (Math.abs(r - last) > 0.01f) { last = r; main.post { if (!disposed) ratioCallback?.invoke(r) } }
             }
         }
-        if (track != null) track.addRenderer(shape)
+        if (track != null) runCatching { track.addRenderer(shape) }
         onDispose {
             disposed = true
-            if (view != null && track != null) runCatching { track.removeRenderer(view) }
+            if (view != null && track != null) runCatching { track.removeRenderer(pictures) }
             if (track != null) runCatching { track.removeRenderer(shape) }
         }
     }
@@ -679,7 +682,8 @@ private fun PersonTile(controller: CallController, p: CallPerson, modifier: Modi
                 val shape = if (showFit) {
                     if (maxWidth.value / maxHeight.value < ratio) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxHeight().aspectRatio(ratio)
                 } else Modifier.fillMaxSize()
-                key(track) {
+                // Not a new view for a new track: the last picture stays until the new one's first (a camera that is sent anew).
+                key(p.identity, controller.room) {
                     VideoView(
                         controller.room, track, shape,
                         mirror = mirrorSelf && p.isLocal && controller.state.value.lens?.front == true, fill = !showFit,
@@ -819,7 +823,7 @@ fun CallMini(controller: CallController, state: CallState, modifier: Modifier = 
             onOpen, controller::toggleMic, controller::hangup,
         ) {
             val track = person?.screen ?: person?.camera?.takeIf { person.camOn }
-            if (track != null) key(track) { VideoView(controller.room, track, Modifier.fillMaxSize(), fill = false) }
+            if (track != null) key(person?.identity, person?.screen != null, controller.room) { VideoView(controller.room, track, Modifier.fillMaxSize(), fill = false) }
             else {
                 val app = LocalContext.current.hearth
                 val user = app.repo.users.collectAsState().value[person?.userId]
