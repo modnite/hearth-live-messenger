@@ -9,6 +9,7 @@ use livekit::webrtc::stats::{OutboundRtpStats, RtcStats};
 /// Of a share at its largest, so half of any other.
 pub const SIZE: (u32, u32) = (960, 540);
 pub const FPS: u32 = 15;
+/// rtp_parameters.cpp knows it by this.
 const BITRATE: u64 = 450_000;
 
 pub fn preset() -> VideoPreset {

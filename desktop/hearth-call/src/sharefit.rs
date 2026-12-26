@@ -53,13 +53,19 @@ pub struct ShareFit {
     patience: u32,
     /// Looks since a larger size was tried.
     tried: Option<u32>,
+    /// What WebRTC thought the line takes, at the last look.
+    line: f64,
 }
 
 impl ShareFit {
     /// Once a second. `sent`: pictures that went out in that second.
-    pub fn look(&mut self, flow: &Flow, sent: f64) {
+    /// `line`: what WebRTC thinks the line takes. It begins low on every line, and while it still goes up nothing is known.
+    pub fn look(&mut self, flow: &Flow, sent: f64, line: f64) {
+        let rising = line > std::mem::replace(&mut self.line, line) * 1.1;
         let taken = flow.taken.swap(0, Ordering::Relaxed) as f64;
-        if flow.moving.load(Ordering::Relaxed) {
+        if rising && sent < taken * ENOUGH {
+            self.choppy = 0;
+        } else if flow.moving.load(Ordering::Relaxed) {
             let before = self.level;
             let lines = self.step(taken, sent);
             if self.level != before {

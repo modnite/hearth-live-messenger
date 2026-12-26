@@ -566,7 +566,11 @@ impl CallEngine {
         };
         // not sent at all while the line has just begun, or while everybody watching gets the small one
         if let Some(o) = small::whole(stats, source).filter(|o| o.outbound.active && o.outbound.frames_per_second > 0.0) {
-            fit.look(&self.inner.share_flow, o.outbound.frames_per_second);
+            let line = stats.iter().filter_map(|s| match s {
+                RtcStats::CandidatePair(p) => Some(p.candidate_pair.available_outgoing_bitrate),
+                _ => None,
+            });
+            fit.look(&self.inner.share_flow, o.outbound.frames_per_second, line.fold(0.0, f64::max));
         }
     }
 
