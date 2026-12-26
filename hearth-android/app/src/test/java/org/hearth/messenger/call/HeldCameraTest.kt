@@ -29,4 +29,19 @@ class HeldCameraTest {
         held.keepOnly(setOf("b"))
         assertEquals(Shown<String>(null), held.look("a", 10, CameraNow.None))
     }
+
+    @Test fun whileMyLineIsGoneNothingRunsOut() {
+        held.look("a", 1_000, CameraNow.None)
+        held.renew()
+        assertEquals(Shown("old", 5_000), held.look("a", 20_000, CameraNow.Coming))
+    }
+
+    @Test fun whoComesStraightBackKeepsTheirPlace() {
+        val people = HeldPeople<String> { it }
+        assertEquals(listOf("a", "b"), people.look(0, listOf("a", "b")).people)
+        assertEquals(HeldPeople.Shown(listOf("a", "b"), 2_000), people.look(100, listOf("b")))
+        assertEquals(HeldPeople.Shown(listOf("a", "b")), people.look(900, listOf("b", "a")))
+        people.look(1_000, listOf("b"))
+        assertEquals(HeldPeople.Shown(listOf("b")), people.look(3_000, listOf("b")))
+    }
 }

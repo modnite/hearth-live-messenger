@@ -6,7 +6,7 @@ One entry per release. All dates are 2026.
 - Picking another screen sharing quality works right away, also while you are sharing.
 - The icon has Hearth's sky behind the butterfly instead of white, and turns dark in dark mode.
 - The butterfly sits in the middle of its icon.
-- Fixed: in a call, other people's cameras went off and on by themselves. Their app was changing how it sends the picture; the old picture now stays until the new one is there.
+- Fixed: people's cameras went off and on by themselves in calls. When your camera has to be sent another way, the new picture now runs before the old one stops. When someone's connection moves to another network or is repaired, their last picture and their place stay until it is back.
 - Fixed: in a call with one other person your camera could switch the way it is sent again and again, and they lost your picture for a second or two each time.
 - Call settings have a Noise cancelling switch. It was always on before, and still is unless you turn it off.
 
