@@ -195,10 +195,18 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     /** The words of a message, or null when this phone cannot read them (no key yet, or an old-format message). */
     fun decryptText(roomId: String, body: String): String? {
         if (!body.startsWith("enc:v2:")) return null
+        // The screens ask for the same words again with everything that changes in a chat. Every sealed body is its own, so it names its words.
+        val known = roomId + body
+        synchronized(opened) { opened[known] }?.let { return it }
         val parts = body.split(':')
         if (parts.size != 5) return null
         val key = roomKey(parts[2], roomId, "chat") ?: return null
-        return runCatching { String(open(key, ub64(parts[3]), ub64(parts[4]))) }.getOrNull()
+        return runCatching { String(open(key, ub64(parts[3]), ub64(parts[4]))) }.getOrNull()?.also { synchronized(opened) { opened[known] = it } }
+    }
+
+    /** What was unsealed, the 3000 used last. */
+    private val opened = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 3000
     }
 
     fun encryptText(roomId: String, text: String): String {
@@ -231,6 +239,7 @@ class E2ee(private val store: SessionStore, private val api: Api) {
     fun mediaKey(roomId: String): ByteArray? = roomKey(latest, roomId, "media")
 
     fun clear() {
+        synchronized(opened) { opened.clear() }
         keys.clear()
         latest = null
         _status.value = E2eeStatus.Unknown

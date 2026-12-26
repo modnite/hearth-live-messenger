@@ -201,8 +201,16 @@ val LocalCallControls = androidx.compose.runtime.compositionLocalOf { true }
  * after any turn the sender's phone applied), which is what decides whether it fits a tile or a floating window.
  */
 @Composable
-fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mirror: Boolean = false, fill: Boolean = true, onRatio: ((Float) -> Unit)? = null) {
+fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mirror: Boolean = false, fill: Boolean = true, onRatio: ((Float) -> Unit)? = null, onLines: ((Int?) -> Unit)? = null) {
     if (room == null) return
+    // How large the picture is drawn, for whoever asks for it to be sent (see PictureSizes).
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var drawn by remember { mutableStateOf(0f) }
+    val linesCallback by androidx.compose.runtime.rememberUpdatedState(onLines)
+    if (onLines != null) {
+        LaunchedEffect(box, drawn, fill) { if (box.width > 0 && box.height > 0) linesCallback?.invoke(org.hearth.messenger.call.PictureSizes.lines(box.width, box.height, drawn, fill)) }
+        DisposableEffect(Unit) { onDispose { linesCallback?.invoke(null) } }
+    }
     val renderer = remember { arrayOfNulls<TextureViewRenderer>(1) }
     // What the view was last given. Setting the scaling type or the mirror asks the view for a new layout every time, even when nothing
     // changed, and this function runs again whenever the call's state moves, so setting them blindly made every tile re-lay itself out all
@@ -210,7 +218,7 @@ fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mi
     val applied = remember { arrayOf<Any?>(null, null) }
     val ratioCallback by androidx.compose.runtime.rememberUpdatedState(onRatio)
     AndroidView(
-        modifier = modifier,
+        modifier = if (onLines == null) modifier else modifier.onSizeChanged { box = it },
         factory = { ctx ->
             TextureViewRenderer(ctx).also {
                 room.initVideoRenderer(it)
@@ -250,7 +258,7 @@ fun VideoView(room: Room?, track: VideoTrack?, modifier: Modifier = Modifier, mi
             val h = frame.rotatedHeight
             if (w > 16 && h > 16) {
                 val r = w.toFloat() / h
-                if (Math.abs(r - last) > 0.01f) { last = r; main.post { if (!disposed) ratioCallback?.invoke(r) } }
+                if (Math.abs(r - last) > 0.01f) { last = r; main.post { if (!disposed) { drawn = r; ratioCallback?.invoke(r) } } }
             }
         }
         if (track != null) runCatching { track.addRenderer(shape) }
@@ -823,7 +831,10 @@ fun CallMini(controller: CallController, state: CallState, modifier: Modifier = 
             onOpen, controller::toggleMic, controller::hangup,
         ) {
             val track = person?.screen ?: person?.camera?.takeIf { person.camOn }
-            if (track != null) key(person?.identity, person?.screen != null, controller.room) { VideoView(controller.room, track, Modifier.fillMaxSize(), fill = false) }
+            if (track != null) key(person?.identity, person?.screen != null, controller.room) {
+                val tile = remember { Any() }
+                VideoView(controller.room, track, Modifier.fillMaxSize(), fill = false, onLines = person?.identity?.takeIf { person.screen == null }?.let { id -> { controller.noteTile(tile, id, it) } })
+            }
             else {
                 val app = LocalContext.current.hearth
                 val user = app.repo.users.collectAsState().value[person?.userId]

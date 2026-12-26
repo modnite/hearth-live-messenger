@@ -232,7 +232,9 @@ fun Transcript(
                 when (l) {
                     is Line.Msg -> Column(verticalArrangement = Arrangement.spacedBy(if (org.hearth.messenger.ui.hearth.HearthLook.compact) 2.dp else 6.dp)) {
                         if (l.who != null) Who(l.who, l.mine, busyWall)
-                        Bubble(l, { onTap(l) }, { onHold(l) }, { onChip(l, it) }, attachmentFor(l))
+                        // Kept, or every bubble on screen is made anew whenever anything in the chat changes.
+                        val attachment = androidx.compose.runtime.remember(l, attachmentFor) { attachmentFor(l) }
+                        Bubble(l, { onTap(l) }, { onHold(l) }, { onChip(l, it) }, attachment)
                     }
                     is Line.System -> SystemLine(l.text, busyWall)
                     is Line.Note -> Text(l.text, style = H.body.copy(fontSize = 11.sp, color = H.TextFaint), modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp).onWall(busyWall))
