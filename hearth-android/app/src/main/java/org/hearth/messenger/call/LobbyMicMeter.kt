@@ -42,7 +42,8 @@ class LobbyMicMeter(private val scope: CoroutineScope) {
             var shown = 0f
             while (isActive) {
                 val n = r.read(buf, 0, buf.size)
-                if (n <= 0) continue
+                if (n < 0) break // the microphone was taken away: asking again would go round without a pause
+                if (n == 0) { kotlinx.coroutines.delay(50); continue }
                 shown = smooth(shown, levelOf(buf, n))
                 _level.value = shown
             }
