@@ -194,6 +194,7 @@ pub struct AtWork(&'static str);
 
 pub const CHECK: &str = "check";
 pub const SHARE: &str = "share";
+pub const CAMERA: &str = "camera";
 
 fn note(what: &str) -> PathBuf {
     std::env::temp_dir().join(format!("hearth-chip-{what}-{}", env!("CARGO_PKG_VERSION")))
@@ -201,7 +202,7 @@ fn note(what: &str) -> PathBuf {
 
 impl AtWork {
     pub fn crashed_before() -> bool {
-        [CHECK, SHARE].iter().any(|what| std::fs::read(note(what)).is_ok_and(|n| n.len() >= 2))
+        [CHECK, SHARE, CAMERA].iter().any(|what| std::fs::read(note(what)).is_ok_and(|n| n.len() >= 2))
     }
 
     pub fn begin(what: &'static str) -> AtWork {

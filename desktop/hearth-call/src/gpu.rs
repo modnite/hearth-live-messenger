@@ -61,6 +61,26 @@ impl Chip {
         unsafe { Ok(self.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.AdapterLuid) }
     }
 
+    /// A picture for the encoder that the processor writes.
+    pub fn upload(&self, (w, h): (u32, u32)) -> Result<ID3D11Texture2D> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut texture = None;
+        // SAFETY: a complete description and a valid out-pointer.
+        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture))? };
+        texture.ok_or_else(|| E_FAIL.into())
+    }
+
     pub fn texture(&self, (w, h): (u32, u32), format: DXGI_FORMAT, bind: D3D11_BIND_FLAG, read: bool) -> Result<ID3D11Texture2D> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
@@ -234,7 +254,7 @@ impl Encoder {
         // what a driver doesn't know it goes without; only the types have to be right
         let set = |what: &GUID, value: VARIANT| {
             if let Err(e) = codec.SetValue(what, &value) {
-                log::debug!("screen share: {name} leaves out {what:?} ({e})");
+                log::debug!("graphics chip: {name} leaves out {what:?} ({e})");
             }
         };
         set(&CODECAPI_AVEncCommonRateControlMode, VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
@@ -288,13 +308,13 @@ impl Encoder {
         };
         let theirs = Moved((transform.clone(), events, turn.clone(), asks.clone(), broken.clone(), out));
         std::thread::Builder::new()
-            .name("screen-encoder".into())
+            .name("chip-encoder".into())
             .spawn(move || {
                 let (transform, events, turn, asks, broken, out) = theirs.get();
                 // SAFETY: only this thread takes events and output.
                 if let Err(e) = unsafe { Self::finish(&transform, &events, &turn, &asks, out) } {
                     if e.code() != MF_E_SHUTDOWN {
-                        log::warn!("screen share: the encoder stopped: {e}");
+                        log::warn!("graphics chip: the encoder stopped: {e}");
                     }
                 }
                 drop((transform, events));
@@ -428,7 +448,7 @@ impl Encoder {
         let _mine = self.turn.lock();
         // SAFETY: a setting of a live encoder.
         if let Err(e) = unsafe { self.codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate)) } {
-            log::debug!("screen share: bitrate not taken ({e})");
+            log::debug!("graphics chip: bitrate not taken ({e})");
         }
     }
 }
