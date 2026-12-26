@@ -134,6 +134,7 @@ class CameraCostTest {
         val tokenB = args.getString("tokenB")
         assumeTrue("no call server given", url != null && tokenB != null)
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        System.loadLibrary("lkjingle_peerconnection_so") // the key needs it before LiveKit has loaded it
         fun sealed() = RoomOptions(dynacast = true, e2eeOptions = E2EEOptions(keyProvider = BaseKeyProvider().also { it.setSharedKey("a key for this test only") }))
         val sender = LiveKit.create(app, sealed())
         val viewer = LiveKit.create(app, sealed())
