@@ -490,6 +490,8 @@ mod test {
     struct Fake {
         size: (u32, u32),
         encoder: Encoder,
+        /// Not told to the encoder yet: it only listens once it has had a picture.
+        bitrate: Option<u32>,
         out: Out,
     }
 
@@ -500,7 +502,7 @@ mod test {
         let how = EncoderConfig::new().bitrate(BitRate::from_bps(bitrate)).max_frame_rate(FrameRate::from_hz(fps as f32));
         let encoder = Encoder::with_api_config(api, how).map_err(|e| e.to_string())?;
         log::info!("video: the test chip compresses {}x{}", size.0, size.1);
-        Ok(Box::new(Fake { size, encoder, out }))
+        Ok(Box::new(Fake { size, encoder, bitrate: None, out }))
     }
 
     impl Encode for Fake {
@@ -514,6 +516,15 @@ mod test {
                 Ok(made) => {
                     let key = matches!(made.frame_type(), FrameType::IDR | FrameType::I);
                     let data = made.to_vec();
+                    if let Some(bitrate) = self.bitrate.take() {
+                        // SBitrateInfo for all layers (4), ENCODER_OPTION_BITRATE is 5
+                        let mut info = [4i32, bitrate as i32];
+                        // SAFETY: the library takes a copy.
+                        let said = unsafe { self.encoder.raw_api().set_option(5, info.as_mut_ptr() as *mut c_void) };
+                        if said != 0 {
+                            log::warn!("video: the test chip doesn't take {bitrate} bit/s ({said})");
+                        }
+                    }
                     if !data.is_empty() {
                         (self.out)(&data, time, key);
                     }
@@ -523,6 +534,8 @@ mod test {
             }
         }
 
-        fn rate(&mut self, _: u32) {}
+        fn rate(&mut self, bitrate: u32) {
+            self.bitrate = Some(bitrate);
+        }
     }
 }
