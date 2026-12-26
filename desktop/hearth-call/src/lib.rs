@@ -59,6 +59,7 @@ use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
+use livekit::track::VideoQuality;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
     I420Buffer, RtcVideoSource, VideoBuffer, VideoFrame, VideoResolution, VideoRotation,
@@ -404,7 +405,7 @@ impl CallEngine {
         for (_, p) in room.remote_participants() {
             for (_, publication) in p.track_publications() {
                 match publication.track() {
-                    Some(RemoteTrack::Video(v)) => self.start_video_reader(publication.sid().to_string(), picture_key(&p.identity().to_string(), publication.source()), v, generation),
+                    Some(RemoteTrack::Video(v)) => self.start_video_reader(&publication, picture_key(&p.identity().to_string(), publication.source()), v, generation),
                     Some(RemoteTrack::Audio(a)) => self.start_voice(publication.sid().to_string(), p.identity().to_string(), a),
                     None => {}
                 }
@@ -583,7 +584,7 @@ impl CallEngine {
                 RoomEvent::TrackSubscribed { track, publication, participant } => {
                     let identity = participant.identity().to_string();
                     match track {
-                        RemoteTrack::Video(v) => self.start_video_reader(publication.sid().to_string(), picture_key(&identity, publication.source()), v, generation),
+                        RemoteTrack::Video(v) => self.start_video_reader(&publication, picture_key(&identity, publication.source()), v, generation),
                         RemoteTrack::Audio(a) => self.start_voice(publication.sid().to_string(), identity, a),
                     }
                     self.report_participants();
@@ -708,7 +709,9 @@ impl CallEngine {
         });
     }
 
-    fn start_video_reader(&self, sid: String, identity: String, track: RemoteVideoTrack, generation: u64) {
+    fn start_video_reader(&self, publication: &RemoteTrackPublication, identity: String, track: RemoteVideoTrack, generation: u64) {
+        let publication = publication.clone();
+        let sid = publication.sid().to_string();
         let own = sid.clone();
         let me = self.clone();
         let id = identity.clone();
@@ -717,6 +720,7 @@ impl CallEngine {
             let subscribed = std::time::Instant::now();
             let mut first = true;
             let mut pace = Pace::new();
+            let mut asked = Asked::new();
             // the last picture as it came, for when the space it is shown in changes and no new one comes
             let mut last: Option<(I420Buffer, (u32, u32))> = None;
             loop {
@@ -730,7 +734,8 @@ impl CallEngine {
                                 break;
                             }
                         }
-                        if let Some((full, made)) = last.as_mut().filter(|_| !pace.late()) {
+                        me.ask_for_size(&publication, &id, &mut asked);
+                        if let Some((full, made)) = last.as_mut().filter(|_| !pace.late() && !me.hidden()) {
                             let size = me.size_for(&id, (full.width(), full.height()));
                             if size != *made {
                                 *made = size;
@@ -766,8 +771,13 @@ impl CallEngine {
                 if !pace.came(subscribed.elapsed().as_micros() as i64, frame.timestamp_us, began) {
                     continue;
                 }
-                let size = pace.size((w, h), me.size_for(&id, (w, h)), began);
+                me.ask_for_size(&publication, &id, &mut asked);
                 let mut full = frame.buffer.to_i420();
+                if me.hidden() {
+                    last = Some((full, (0, 0)));
+                    continue;
+                }
+                let size = pace.size((w, h), me.size_for(&id, (w, h)), began);
                 let picture = screen::picture_in(&mut full, size);
                 pace.made(began.elapsed(), Instant::now());
                 me.inner.pictures.lock().insert(id.clone(), picture);
@@ -778,6 +788,20 @@ impl CallEngine {
             old.abort();
         }
         let _ = identity;
+    }
+
+    /// Tells the server how large this camera is shown here. It asks the camera's owner only for the sizes somebody
+    /// shows, and the largest costs their computer as much as everything else in the call together.
+    fn ask_for_size(&self, publication: &RemoteTrackPublication, id: &str, asked: &mut Asked) {
+        let TrackDimension(w, h) = publication.dimension();
+        if publication.source() != TrackSource::Camera || !publication.simulcasted() || w.max(h) < 960 {
+            return; // less than three sizes
+        }
+        let shown = self.inner.shown.lock().get(id).copied();
+        if let Some(quality) = asked.look(quality_for((w, h), shown, self.hidden()), Instant::now()) {
+            log::info!("call: asking for {quality:?} of {id} ({w}x{h}, shown in {shown:?})");
+            publication.set_video_quality(quality);
+        }
     }
 
     // ------------------------------------------------------------------ voices
@@ -1480,6 +1504,45 @@ fn picture_key(identity: &str, source: TrackSource) -> String {
     }
 }
 
+/// Which of the three sizes of a camera (all, half and a quarter of its width) is enough for the space it is shown in.
+fn quality_for(full: (u32, u32), shown: Option<((u32, u32), bool)>, hidden: bool) -> VideoQuality {
+    let Some((space, fill)) = shown else { return VideoQuality::High };
+    match shown_size(full, space, fill) {
+        _ if hidden => VideoQuality::Low,
+        // a tenth larger than it came can't be seen
+        Some((_, h)) if h as f32 <= full.1 as f32 * 0.55 => VideoQuality::Medium,
+        _ => VideoQuality::High,
+    }
+}
+
+/// What was last asked for. More is asked for at once, less only when it has been enough for a while.
+struct Asked {
+    quality: VideoQuality,
+    enough_since: Option<Instant>,
+}
+
+impl Asked {
+    const WAIT: Duration = Duration::from_secs(3);
+
+    fn new() -> Asked {
+        Asked { quality: VideoQuality::High, enough_since: None }
+    }
+
+    /// The quality to ask for now, when it is another one.
+    fn look(&mut self, wanted: VideoQuality, now: Instant) -> Option<VideoQuality> {
+        if wanted >= self.quality {
+            self.enough_since = None;
+        } else if now.duration_since(*self.enough_since.get_or_insert(now)) < Self::WAIT {
+            return None;
+        }
+        if wanted == self.quality {
+            return None;
+        }
+        (self.quality, self.enough_since) = (wanted, None);
+        Some(wanted)
+    }
+}
+
 /// The size to make a picture in for the space it is shown in; `None` when it stays as it is.
 fn shown_size((w, h): (u32, u32), space: (u32, u32), fill: bool) -> Option<(u32, u32)> {
     // past this the rest is left to the window, so that a huge screen doesn't cost more than it shows
@@ -1583,6 +1646,28 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_no_more_than_is_shown() {
+        use VideoQuality::*;
+        let hd = (1280, 720);
+        assert_eq!(quality_for(hd, Some(((352, 264), true)), false), Medium);
+        assert_eq!(quality_for(hd, Some(((930, 700), true)), false), High);
+        assert_eq!(quality_for(hd, Some(((930, 700), true)), true), Low);
+        assert_eq!(quality_for(hd, None, false), High);
+        assert_eq!(quality_for(hd, Some(((0, 0), true)), false), High);
+        assert_eq!(quality_for((720, 1280), Some(((352, 264), false)), false), Medium);
+
+        let (mut a, t) = (Asked::new(), Instant::now());
+        let at = |s: u64| t + Duration::from_secs(s);
+        assert_eq!(a.look(High, at(0)), None);
+        assert_eq!(a.look(Medium, at(1)), None);
+        assert_eq!(a.look(High, at(2)), None);
+        assert_eq!(a.look(Medium, at(3)), None);
+        assert_eq!(a.look(Medium, at(6)), Some(Medium));
+        assert_eq!(a.look(Medium, at(20)), None);
+        assert_eq!(a.look(High, at(21)), Some(High));
+    }
+
+    #[test]
     fn every_version_has_the_cameras_rate() {
         for (rate, most) in [(30, 3_000_000), (60, 4_242_640)] {
             let o = camera_options(1280, 720, rate, false);
@@ -1654,7 +1739,7 @@ mod tests {
         std::thread::spawn(move || {
             for n in 0..30 * 14u32 {
                 let rgba: Vec<u8> = (0..640u32 * 360).flat_map(|i| [(i + n * 7) as u8, (i / 640) as u8, n as u8, 255]).collect();
-                feeder.on_camera_picture(Picture::new(640, 360, rgba), 30);
+                feeder.on_camera_picture(pixels::from_rgba(&rgba, 640, 360), model::now_us(), 30);
                 std::thread::sleep(Duration::from_millis(33));
             }
         });
