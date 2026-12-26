@@ -516,8 +516,24 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
     }
 
     // ------------------------------------------------------------------ calls
-    suspend fun callToken(roomId: String, device: String): CallToken =
-        post("/api/rooms/$roomId/call/token", buildJsonObject { put("device", device) })
+    suspend fun callToken(roomId: String, device: String, publicKey: String): CallToken =
+        post("/api/rooms/$roomId/call/token", buildJsonObject { put("device", device); put("callKeys", 1); put("keyDevice", device); put("publicKey", publicKey) })
+
+    /** Everyone a call's key is wrapped to. */
+    suspend fun callDevices(roomId: String): List<CallDevice> = get<CallDevices>("/api/rooms/$roomId/call/devices").devices
+
+    suspend fun callKey(roomId: String, device: String): CallKeyNow =
+        get("/api/rooms/$roomId/call/key?keyDevice=" + java.net.URLEncoder.encode(device, "UTF-8"))
+
+    /** Offers a key for the call, or more wraps of the one it has. The answer is the key that counts. */
+    suspend fun callKeyClaim(roomId: String, device: String, keyId: String, wraps: List<Pair<String, WrapDto>>): CallKeyNow =
+        post(
+            "/api/rooms/$roomId/call/key",
+            buildJsonObject {
+                put("keyDevice", device); put("keyId", keyId)
+                put("wraps", kotlinx.serialization.json.JsonArray(wraps.map { (to, w) -> buildJsonObject { put("device", to); put("eph", w.eph); put("n", w.n); put("ct", w.ct) } }))
+            },
+        )
 
     // ------------------------------------------------------------------ invites
     suspend fun createInvite(): String =

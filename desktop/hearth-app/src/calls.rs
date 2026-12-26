@@ -30,6 +30,8 @@ pub struct CallCtl {
     awake: RefCell<Option<crate::keep_awake::KeepAwake>>,
     /// Counts the attempts to join, so an answer to an older one is ignored.
     attempt: Cell<u32>,
+    /// The others still have to be rung, once this computer has what it takes to be in the call.
+    ring: Arc<AtomicBool>,
     /// Attempts that failed since the call was last connected.
     failures: Cell<u32>,
     /// The layout from before a shared screen took the large place, put back when the sharing ends.
@@ -96,6 +98,7 @@ impl CallCtl {
             closed: Cell::new(false),
             awake: RefCell::new(None),
             attempt: Cell::new(0),
+            ring: Arc::new(AtomicBool::new(false)),
             failures: Cell::new(0),
             before_share: RefCell::new(None),
             choices: RefCell::new(vec![]),
@@ -681,17 +684,21 @@ impl CallCtl {
         let engine = self.engine.clone();
         let room = self.room_id.clone();
         let (mic, cam) = (self.win.get_mic_on(), self.win.get_camera_on());
+        let ring = self.ring.clone();
         tokio::spawn(async move {
             let r = async {
-                // asked for each time: the chat's key may have arrived or changed since
-                let key = s.call_key(&room).map_err(|e| (e.to_string(), false))?;
+                // asked for each time: the call's key may have arrived or changed since
                 step("asking for a call token");
-                let t = s.call_token(&room).await.map_err(|e| {
+                let a = s.call_access(&room).await.map_err(|e| {
                     let refused = matches!(&e, hearth_core::error::Error::Api(a) if matches!(a.status, 403 | 404));
                     (friendly(&e), refused)
                 })?;
-                step("joining the media room");
-                engine.join(&t.url.unwrap_or_default(), &t.token.unwrap_or_default(), mic, cam, key.as_deref()).await.map_err(|e| (e, false))
+                // Only now: nobody is rung for a call this computer can't be in.
+                if ring.swap(false, Ordering::SeqCst) {
+                    let _ = s.call_start(&room).await;
+                }
+                step(if a.secret.is_some() { "joining the media room, encrypted" } else { "joining the media room, not encrypted" });
+                engine.join(&a.url, &a.token, mic, cam, a.secret.as_deref()).await.map_err(|e| (e, false))
             }
             .await;
             if let Err((msg, refused)) = r {
@@ -772,6 +779,7 @@ impl CallCtl {
         if self.closed.replace(true) {
             return;
         }
+        self.ring.store(false, Ordering::SeqCst);
         self.choosing.borrow().store(true, Ordering::SeqCst);
         self.timers.borrow_mut().clear();
         drop(self.awake.borrow_mut().take());
@@ -809,14 +817,6 @@ pub fn start(app: &Rc<App>, room_id: &str) {
         crate::ring::answer(app, room_id);
         return;
     }
-    // Without the chat's key this computer could not join, so nobody is rung for it.
-    if let Some(Err(e)) = app.session().map(|s| s.call_key(room_id)) {
-        let conv = app.convs.borrow().get(room_id).cloned();
-        if let Some(c) = conv {
-            c.win.set_notice(e.to_string().into());
-            return;
-        }
-    }
     enter(app, room_id, true);
 }
 
@@ -839,14 +839,7 @@ fn enter(app: &Rc<App>, room_id: &str, ring: bool) {
         .unwrap_or(false);
     let Ok(ctl) = CallCtl::new(app, room_id) else { return };
     ctl.win.set_camera_on(CallEngine::camera_ready(app.prefs.borrow().camera.as_deref()));
-    if ring && !live {
-        if let Some(s) = app.session() {
-            let room = room_id.to_string();
-            tokio::spawn(async move {
-                let _ = s.call_start(&room).await;
-            });
-        }
-    }
+    ctl.ring.store(ring && !live, Ordering::SeqCst);
     ctl.connect(app);
 }
 

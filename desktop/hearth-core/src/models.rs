@@ -362,6 +362,8 @@ pub struct CallToken {
     pub url: Option<String>,
     pub token: Option<String>,
     pub room: Option<String>,
+    /// `None` from a server that doesn't know call keys.
+    pub encryption: Option<crate::call_key::CallEncryption>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

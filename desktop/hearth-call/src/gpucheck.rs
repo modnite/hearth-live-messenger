@@ -192,6 +192,16 @@ unsafe fn read(made: &[(Vec<u8>, i64, bool)], mut see: impl FnMut(i64, &[u8], us
 /// this version of the app leaves the chip alone.
 pub struct AtWork(&'static str);
 
+/// The work of this run that hasn't ended yet, so quitting in the middle of it isn't taken for a crash.
+static OPEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// The app is quitting on purpose: its own marks go, also where the picture is still being made on another thread.
+pub fn quitting() {
+    for what in std::mem::take(&mut *OPEN.lock().unwrap_or_else(|e| e.into_inner())) {
+        let _ = std::fs::remove_file(note(what));
+    }
+}
+
 pub const CHECK: &str = "check";
 pub const SHARE: &str = "share";
 pub const CAMERA: &str = "camera";
@@ -210,12 +220,17 @@ impl AtWork {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(note(what)) {
             let _ = f.write_all(b"1");
         }
+        OPEN.lock().unwrap_or_else(|e| e.into_inner()).push(what);
         AtWork(what)
     }
 }
 
 impl Drop for AtWork {
     fn drop(&mut self) {
+        let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = open.iter().position(|what| *what == self.0) {
+            open.swap_remove(at);
+        }
         let _ = std::fs::remove_file(note(self.0));
     }
 }
@@ -223,6 +238,15 @@ impl Drop for AtWork {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quitting_while_the_chip_works_leaves_no_mark() {
+        let work = AtWork::begin("test-quit");
+        assert!(note("test-quit").exists());
+        quitting();
+        assert!(!note("test-quit").exists());
+        drop(work);
+    }
 
     #[test]
     fn a_picture_is_known_again_and_garbage_is_not() {

@@ -155,6 +155,7 @@ impl E2eeKeyStore for MemoryKeyStore {
 
 const SALT: &[u8] = b"hearth-e2ee-v1";
 const PREFIX: &str = "enc:v2:";
+const WRAP_INFO: &str = "hearth:wrap";
 
 #[derive(Default)]
 struct Keys {
@@ -185,7 +186,7 @@ pub(crate) fn b64(b: &[u8]) -> String {
     B64.encode(b)
 }
 
-fn unb64(s: &str) -> Result<Vec<u8>> {
+pub(crate) fn unb64(s: &str) -> Result<Vec<u8>> {
     B64.decode(s.trim()).map_err(|_| Error::Crypto("not valid base64".into()))
 }
 
@@ -215,9 +216,14 @@ fn open(key: &[u8], nonce: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>> {
 
 /// Wrap a group key to a device's public key (a fresh ephemeral key each time).
 pub fn wrap(recipient_public: &[u8], group: &[u8]) -> Result<WrapDto> {
+    wrap_for(recipient_public, group, WRAP_INFO)
+}
+
+/// As [`wrap`], for another use: `info` keeps the uses apart, so a wrap made for one never opens as another.
+pub(crate) fn wrap_for(recipient_public: &[u8], group: &[u8], info: &str) -> Result<WrapDto> {
     let eph = random_bytes(32);
     let shared = shared_secret(&eph, recipient_public)?;
-    let (nonce, ct) = seal(&hkdf(&shared, "hearth:wrap"), group)?;
+    let (nonce, ct) = seal(&hkdf(&shared, info), group)?;
     Ok(WrapDto {
         sender_device: None,
         key_id: None,
@@ -229,8 +235,12 @@ pub fn wrap(recipient_public: &[u8], group: &[u8]) -> Result<WrapDto> {
 
 /// Open a wrap with this device's private key; `None` when it is not for this key or damaged.
 pub fn unwrap(secret: &[u8], w: &WrapDto) -> Option<Vec<u8>> {
+    unwrap_for(secret, w, WRAP_INFO)
+}
+
+pub(crate) fn unwrap_for(secret: &[u8], w: &WrapDto, info: &str) -> Option<Vec<u8>> {
     let shared = shared_secret(secret, &unb64(w.eph.as_deref()?).ok()?).ok()?;
-    open(&hkdf(&shared, "hearth:wrap"), &unb64(w.n.as_deref()?).ok()?, &unb64(w.ct.as_deref()?).ok()?).ok()
+    open(&hkdf(&shared, info), &unb64(w.n.as_deref()?).ok()?, &unb64(w.ct.as_deref()?).ok()?).ok()
 }
 
 impl<A: E2eeApi> E2ee<A> {
@@ -264,7 +274,7 @@ impl<A: E2eeApi> E2ee<A> {
         self.state.lock().latest.clone()
     }
 
-    fn secret(&self) -> Result<Vec<u8>> {
+    pub(crate) fn secret(&self) -> Result<Vec<u8>> {
         if let Some(saved) = self.store.secret().filter(|s| !s.is_empty()) {
             return unb64(&saved);
         }
@@ -276,7 +286,7 @@ impl<A: E2eeApi> E2ee<A> {
         Ok(fresh)
     }
 
-    fn public_key(&self) -> Result<[u8; 32]> {
+    pub(crate) fn public_key(&self) -> Result<[u8; 32]> {
         public_from_private(&self.secret()?)
     }
 

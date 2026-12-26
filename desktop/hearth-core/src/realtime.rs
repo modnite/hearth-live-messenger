@@ -63,6 +63,7 @@ pub enum FrameKind {
     CallAccepted,
     CallDeclined,
     CallEnd,
+    CallKeyWant,
     StickersChanged,
 }
 
@@ -92,6 +93,7 @@ impl FrameKind {
             "call.accepted" => FrameKind::CallAccepted,
             "call.declined" => FrameKind::CallDeclined,
             "call.end" => FrameKind::CallEnd,
+            "call.key.want" => FrameKind::CallKeyWant,
             "stickers.changed" => FrameKind::StickersChanged,
             _ => FrameKind::Unknown,
         }
@@ -295,6 +297,8 @@ pub enum RealtimeEvent {
     CallAccepted { room_id: Option<String>, user_id: Option<String> },
     CallDeclined { room_id: Option<String>, user_id: Option<String> },
     CallEnd { room_id: Option<String> },
+    /// A device that is joining this computer's call has no key for it yet.
+    CallKeyWant { room_id: Option<String>, key_id: Option<String>, device: Option<String>, public_key: Option<String> },
     StickersChanged { rev: Option<i64> },
     /// A frame type this version does not know (kept whole).
     Unknown(RealtimeFrame),
@@ -332,6 +336,12 @@ impl RealtimeEvent {
             FrameKind::CallAccepted => RealtimeEvent::CallAccepted { room_id: f.room_id(), user_id: f.user_id() },
             FrameKind::CallDeclined => RealtimeEvent::CallDeclined { room_id: f.room_id(), user_id: f.user_id() },
             FrameKind::CallEnd => RealtimeEvent::CallEnd { room_id: f.room_id() },
+            FrameKind::CallKeyWant => RealtimeEvent::CallKeyWant {
+                room_id: f.room_id(),
+                key_id: f.str("keyId"),
+                device: f.str("device"),
+                public_key: f.str("publicKey"),
+            },
             FrameKind::StickersChanged => RealtimeEvent::StickersChanged { rev: f.long("rev") },
             FrameKind::Unknown => RealtimeEvent::Unknown(f),
         }
@@ -410,14 +420,15 @@ fn is_pong(json: &str) -> bool {
     json.len() <= 64 && json.replace(' ', "") == "{\"t\":\"pong\"}"
 }
 
-/// The `/ws` address for a server: `ws(s)://host[:port]/ws?device=<id>` (the id cut to 64 characters).
+/// The `/ws` address for a server: `ws(s)://host[:port]/ws?device=<id>&callKeys=1` (the id cut to 64 characters; the rest says this
+/// app knows call keys, see [`crate::call_key`]).
 pub fn endpoint_for(base: &Url, device_id: &str) -> Url {
     let mut u = base.clone();
     let scheme = if base.scheme() == "https" { "wss" } else { "ws" };
     let _ = u.set_scheme(scheme);
     u.set_path("/ws");
     let device: String = device_id.chars().take(64).collect();
-    u.set_query(Some(&format!("device={}", crate::api::escape(&device))));
+    u.set_query(Some(&format!("device={}&callKeys=1", crate::api::escape(&device))));
     u.set_fragment(None);
     u
 }
@@ -886,6 +897,7 @@ mod tests {
             ("call.accepted", FrameKind::CallAccepted),
             ("call.declined", FrameKind::CallDeclined),
             ("call.end", FrameKind::CallEnd),
+            ("call.key.want", FrameKind::CallKeyWant),
             ("stickers.changed", FrameKind::StickersChanged),
         ];
         for (t, kind) in cases {
@@ -1048,12 +1060,12 @@ mod tests {
     #[test]
     fn the_socket_address_names_the_device() {
         let base = Url::parse("https://chat.example.org/sub/").unwrap();
-        assert_eq!(endpoint_for(&base, "pc-1 2").as_str(), "wss://chat.example.org/ws?device=pc-1%202");
+        assert_eq!(endpoint_for(&base, "pc-1 2").as_str(), "wss://chat.example.org/ws?device=pc-1%202&callKeys=1");
         let plain = Url::parse("http://localhost:8080/").unwrap();
         let long = "x".repeat(80);
         let u = endpoint_for(&plain, &long);
         assert_eq!(u.scheme(), "ws");
-        assert_eq!(u.query().unwrap().len(), "device=".len() + 64);
+        assert_eq!(u.query().unwrap().len(), "device=&callKeys=1".len() + 64);
     }
 
     #[test]

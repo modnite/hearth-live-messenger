@@ -4,6 +4,7 @@
 //! SHOWN=352x264 in the environment: it shows the other person's camera in that size (else as large as it comes).
 //! SHOWN=352x264,1280x720: it changes between them every 10 seconds. SAVE=<file.bmp>: the last picture. CAMERA=off.
 //! SHARE=8: it shares its screen after 8 seconds. Pictures of the other's screen are counted too.
+//! KEY=<any text>: an encrypted call, for everyone who gives the same text.
 //! FLIP=3: its own camera goes off and on again every 3 seconds.
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ async fn main() {
     let a: Vec<String> = std::env::args().collect();
     let call = hearth_call::CallEngine::new();
     let camera = std::env::var("CAMERA").map_or(true, |c| c != "off");
-    call.join(&a[1], &a[2], true, camera, None).await.expect("joins");
+    call.join(&a[1], &a[2], true, camera, std::env::var("KEY").ok().as_deref()).await.expect("joins");
     let shown: Vec<(u32, u32)> = std::env::var("SHOWN").unwrap_or_default().split(',').filter_map(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }).collect();
     let mut events = call.subscribe();
     let begun = Instant::now();

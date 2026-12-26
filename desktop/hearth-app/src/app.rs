@@ -175,6 +175,7 @@ pub fn run() -> anyhow::Result<()> {
         c.leave_now();
     }
     APP.with(|a| *a.borrow_mut() = None);
+    hearth_call::quitting();
     Ok(())
 }
 
