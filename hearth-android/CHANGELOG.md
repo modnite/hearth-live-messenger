@@ -3,6 +3,7 @@
 One entry per release. All dates are 2026.
 
 ## Next
+- Calls have their own encryption key, in chats without encryption too. It starts once the server and everyone's app are up to date.
 - Fixed: when someone ended a call for everyone, the phone could join it again by itself and stay in it alone.
 - Fixed: music or a video that paused for a call starts again after it, and the speaker is let go when the call ends.
 

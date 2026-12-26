@@ -300,7 +300,7 @@ private fun HearthInCall(controller: CallController, state: CallState, pip: Bool
             title = state.title,
             participants = people,
             startedAt = state.startedAt,
-            securityTag = if (app.repo.room(state.roomId ?: "")?.encrypted == true) "Encrypted" else null,
+            securityTag = if (state.sealed) "Encrypted" else null,
             notice = notice?.first,
             micMuted = !state.micOn,
             cameraOn = state.camOn,

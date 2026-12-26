@@ -203,7 +203,21 @@ data class RoomMediaResponse(val media: List<RoomMediaItem> = emptyList())
 data class MessageResponse(val message: Message)
 
 @Serializable
-data class CallToken(val url: String, val token: String, val room: String = "")
+data class CallToken(val url: String, val token: String, val room: String = "", val encryption: CallEncryption? = null)
+
+/** How a call is sealed: "none", "chat" (the chat's key) or "call" (its own key). An older server says nothing. */
+@Serializable
+data class CallEncryption(val mode: String = "", val keyId: String? = null, val wrap: WrapDto? = null)
+
+/** The key a call has now, wrapped to this device if anyone did that yet. */
+@Serializable
+data class CallKeyNow(val keyId: String? = null, val wrap: WrapDto? = null)
+
+@Serializable
+data class CallDevice(val id: String, val publicKey: String)
+
+@Serializable
+data class CallDevices(val devices: List<CallDevice> = emptyList())
 
 @Serializable
 data class LinkPreview(
