@@ -46,6 +46,8 @@ fn tell_crashes() {
 
 #[tokio::main]
 async fn run() {
+    #[cfg(windows)]
+    tell_crashes();
     let _ = log::set_logger(&LOG);
     log::set_max_level(if std::env::var_os("LOG_ALL").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Info });
     let a: Vec<String> = std::env::args().collect();
