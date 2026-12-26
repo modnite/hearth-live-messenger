@@ -15,6 +15,7 @@
 //! - Microphone: the device's audio is mixed down to mono, resampled to 48 kHz, cleaned by
 //!   WebRTC's audio processing (echo cancelling against what the speakers just played, noise
 //!   suppression, automatic gain, high-pass) and pushed into the published track in 10 ms frames.
+//!   Both sides carry the moment they are played or recorded (`echo`), so late threads don't let echo through.
 //! - Picking another microphone or speaker reopens only that device, at once, also mid-call.
 //! - A device that is unplugged mid-call is replaced by the system's default, and used again once it is back.
 //! - Earbuds or a headset connected mid-call take over (`route` decides).
@@ -39,6 +40,7 @@ use livekit::webrtc::native::apm::AudioProcessingModule;
 use parking_lot::Mutex;
 use tokio::task::JoinHandle;
 
+use crate::echo::{self, Guard, Place, Played, Queue, PERIOD};
 use crate::model::{Devices, MediaDevice};
 #[cfg(target_os = "linux")]
 use crate::pulse::{self, Pulse};
@@ -216,11 +218,12 @@ struct Mixer {
     voices: HashMap<String, Voice>,
     muted: HashSet<String>,
     /// What the speakers were given, for the echo canceller (48 kHz mono).
-    far: VecDeque<i16>,
+    far: Played,
 }
 
 impl Mixer {
-    fn mix_into(&mut self, out: &mut [f32]) {
+    /// `at`: when the first sample will be played ([`echo::now`]).
+    fn mix_into(&mut self, out: &mut [f32], at: i64) {
         out.iter_mut().for_each(|s| *s = 0.0);
         for v in self.voices.values_mut() {
             if !v.playing {
@@ -252,13 +255,38 @@ impl Mixer {
         for o in out.iter_mut() {
             *o = o.clamp(-1.0, 1.0);
         }
-        self.far.extend(out.iter().map(|s| (s * 32767.0) as i16));
-        let cap = FRAME * 50;
-        if self.far.len() > cap {
-            let extra = self.far.len() - cap;
-            self.far.drain(..extra);
-        }
+        self.far.put(at, out.iter().map(|s| (s * 32767.0) as i16));
     }
+}
+
+/// Sound from the microphone (48 kHz mono) and when its first sample was recorded ([`echo::now`]).
+struct Recorded {
+    at: i64,
+    sound: Vec<f32>,
+    came: Instant,
+}
+
+impl Recorded {
+    fn new(at: i64, sound: Vec<f32>) -> Recorded {
+        Recorded { at, sound, came: Instant::now() }
+    }
+}
+
+/// Sound that waited this long is too late for a call.
+const STALE: Duration = Duration::from_millis(150);
+
+/// The sound to send next. What piled up while the computer was busy is left out: it goes out no faster than it comes in,
+/// so the call would stay that much late for good.
+fn next_fresh(rx: &mpsc::Receiver<Recorded>, wait: Duration) -> Result<Recorded, mpsc::RecvTimeoutError> {
+    let mut block = rx.recv_timeout(wait)?;
+    if block.came.elapsed() > STALE {
+        let first = block.at;
+        while let Ok(newer) = rx.try_recv() {
+            block = newer;
+        }
+        log::info!("call microphone: {} ms left out to catch up (the computer was busy)", (block.at - first) * 1000 / RATE as i64);
+    }
+    Ok(block)
 }
 
 // ---------------------------------------------------------------------------- the call's sound
@@ -283,15 +311,17 @@ pub struct CallAudio {
     source: NativeAudioSource,
     readers: Mutex<HashMap<String, JoinHandle<()>>>,
     rt: tokio::runtime::Handle,
+    less_noise: Arc<AtomicBool>,
 }
 
 impl CallAudio {
-    pub fn start(rt: tokio::runtime::Handle, mic: Option<String>, speaker: Option<String>, mic_on: bool, on_error: ErrorSink, on_devices: DeviceSink) -> CallAudio {
+    pub fn start(rt: tokio::runtime::Handle, mic: Option<String>, speaker: Option<String>, mic_on: bool, less_noise: bool, on_error: ErrorSink, on_devices: DeviceSink) -> CallAudio {
+        let less_noise = Arc::new(AtomicBool::new(less_noise));
         // Processing (echo cancelling etc.) is done here, before the frames reach WebRTC.
         let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 100);
         let mixer = Arc::new(Mutex::new(Mixer::default()));
         let (cmd, rx) = mpsc::channel();
-        let (cap_tx, cap_rx) = mpsc::sync_channel::<Vec<f32>>(64);
+        let (cap_tx, cap_rx) = mpsc::sync_channel::<Recorded>(64);
         {
             let mixer = mixer.clone();
             let on_error = on_error.clone();
@@ -313,12 +343,13 @@ impl CallAudio {
             let mixer = mixer.clone();
             let source = source.clone();
             let rt = rt.clone();
+            let less_noise = less_noise.clone();
             std::thread::Builder::new()
                 .name("call-mic".into())
-                .spawn(move || mic_thread(cap_rx, mixer, source, rt))
+                .spawn(move || mic_thread(cap_rx, mixer, source, rt, less_noise))
                 .expect("call-mic thread");
         }
-        CallAudio { cmd, mixer, source, readers: Mutex::new(HashMap::new()), rt }
+        CallAudio { cmd, mixer, source, readers: Mutex::new(HashMap::new()), rt, less_noise }
     }
 
     /// The microphone track's source.
@@ -337,6 +368,11 @@ impl CallAudio {
     /// Off closes the microphone, so the system's "microphone in use" light goes out too.
     pub fn set_mic_on(&self, on: bool) {
         let _ = self.cmd.send(Cmd::MicOn(on));
+    }
+
+    /// Whether background noise is taken out of the microphone.
+    pub fn set_less_noise(&self, on: bool) {
+        self.less_noise.store(on, Ordering::Relaxed);
     }
 
     /// Silences (or brings back) one person on this device only.
@@ -644,7 +680,7 @@ fn device_thread(
     speaker: Option<String>,
     mic_on: bool,
     mixer: Arc<Mutex<Mixer>>,
-    cap_tx: mpsc::SyncSender<Vec<f32>>,
+    cap_tx: mpsc::SyncSender<Recorded>,
     on_error: ErrorSink,
     on_devices: DeviceSink,
 ) {
@@ -752,17 +788,30 @@ fn server_thread(
     mut router: Router,
     mut mic_on: bool,
     mixer: Arc<Mutex<Mixer>>,
-    cap_tx: mpsc::SyncSender<Vec<f32>>,
+    cap_tx: mpsc::SyncSender<Recorded>,
     on_error: ErrorSink,
     on_devices: DeviceSink,
 ) {
     let play = |server: &Arc<Pulse>, id: &Option<String>, err: Option<&ErrorSink>| {
         let mixer = mixer.clone();
-        report(server_play(server, id.as_deref(), "Call", "phone", 40, move |out| mixer.lock().mix_into(out)), err)
+        report(server_play(server, id.as_deref(), "Call", "phone", 40, {
+            let (mut queue, mut place) = (Queue::default(), Place::new(3, 1));
+            move |out| {
+                let at = place.of_played(queue.left(out.len(), RATE), out.len());
+                mixer.lock().mix_into(out, at)
+            }
+        }), err)
     };
     let record = |server: &Arc<Pulse>, id: &Option<String>, err: Option<&ErrorSink>| {
         let tx = cap_tx.clone();
-        report(server_record(server, id.as_deref(), "Call", move |d| drop(tx.try_send(d.to_vec()))), err)
+        report(server_record(server, id.as_deref(), "Call", {
+            // After a held-up moment the server's pieces come one by one, each looking late: only a second of that is a gap.
+            let mut place = Place::new(100, 1);
+            move |d, waited| {
+                let at = place.of(echo::now() - waited as i64, d.len());
+                drop(tx.try_send(Recorded::new(at, d.to_vec())))
+            }
+        }), err)
     };
     let mut teller = Teller { last: None, tell: on_devices };
     let (mut out, mut input) = (None, None);
@@ -905,7 +954,7 @@ fn server_play(server: &Arc<Pulse>, id: Option<&str>, title: &str, role: &str, l
 }
 
 #[cfg(target_os = "linux")]
-fn server_record(server: &Arc<Pulse>, id: Option<&str>, title: &str, got: impl FnMut(&[f32]) + Send + 'static) -> Result<pulse::Stream, String> {
+fn server_record(server: &Arc<Pulse>, id: Option<&str>, title: &str, got: impl FnMut(&[f32], usize) + Send + 'static) -> Result<pulse::Stream, String> {
     let devices = server.microphones();
     if devices.is_empty() {
         // Asking anyway would record a "monitor": what the speakers play.
@@ -915,7 +964,7 @@ fn server_record(server: &Arc<Pulse>, id: Option<&str>, title: &str, got: impl F
     let got = Arc::new(Mutex::new(got));
     let open = |device: Option<&str>| {
         let got = got.clone();
-        server.record(device, title, "phone", move |d| (*got.lock())(d))
+        server.record(device, title, "phone", move |d, waited| (*got.lock())(d, waited))
     };
     let picked = on_server(id, &devices, "microphone");
     let s = open(picked)
@@ -945,13 +994,19 @@ fn open_output(dev: &cpal::Device, mixer: &Arc<Mutex<Mixer>>, beat: Beat) -> Res
     let rate = cfg.sample_rate().0;
     let channels = cfg.channels() as usize;
     log::info!("call speakers: {:?} at {} Hz, {} ch, {:?}", dev.name().unwrap_or_default(), rate, channels, cfg.sample_format());
-    let sc: cpal::StreamConfig = cfg.clone().into();
-    let stream = match cfg.sample_format() {
-        cpal::SampleFormat::F32 => build_output::<f32>(dev, &sc, rate, channels, mixer.clone(), beat),
-        cpal::SampleFormat::I16 => build_output::<i16>(dev, &sc, rate, channels, mixer.clone(), beat),
-        cpal::SampleFormat::U16 => build_output::<u16>(dev, &sc, rate, channels, mixer.clone(), beat),
-        cpal::SampleFormat::I32 => build_output::<i32>(dev, &sc, rate, channels, mixer.clone(), beat),
-        f => return Err(format!("The speakers use a sound format Hearth can't play ({f:?}).")),
+    let open = |sc: &cpal::StreamConfig| match cfg.sample_format() {
+        cpal::SampleFormat::F32 => Some(build_output::<f32>(dev, sc, rate, channels, mixer.clone(), beat.clone())),
+        cpal::SampleFormat::I16 => Some(build_output::<i16>(dev, sc, rate, channels, mixer.clone(), beat.clone())),
+        cpal::SampleFormat::U16 => Some(build_output::<u16>(dev, sc, rate, channels, mixer.clone(), beat.clone())),
+        cpal::SampleFormat::I32 => Some(build_output::<i32>(dev, sc, rate, channels, mixer.clone(), beat.clone())),
+        _ => None,
+    };
+    let usual: cpal::StreamConfig = cfg.clone().into();
+    // Windows' own choice is about 20 ms, which runs dry whenever a busy computer is a moment late.
+    let roomy = cpal::StreamConfig { buffer_size: cpal::BufferSize::Fixed(rate / 25), ..usual.clone() };
+    let stream = match if cfg!(windows) { open(&roomy).filter(|s| s.is_ok()) } else { None } {
+        Some(s) => s,
+        None => open(&usual).ok_or_else(|| format!("The speakers use a sound format Hearth can't play ({:?}).", cfg.sample_format()))?,
     }
     .map_err(|e| format!("The speakers could not be opened ({e})."))?;
     stream.play().map_err(|e| format!("The speakers could not be started ({e})."))?;
@@ -965,6 +1020,8 @@ where
     let mut rs = Resampler::new(RATE, rate);
     let mut mixed: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
+    let (mut queue, mut place) = (Queue::default(), Place::new(3, PERIOD));
+    let (mut dry, mut told) = (0, Instant::now());
     let failed = beat.clone();
     dev.build_output_stream(
         sc,
@@ -972,9 +1029,11 @@ where
             beat.tick();
             let frames = data.len() / channels;
             let need = rs.needed_for(frames);
+            let left = queue.left(frames, rate);
             if need > 0 {
                 mixed.resize(need, 0.0);
-                mixer.lock().mix_into(&mut mixed);
+                let at = place.of_played(left, need);
+                mixer.lock().mix_into(&mut mixed, at);
                 rs.push(&mixed);
             }
             mono.resize(frames, 0.0);
@@ -984,13 +1043,17 @@ where
                 let v = T::from_sample(*s);
                 frame.iter_mut().for_each(|o| *o = v);
             }
+            if place.interruptions != dry && told.elapsed() > Duration::from_secs(30) {
+                log::info!("call speakers: ran dry {} times (the computer was busy)", place.interruptions - dry);
+                (dry, told) = (place.interruptions, Instant::now());
+            }
         },
         move |e| failed.failed("speaker", &e),
         None,
     )
 }
 
-fn open_input(dev: &cpal::Device, cap_tx: &mpsc::SyncSender<Vec<f32>>, beat: Beat) -> Result<cpal::Stream, String> {
+fn open_input(dev: &cpal::Device, cap_tx: &mpsc::SyncSender<Recorded>, beat: Beat) -> Result<cpal::Stream, String> {
     let cfg = dev.default_input_config().map_err(|e| format!("The microphone could not be opened ({e})."))?;
     let rate = cfg.sample_rate().0;
     let channels = cfg.channels() as usize;
@@ -1009,7 +1072,7 @@ fn open_input(dev: &cpal::Device, cap_tx: &mpsc::SyncSender<Vec<f32>>, beat: Bea
     Ok(stream)
 }
 
-fn build_input<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, rate: u32, channels: usize, tx: mpsc::SyncSender<Vec<f32>>, beat: Beat) -> Result<cpal::Stream, cpal::BuildStreamError>
+fn build_input<T>(dev: &cpal::Device, sc: &cpal::StreamConfig, rate: u32, channels: usize, tx: mpsc::SyncSender<Recorded>, beat: Beat) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
@@ -1017,11 +1080,17 @@ where
     use cpal::Sample;
     let mut rs = Resampler::new(rate, RATE);
     let mut mono: Vec<f32> = Vec::new();
+    let mut place = Place::new(3, PERIOD);
     let failed = beat.clone();
     dev.build_input_stream(
         sc,
-        move |data: &[T], _| {
+        move |data: &[T], info| {
             beat.tick();
+            let stamp = info.timestamp();
+            let length = Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64));
+            // some drivers don't say when they recorded it
+            let age = stamp.callback.duration_since(&stamp.capture).filter(|a| *a < Duration::from_secs(1)).unwrap_or(length);
+            let recorded = echo::now() - (age.as_secs_f64() * RATE as f64) as i64;
             mono.clear();
             mono.extend(data.chunks(channels).map(|c| c.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32));
             let block = if rs.passthrough() {
@@ -1033,7 +1102,7 @@ where
                 out.truncate(n);
                 out
             };
-            let _ = tx.try_send(block);
+            let _ = tx.try_send(Recorded::new(place.of(recorded, block.len()), block));
         },
         move |e| failed.failed("microphone", &e),
         None,
@@ -1041,41 +1110,54 @@ where
 }
 
 /// Cleans the microphone (echo, noise, level) and feeds the published track in 10 ms frames.
-fn mic_thread(rx: mpsc::Receiver<Vec<f32>>, mixer: Arc<Mutex<Mixer>>, source: NativeAudioSource, rt: tokio::runtime::Handle) {
+fn mic_thread(rx: mpsc::Receiver<Recorded>, mixer: Arc<Mutex<Mixer>>, source: NativeAudioSource, rt: tokio::runtime::Handle, less_noise: Arc<AtomicBool>) {
     // HEARTH_APM=<aec><agc><highpass><noise> as 1/0 flags, for diagnosing a bad microphone.
     let f = std::env::var("HEARTH_APM").ok().filter(|v| v.len() == 4).unwrap_or("1111".into()).into_bytes();
-    let mut apm = AudioProcessingModule::new(f[0] == b'1', f[1] == b'1', f[2] == b'1', f[3] == b'1');
-    let _ = apm.set_stream_delay_ms(40);
+    let cleaner = |less_noise: bool| {
+        let mut apm = AudioProcessingModule::new(f[0] == b'1', f[1] == b'1', f[2] == b'1', f[3] == b'1' && less_noise);
+        let _ = apm.set_stream_delay_ms(40);
+        apm
+    };
+    let mut quiet = less_noise.load(Ordering::Relaxed);
+    let mut apm = cleaner(quiet);
     let mut pending: VecDeque<f32> = VecDeque::new();
     let mut far = vec![0i16; FRAME];
     let mut near = vec![0i16; FRAME];
+    let mut guard = Guard::default();
+    let mut at = 0;
     loop {
-        let block = match rx.recv_timeout(Duration::from_millis(500)) {
+        let block = match next_fresh(&rx, Duration::from_millis(500)) {
             Ok(b) => b,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Microphone closed (muted): forget the stale echo reference.
+                // Microphone closed (muted).
                 pending.clear();
-                mixer.lock().far.clear();
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        pending.extend(block);
+        if quiet != less_noise.load(Ordering::Relaxed) {
+            quiet = !quiet;
+            apm = cleaner(quiet);
+        }
+        // when the oldest waiting sample was recorded
+        let starts = block.at - pending.len() as i64;
+        let mut jumped = (starts - at).abs() > RATE as i64 / 1000;
+        at = starts;
+        pending.extend(block.sound);
         while pending.len() >= FRAME {
-            // What the speakers played since the last frame: the echo canceller's reference.
-            let played: Vec<i16> = {
-                let mut m = mixer.lock();
-                let n = m.far.len() / FRAME * FRAME;
-                m.far.drain(..n).collect()
+            // What the speakers played at that moment: the echo canceller's reference.
+            let (broken, loud) = {
+                let m = mixer.lock();
+                m.far.heard_at(at, &mut far);
+                (m.far.broken(), m.far.loud_around(at))
             };
-            for chunk in played.chunks(FRAME) {
-                far.copy_from_slice(chunk);
-                let _ = apm.process_reverse_stream(&mut far, RATE as i32, 1);
-            }
+            let _ = apm.process_reverse_stream(&mut far, RATE as i32, 1);
             for (o, s) in near.iter_mut().zip(pending.drain(..FRAME)) {
                 *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
             }
             let _ = apm.process_stream(&mut near, RATE as i32, 1);
+            guard.quieten(at, &mut near, broken, std::mem::take(&mut jumped), || loud);
+            at += FRAME as i64;
             let frame = AudioFrame { data: near.clone().into(), sample_rate: RATE, num_channels: 1, samples_per_channel: FRAME as u32 };
             let _ = rt.block_on(source.capture_frame(&frame));
         }
@@ -1100,10 +1182,10 @@ impl MicRecording {
         std::thread::Builder::new()
             .name("microphone".into())
             .spawn(move || {
-                let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(64);
+                let (tx, rx) = mpsc::sync_channel::<Recorded>(64);
                 // The one of the two that is open stays so until the end of this closure.
                 let opened = match Pulse::connect(|| {}) {
-                    Some(p) => server_record(&p, mic.as_deref(), "Voice note", move |d| drop(tx.try_send(d.to_vec()))).map(|s| (Some(s), None)),
+                    Some(p) => server_record(&p, mic.as_deref(), "Voice note", move |d, _| drop(tx.try_send(Recorded::new(0, d.to_vec())))).map(|s| (Some(s), None)),
                     None => match Side::Mic.target(mic.as_deref()) {
                         Some(d) => open_input(&d, &tx, Beat::default()).map(|s| (None, Some(s))),
                         None => Err("No microphone was found.".into()),
@@ -1116,7 +1198,7 @@ impl MicRecording {
                 let _ = ready_tx.send(Ok(()));
                 while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                     if let Ok(d) = rx.recv_timeout(Duration::from_millis(20)) {
-                        got(&d);
+                        got(&d.sound);
                     }
                 }
             })
@@ -1143,6 +1225,23 @@ mod tests {
         assert_eq!(card_name_in(cards, "Headset").as_deref(), Some("Jabra Evolve 20"));
         assert_eq!(card_name_in(cards, "PCH").as_deref(), Some("HDA Intel PCH"));
         assert_eq!(card_name_in(cards, "Other"), None);
+    }
+
+    #[test]
+    fn sound_that_piled_up_is_left_out() {
+        let (tx, rx) = mpsc::sync_channel(64);
+        for i in 0..40 {
+            tx.try_send(Recorded { at: i * 480, sound: vec![], came: Instant::now() - Duration::from_millis(400 - 10 * i as u64) }).ok().unwrap();
+        }
+        let wait = Duration::from_millis(1);
+        assert_eq!(next_fresh(&rx, wait).unwrap().at, 39 * 480);
+        assert!(next_fresh(&rx, wait).is_err());
+        // a little late is kept whole
+        for i in 0..5 {
+            tx.try_send(Recorded { at: i * 480, sound: vec![], came: Instant::now() - Duration::from_millis(50) }).ok().unwrap();
+        }
+        assert_eq!(next_fresh(&rx, wait).unwrap().at, 0);
+        assert_eq!(next_fresh(&rx, wait).unwrap().at, 480);
     }
 
     #[test]
@@ -1224,6 +1323,58 @@ mod tests {
         assert!((fed as f64 / RATE as f64 - 2.0).abs() < 0.01, "fed {fed}");
     }
 
+    /// My voice out of the speakers and straight back into the microphone, on a real sound server: nearly nothing of it may
+    /// be left in what is sent. Needs a sink "spk" and a microphone "mic" that hears it. HEARTH_APM=0111 shows it uncancelled.
+    #[test]
+    #[ignore = "needs a sound server with an echo"]
+    #[cfg(target_os = "linux")]
+    fn echo_is_cancelled() {
+        use livekit::webrtc::peer_connection_factory::{native::PeerConnectionFactoryExt, PeerConnectionFactory};
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let call = CallAudio::start(rt.handle().clone(), Some("mic".into()), Some("spk".into()), true, true, Arc::new(|e| println!("error: {e}")), Arc::new(|_| {}));
+        let voice = Voice { identity: "x".into(), queue: VecDeque::new(), playing: false, added: Instant::now(), heard: false };
+        call.mixer.lock().voices.insert("x".into(), voice);
+        let mixer = call.mixer.clone();
+        // speech-like: noise through a moving hum, with pauses
+        std::thread::spawn(move || {
+            let (mut seed, mut low, mut n) = (1u32, 0f32, 0u64);
+            let start = Instant::now();
+            loop {
+                while (n as f64) < start.elapsed().as_secs_f64() * RATE as f64 + 4800.0 {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let t = n as f32 / RATE as f32;
+                    low += ((seed >> 16) as f32 / 32768.0 - 1.0 - low) * (0.05 + 0.04 * (t * 5.0).sin());
+                    let loud = if t % 1.1 < 0.8 { (t * 9.0).sin().abs() } else { 0.0 };
+                    if let Some(v) = mixer.lock().voices.get_mut("x") {
+                        v.queue.push_back(low * loud * 1.5);
+                    }
+                    n += 1;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let track = PeerConnectionFactory::default().create_audio_track("t", call.source());
+        let mut sent = NativeAudioStream::new(track, RATE as i32, 1);
+        rt.block_on(async {
+            let start = Instant::now();
+            let (mut sum, mut n, mut second) = (0f64, 0usize, 0);
+            while let Ok(Some(f)) = tokio::time::timeout(Duration::from_secs(3), sent.next()).await {
+                sum += f.data.iter().map(|s| (*s as f64 / 32768.0).powi(2)).sum::<f64>();
+                n += f.data.len();
+                if start.elapsed().as_secs() > second {
+                    second = start.elapsed().as_secs();
+                    println!("{second} s: {:.1} dB", 10.0 * (sum / n.max(1) as f64 + 1e-12).log10());
+                    assert!(second < 6 || std::env::var("HEARTH_APM").is_ok() || sum / (n as f64) < 1e-5, "echo is sent");
+                    (sum, n) = (0.0, 0);
+                }
+                if second >= 14 {
+                    return;
+                }
+            }
+            panic!("nothing is sent");
+        });
+    }
+
     /// The whole route against a real sound server (PulseAudio or PipeWire): names, picking,
     /// switching mid-call, unplugging, re-plugging and the server restarting. Run it alone on a
     /// spare server: `HEARTH_RESTART="<how to restart it>" cargo test -p hearth-call -- --ignored --nocapture`.
@@ -1271,7 +1422,7 @@ mod tests {
         let told = Arc::new(Mutex::new(Devices::default()));
         let t = told.clone();
         // an id an older version saved
-        let call = CallAudio::start(rt.handle().clone(), Some("pulse".into()), Some("sysdefault:CARD=PCH".into()), true, Arc::new(|e| println!("error: {e}")), Arc::new(move |d| *t.lock() = d));
+        let call = CallAudio::start(rt.handle().clone(), Some("pulse".into()), Some("sysdefault:CARD=PCH".into()), true, true, Arc::new(|e| println!("error: {e}")), Arc::new(move |d| *t.lock() = d));
         call.mixer.lock().voices.insert("x".into(), Voice { identity: "x".into(), queue: VecDeque::new(), playing: false, added: std::time::Instant::now(), heard: false });
         let mixer = Arc::downgrade(&call.mixer);
         std::thread::spawn(move || {

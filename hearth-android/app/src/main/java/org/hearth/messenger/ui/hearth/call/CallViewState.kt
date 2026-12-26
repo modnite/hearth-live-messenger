@@ -109,6 +109,7 @@ data class CallSettingsState(
     /** The layout showing now: a shared screen or a picked tile is large also when Grid is the choice. */
     val grid: Boolean = false,
     val extraEcho: Boolean = false,
+    val lessNoise: Boolean = true,
 )
 
 /** The ringing screen: [caller] is calling, [others] are already in the call. */

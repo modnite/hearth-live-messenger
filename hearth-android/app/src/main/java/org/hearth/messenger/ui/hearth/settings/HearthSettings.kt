@@ -335,6 +335,7 @@ private fun ChatsBinder(nav: NavHostController) {
     val mirrorSelf by app.prefs.mirrorSelfPicture.collectAsState()
     val flipFront by app.prefs.flipFrontCamera.collectAsState()
     val softwareEcho by app.prefs.softwareEcho.collectAsState()
+    val lessNoise by app.prefs.lessNoise.collectAsState()
     val e2ee by app.e2ee.status.collectAsState()
     var spellReport by remember { mutableStateOf<SpellReport?>(null) }
     var clearPins by remember { mutableStateOf(false) }
@@ -343,7 +344,7 @@ private fun ChatsBinder(nav: NavHostController) {
     ChatCallSettingsView(
         state = ChatCallState(
             enterSends = enterSends, readAloud = readAloud, checkSpelling = spellCheck, hdMedia = sendHd, nudgeButton = nudgeButton,
-            mirrorOwnPicture = mirrorSelf, flipFrontCamera = flipFront, extraEchoCancelling = softwareEcho,
+            mirrorOwnPicture = mirrorSelf, flipFrontCamera = flipFront, extraEchoCancelling = softwareEcho, lessNoise = lessNoise,
             keyLine = encryptionLine(app.e2ee.latestKeyId, e2ee),
             voiceNotes = myself?.takeIf { it.canSwitchVoiceNotes }?.let { !it.voiceNotesOff },
         ),
@@ -369,6 +370,7 @@ private fun ChatsBinder(nav: NavHostController) {
         onMirror = { app.prefs.setMirrorSelfPicture(it) },
         onFlipFront = { app.prefs.setFlipFrontCamera(it) },
         onExtraEcho = { app.prefs.setSoftwareEcho(it) },
+        onLessNoise = { app.prefs.setLessNoise(it) },
         onCheckKey = { scope.launch { runCatching { app.e2ee.init(createIfMissing = e2ee == E2eeStatus.None) } } },
         onClearPins = { clearPins = true },
         onVoiceNotes = { on -> scope.launch { runCatching { app.repo.setVoiceNotes(on) }.onFailure { toast(context, it.message ?: "Could not change that.") } } },

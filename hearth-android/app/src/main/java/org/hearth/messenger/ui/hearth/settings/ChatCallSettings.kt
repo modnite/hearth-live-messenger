@@ -22,6 +22,7 @@ data class ChatCallState(
     val mirrorOwnPicture: Boolean, val flipFrontCamera: Boolean, val extraEchoCancelling: Boolean, val keyLine: String,
     /** Null: the server is too old to switch them off. */
     val voiceNotes: Boolean? = null,
+    val lessNoise: Boolean = true,
 )
 
 @Composable
@@ -30,6 +31,7 @@ fun ChatCallSettingsView(
     onEnterSends: (Boolean) -> Unit, onReadAloud: (Boolean) -> Unit, onCheckSpelling: (Boolean) -> Unit, onTestSpelling: () -> Unit,
     onHdMedia: (Boolean) -> Unit, onNudgeButton: (Boolean) -> Unit, onMirror: (Boolean) -> Unit, onFlipFront: (Boolean) -> Unit,
     onExtraEcho: (Boolean) -> Unit, onCheckKey: () -> Unit, onClearPins: () -> Unit = {}, onVoiceNotes: (Boolean) -> Unit = {},
+    onLessNoise: (Boolean) -> Unit = {},
 ) {
     SettingsPage("Chats and calls", onBack) {
         SwitchRow("Enter sends", state.enterSends, onEnterSends)
@@ -44,6 +46,7 @@ fun ChatCallSettingsView(
         CapsTitle("Calls")
         SwitchRow("Mirror my own picture", state.mirrorOwnPicture, onMirror)
         SwitchRow("Flip front camera for others", state.flipFrontCamera, onFlipFront)
+        SwitchRow("Noise cancelling", state.lessNoise, onLessNoise)
         SwitchRow("Extra echo cancelling", state.extraEchoCancelling, onExtraEcho)
         CapsTitle("End-to-end encryption")
         SettingRow("Encrypted chats on this phone", state.keyLine, onClick = onCheckKey)
