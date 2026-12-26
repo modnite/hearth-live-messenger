@@ -137,7 +137,8 @@ unsafe extern "C" fn encode(slot: *mut c_void, y: *const u8, sy: i32, u: *const 
     let picture = Planes { y: plane(y, sy, (*w, *h)), u: plane(u, su, half), v: plane(v, sv, half) };
     let took = match &mut *shared.state.lock() {
         State::Opening(since) if since.elapsed() < OPENS_IN => Took::Busy,
-        State::Open(encoder) => encoder.encode(&picture, time, key),
+        // a panic must not leave through WebRTC
+        State::Open(encoder) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encoder.encode(&picture, time, key))).unwrap_or(Took::Broken),
         _ => Took::Broken,
     };
     match took {
@@ -373,7 +374,7 @@ mod win {
 #[cfg(feature = "test-camera")]
 mod test {
     use super::*;
-    use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod};
+    use openh264::encoder::{Encoder, EncoderConfig, FrameType};
     use openh264::formats::YUVSlices;
     use openh264::OpenH264API;
 
@@ -392,7 +393,7 @@ mod test {
         std::thread::sleep(Duration::from_millis(300));
         // SAFETY: the library Debian and Ubuntu ship, of the version the crate is made for.
         let api = unsafe { OpenH264API::from_blob_path_unchecked(std::env::var_os("HEARTH_TEST_CHIP").unwrap()) }.map_err(|e| e.to_string())?;
-        let how = EncoderConfig::new().bitrate(BitRate::from_bps(bitrate)).max_frame_rate(FrameRate::from_hz(fps as f32)).intra_frame_period(IntraFramePeriod::from_num_frames(0));
+        let how = EncoderConfig::new().set_bitrate_bps(bitrate).max_frame_rate(fps as f32);
         let encoder = Encoder::with_api_config(api, how).map_err(|e| e.to_string())?;
         log::info!("camera: the test chip compresses {}x{}", size.0, size.1);
         let left = std::env::var("HEARTH_TEST_CHIP_FAILS").ok().and_then(|n| n.parse().ok());
