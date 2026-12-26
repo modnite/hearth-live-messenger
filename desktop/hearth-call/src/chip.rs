@@ -287,6 +287,8 @@ pub mod linux {
 
     /// The app, started with this and a way to the chip, only tries that and says how it went.
     pub const TRY: &str = "--try-graphics-chip";
+    /// Its answer when there is no such chip.
+    const NONE: i32 = 10;
     const VAAPI: &str = "va-api";
     const VULKAN: &str = "vulkan";
 
@@ -297,6 +299,8 @@ pub mod linux {
             return;
         }
         let which = if args.next().as_deref() == Some(VULKAN) {
+            let Ok(chip) = crate::vulkan::hold() else { std::process::exit(NONE) };
+            std::mem::forget(chip);
             offer(crate::vulkan::open);
             Which::Offered
         } else {
@@ -338,7 +342,7 @@ pub mod linux {
         loop {
             match child.try_wait() {
                 Ok(Some(end)) if end.success() => return Ok(()),
-                Ok(Some(end)) if end.code() == Some(10) => return Err("there is none".into()),
+                Ok(Some(end)) if end.code() == Some(NONE) => return Err("there is none".into()),
                 Ok(Some(end)) => return Err(format!("it can't be trusted ({end})")),
                 Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
                 _ => {

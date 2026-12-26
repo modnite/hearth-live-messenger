@@ -304,6 +304,12 @@ pub fn open(size: (u32, u32), fps: u32, bitrate: u32, out: Out) -> Result<Box<dy
     Ok(Box::new(encoder))
 }
 
+/// The chip itself, open for as long as this is kept. Why not, when there is none.
+#[cfg(target_os = "linux")]
+pub fn hold() -> Result<impl Sized, String> {
+    Chip::shared()
+}
+
 /// Whole blocks of 16, and of what the chip reads at once.
 fn blocks(n: u32, grain: u32) -> u32 {
     let grain = if grain.is_power_of_two() { grain.max(16) } else { 16 };
@@ -660,10 +666,14 @@ impl Encoder {
 
         let wanted = self.wanted;
         let mode = chip.limits.mode;
+        // empty, but without them NVIDIA's driver refuses the picture
+        let mut plain = [vk::VideoEncodeH264RateControlLayerInfoKHR::default(); 2];
+        let [now_plain, new_plain] = &mut plain;
         let limits = |pace: Pace| {
             vk::VideoEncodeRateControlLayerInfoKHR::default().average_bitrate(pace.bitrate).max_bitrate(pace.bitrate).frame_rate_numerator(pace.fps).frame_rate_denominator(1)
         };
-        let (now_layer, new_layer) = ([limits(self.pace.unwrap_or(wanted))], [limits(wanted)]);
+        let now_layer = [limits(self.pace.unwrap_or(wanted)).push_next(now_plain)];
+        let new_layer = [limits(wanted).push_next(new_plain)];
         // key pictures come only when someone asks
         let gop = || {
             vk::VideoEncodeH264RateControlInfoKHR::default()
