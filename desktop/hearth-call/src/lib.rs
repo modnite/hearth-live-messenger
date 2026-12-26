@@ -18,6 +18,7 @@ mod audio;
 mod background;
 mod camera;
 mod line;
+mod pace;
 #[cfg(windows)]
 mod dshow;
 #[cfg(windows)]
@@ -73,6 +74,7 @@ pub use background::Background;
 use background::BackgroundFilter;
 use camera::Camera;
 use line::{own_address, Line, Moves, Traffic};
+use pace::Pace;
 use sharefit::ShareFit;
 use uplink::{Sending, Uplink};
 use livekit::webrtc::audio_source::RtcAudioSource;
@@ -520,7 +522,7 @@ impl CallEngine {
                     available = Some(available.unwrap_or(0.0).max(p.candidate_pair.available_outgoing_bitrate));
                 }
                 // My shared screen goes out in one size and has no name.
-                RtcStats::OutboundRtp(o) if o.stream.kind == "video" && !o.outbound.rid.is_empty() => {
+                RtcStats::OutboundRtp(o) if o.stream.kind == "video" && !o.outbound.rid.is_empty() && o.outbound.active => {
                     sizes.push((o.outbound.rid == "f", o.outbound.frames_per_second, o.outbound.quality_limitation_reason));
                 }
                 _ => {}
@@ -635,6 +637,7 @@ impl CallEngine {
             let mut stream = NativeVideoStream::new(track.rtc_track());
             let subscribed = std::time::Instant::now();
             let mut first = true;
+            let mut pace = Pace::new();
             // the last picture as it came, for when the space it is shown in changes and no new one comes
             let mut last: Option<(I420Buffer, (u32, u32))> = None;
             loop {
@@ -645,7 +648,7 @@ impl CallEngine {
                         if me.inner.state.lock().generation != generation {
                             break;
                         }
-                        if let Some((full, made)) = last.as_mut() {
+                        if let Some((full, made)) = last.as_mut().filter(|_| !pace.late()) {
                             let size = me.size_for(&id, (full.width(), full.height()));
                             if size != *made {
                                 *made = size;
@@ -667,9 +670,14 @@ impl CallEngine {
                 if w == 0 || h == 0 {
                     continue;
                 }
-                let size = me.size_for(&id, (w, h));
+                let began = Instant::now();
+                if !pace.came(subscribed.elapsed().as_micros() as i64, frame.timestamp_us, began) {
+                    continue;
+                }
+                let size = pace.size((w, h), me.size_for(&id, (w, h)), began);
                 let mut full = frame.buffer.to_i420();
                 let picture = screen::picture_in(&mut full, size);
+                pace.made(began.elapsed(), Instant::now());
                 me.inner.pictures.lock().insert(id.clone(), picture);
                 last = Some((full, size));
             }

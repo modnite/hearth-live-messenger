@@ -726,7 +726,7 @@ class CallController(private val app: HearthApp) {
         val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
         val stats = report.statsMap.values
         val available = stats.filter { it.type == "candidate-pair" }.mapNotNull { (it.members["availableOutgoingBitrate"] as? Number)?.toLong() }.maxOrNull()
-        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }
+        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" && it.members["active"] != false }
             .map { Uplink.Size(it.members["rid"] == "f", (it.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0, it.members["qualityLimitationReason"] as? String) }
         val before = uplink.sending
         val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
