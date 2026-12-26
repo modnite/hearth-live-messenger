@@ -226,6 +226,10 @@ class CallController(private val app: HearthApp) {
     private var audio = AudioSwitchHandler(app)
     private var capturer: LensCapturer? = null
     private var cameraTrack: LocalVideoTrack? = null
+    /** A second track with the same pictures, while it is sent instead of [cameraTrack] or about to be (see [sendAnew]). */
+    private var cameraCopy: LocalVideoTrack? = null
+    private var sentCamera: LocalVideoTrack? = null
+    private var anewJob: Job? = null
     private var job: Job? = null
     private var connectJob: Job? = null
     private var receiveJob: Job? = null
@@ -366,10 +370,18 @@ class CallController(private val app: HearthApp) {
     }
 
     private fun stopCamera() {
+        anewJob?.cancel(); anewJob = null
+        dropCopy()
+        sentCamera = null
         cameraTrack?.let { t -> runCatching { t.stopCapture() }; runCatching { room?.localParticipant?.unpublishTrack(t) }; runCatching { t.dispose() } }
         cameraTrack = null
         capturer = null
         _state.update { it.copy(camOn = false, preview = null) }
+    }
+
+    private fun dropCopy() {
+        cameraCopy?.let { t -> runCatching { t.stopCapture() }; runCatching { room?.localParticipant?.unpublishTrack(t) }; runCatching { t.dispose() } }
+        cameraCopy = null
     }
 
     /** The camera went off because the background could not be shown; turning the background off brings it back. */
@@ -749,6 +761,7 @@ class CallController(private val app: HearthApp) {
         val track = cameraTrack ?: return
         val lp = room?.localParticipant ?: return
         uplink = Uplink(CAMERA_BITRATES)
+        sentCamera = track
         lp.publishVideoTrack(track, VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA))
     }
 
@@ -756,7 +769,8 @@ class CallController(private val app: HearthApp) {
 
     /** Looks at the line of my camera and sends it the way the line can take, without stopping the camera. */
     private suspend fun fitCameraToLine(r: Room) {
-        val track = cameraTrack ?: return
+        val track = sentCamera ?: return
+        if (anewJob?.isActive == true) return // two are being sent
         if (r.state != Room.State.CONNECTED || r.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track !== track) return
         val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
         val stats = report.statsMap.values
@@ -765,14 +779,41 @@ class CallController(private val app: HearthApp) {
             .map { Uplink.Size(it.members["rid"] == "f", (it.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0, it.members["qualityLimitationReason"] as? String) }
         val before = uplink.sending
         val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
-        if (now == before || room !== r || cameraTrack !== track) return
+        if (now == before || room !== r || sentCamera !== track) return
         Log.i("Call", "upload of about ${(available ?: 0) / 1000} kbit/s, sending ${if (now == Uplink.Sending.One) "one picture that adapts" else "every size"}")
-        val lp = r.localParticipant
-        lp.unpublishTrack(track, stopOnUnpublish = false)
         val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA)
-        lp.publishVideoTrack(track, if (now == Uplink.Sending.One) options.copy(simulcast = false, videoEncoding = io.livekit.android.room.track.VideoEncoding(CAMERA_BITRATE, 30)) else options)
-        // Switched off in the meantime: nothing may stay behind.
-        if (cameraTrack !== track) runCatching { lp.unpublishTrack(track) }
+        anewJob = app.scope.launch {
+            runCatching { sendAnew(r, track, if (now == Uplink.Sending.One) options.copy(simulcast = false, videoEncoding = io.livekit.android.room.track.VideoEncoding(CAMERA_BITRATE, 30)) else options) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
+        }
+    }
+
+    /**
+     * A track keeps the sizes it was published with. So another one with the same pictures is published, and [old] goes only once the others can be
+     * expected to have the new one: they always have a picture that runs. [stopCamera] ends this at any point.
+     */
+    private suspend fun sendAnew(r: Room, old: LocalVideoTrack, options: VideoTrackPublishOptions) {
+        val lp = r.localParticipant
+        val camera = cameraTrack ?: return
+        val new = if (old !== camera) camera else lp.createVideoTrack(
+            name = "camera", capturer = (capturer ?: return).copy(),
+            options = LocalVideoTrackOptions(captureParams = VideoCaptureParameter(1280, 720, 30)),
+        ).also { cameraCopy = it; it.startCapture() }
+        if (!runCatching { lp.publishVideoTrack(new, options) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(false)) {
+            if (new !== camera) dropCopy() // the old one goes on
+            return
+        }
+        // With nobody looking, no picture ever goes out.
+        val flows = kotlinx.coroutines.withTimeoutOrNull(6_000) { while (!flows(new)) delay(200); true }
+        if (flows == true) delay(3_000) // the others need a moment to get it
+        sentCamera = new
+        lp.unpublishTrack(old, stopOnUnpublish = false)
+        if (old !== camera) dropCopy()
+    }
+
+    private suspend fun flows(track: LocalVideoTrack): Boolean {
+        val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return false
+        return report.statsMap.values.any { it.type == "outbound-rtp" && ((it.members["framesSent"] as? Number)?.toLong() ?: 0L) > 0 }
     }
 
     private fun startHeartbeat(roomId: String) {
@@ -807,6 +848,7 @@ class CallController(private val app: HearthApp) {
         tileFit.clear()
         mutedForMe.value = emptySet()
         frameRatios.clear()
+        heldPeople.clear(); heldCameras.keepOnly(emptySet())
         val s = _state.value
         val wasInCall = s.phase == Phase.Connected || s.phase == Phase.Connecting
         val roomId = s.roomId
@@ -868,8 +910,10 @@ class CallController(private val app: HearthApp) {
         val r = room ?: return
         val since = android.os.SystemClock.elapsedRealtime()
         Log.i("Call", "camera of $who subscribed")
-        runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.LOW) }
-        var raised = false
+        // Sent anew while the old one still runs: no hurry then, and it shall not take its place with a small picture.
+        val another = event.participant.trackPublications.values.any { it !== pub && it.source == Track.Source.CAMERA && !it.muted && it.track in pictured }
+        if (!another) runCatching { pub.setVideoQuality(io.livekit.android.room.track.VideoQuality.LOW) }
+        var raised = another
         fun raise(why: String) {
             if (raised) return
             raised = true
@@ -881,7 +925,9 @@ class CallController(private val app: HearthApp) {
         sink = livekit.org.webrtc.VideoSink { _ ->
             if (!first.compareAndSet(false, true)) return@VideoSink
             app.scope.launch {
-                if (raised) return@launch
+                pictured.add(track)
+                rebuild()
+                if (raised) { runCatching { track.removeRenderer(sink) }; return@launch }
                 Log.i("Call", "camera of $who: first frame after ${android.os.SystemClock.elapsedRealtime() - since} ms")
                 runCatching { track.removeRenderer(sink) }
                 delay(300)
@@ -890,7 +936,7 @@ class CallController(private val app: HearthApp) {
         }
         runCatching { track.addRenderer(sink) }
         // Never stay small: if no frame comes soon, ask for the full picture anyway.
-        app.scope.launch { delay(2_500); runCatching { track.removeRenderer(sink) }; raise("timeout") }
+        app.scope.launch { delay(2_500); raise("timeout"); delay(10_000); runCatching { track.removeRenderer(sink) } }
     }
 
     private fun checkRemoteAudio(reason: String) {
@@ -1080,7 +1126,9 @@ class CallController(private val app: HearthApp) {
         val old = room
         room = null
         runCatching { old?.disconnect() }; runCatching { old?.release() }
-        _state.update { it.copy(reconnecting = true, camOn = wasCam) }
+        heldPeople.clear(); heldCameras.keepOnly(emptySet())
+        // The pictures belonged to the old room.
+        _state.update { s -> s.copy(reconnecting = true, camOn = wasCam, people = s.people.map { if (it.isLocal) it else it.copy(camera = null, screen = null, speaking = false) }) }
         // The chat connection from before the outage is probably dead too: the call join below must not be lost on it.
         app.realtime.renew()
         val token = app.api.callToken(roomId, app.store.deviceId)
@@ -1132,33 +1180,41 @@ class CallController(private val app: HearthApp) {
     }
 
     private val heldCameras = HeldCameras<VideoTrack>()
+    private val heldPeople = HeldPeople<CallPerson> { it.identity }
+    /** Others' cameras that have shown a picture. */
+    private val pictured = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Track, Boolean>())
     private var heldJob: Job? = null
 
     /** The camera to show for someone else: the last one for a moment longer when it is sent anew. */
     private fun shownCamera(id: String, now: CameraNow<VideoTrack>): VideoTrack? {
         val shown = heldCameras.look(id, android.os.SystemClock.elapsedRealtime(), now)
-        shown.again?.let { wait ->
-            heldJob?.cancel()
-            heldJob = app.scope.launch { delay(minOf(wait, HeldCameras.GONE_MS) + 20); rebuild() }
-        }
+        shown.again?.let(::rebuildIn)
         return shown.track
+    }
+
+    private fun rebuildIn(ms: Long) {
+        heldJob?.cancel()
+        heldJob = app.scope.launch { delay(minOf(ms, HeldCameras.GONE_MS) + 20); rebuild() }
     }
 
     private fun rebuild() {
         val r = room ?: return
-        heldCameras.keepOnly(r.remoteParticipants.keys.map { it.value }.toSet())
+        // LiveKit empties its lists while it repairs the call: who was here stays, with their last picture, until it is back.
+        val reconnecting = _state.value.reconnecting
+        if (reconnecting) { heldCameras.renew(); heldPeople.renew() }
         updateMicrophoneMeter(r)
         val me = app.repo.me.value
         fun person(p: Participant, local: Boolean): CallPerson {
             val identity = p.identity?.value ?: ""
             val userId = identity.substringBefore(':')
             val user = app.repo.users.value[userId]
-            // While a camera is sent anew there can be two for a moment: the last one that works counts.
+            // While a camera is sent anew there are two for a moment: the new one counts once it has a picture.
             val cams = p.trackPublications.values.filter { it.source == Track.Source.CAMERA }
-            val cam = cams.lastOrNull { it.track != null && !it.muted } ?: cams.lastOrNull()
+            val working = cams.filter { it.track != null && !it.muted }
+            val cam = working.lastOrNull { it.track in pictured } ?: working.lastOrNull() ?: cams.lastOrNull()
             val on = cam?.track != null && !cam.muted
             val live = cam?.track as? VideoTrack
-            val camera = if (local) live else shownCamera(
+            val camera = if (local) cameraTrack ?: live else shownCamera(
                 identity,
                 when {
                     on && live != null -> CameraNow.On(live)
@@ -1182,15 +1238,13 @@ class CallController(private val app: HearthApp) {
             )
         }
         // Volume is applied on track events and user choices, not every speaker-level update.
-        val live = listOf(person(r.localParticipant, true)) + r.remoteParticipants.values.map { person(it, false) }
-        // A full reconnect empties LiveKit's lists for a while: keep showing who was here (their pictures, not frozen video) until it is back.
+        val others = heldPeople.look(android.os.SystemClock.elapsedRealtime(), r.remoteParticipants.values.map { person(it, false) })
+        others.again?.let(::rebuildIn)
+        heldCameras.keepOnly(others.people.mapTo(HashSet()) { it.identity })
+        val live = listOf(person(r.localParticipant, true)) + others.people
+        // Microphone and camera are kept as they were too: during an outage nothing is known, so nothing is claimed muted or off.
         val before = _state.value.people
-        // Their microphone and camera flags are kept as they were too: during an outage nothing is known, so nothing is claimed muted or off.
-        val people = when {
-            !_state.value.reconnecting -> live
-            r.remoteParticipants.isEmpty() && before.any { !it.isLocal } -> before.map { if (it.isLocal) it else it.copy(camera = null, screen = null, speaking = false) }
-            else -> live.map { p -> before.firstOrNull { it.identity == p.identity }?.let { b -> p.copy(micOn = b.micOn, camOn = b.camOn) } ?: p }
-        }
+        val people = if (!reconnecting) live else live.map { p -> before.firstOrNull { it.identity == p.identity }?.let { b -> p.copy(micOn = b.micOn, camOn = b.camOn, camera = p.camera ?: b.camera) } ?: p }
         // The floating window shows the speaker's (or first) camera: take that picture's shape.
         val shown = r.remoteParticipants.values.firstOrNull { it.isSpeaking && it.getTrackPublication(Track.Source.CAMERA)?.track != null }
             ?: r.remoteParticipants.values.firstOrNull { it.getTrackPublication(Track.Source.CAMERA)?.track != null }

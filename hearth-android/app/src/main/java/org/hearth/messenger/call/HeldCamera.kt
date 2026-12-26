@@ -38,6 +38,9 @@ class HeldCameras<T> {
         return Shown(last.track, left)
     }
 
+    /** My own line is gone: nothing is known in that time, so it doesn't count. */
+    @Synchronized fun renew() { seen.values.forEach { it.gone = null } }
+
     /** Forgets everyone who is no longer in the call. */
     @Synchronized fun keepOnly(ids: Set<String>) { seen.keys.retainAll(ids) }
 
@@ -46,5 +49,31 @@ class HeldCameras<T> {
         const val GONE_MS = 2_000L
         /** A new camera was announced: its picture gets longer to arrive. */
         const val COMING_MS = 5_000L
+    }
+}
+
+/** Someone whose line changes leaves the call for a moment and comes straight back. They keep their place and their picture for that long. */
+class HeldPeople<P : Any>(private val id: (P) -> String) {
+    private class Seen<P>(var person: P, var gone: Long?)
+    data class Shown<P>(val people: List<P>, val again: Long? = null)
+
+    private val seen = LinkedHashMap<String, Seen<P>>()
+
+    @Synchronized fun renew() { seen.values.forEach { it.gone = null } }
+    @Synchronized fun clear() { seen.clear() }
+
+    /** Who to show, given who is in the call now. [Shown.again] is in how many ms to ask again. */
+    @Synchronized fun look(now: Long, here: List<P>): Shown<P> {
+        for (p in here) seen.getOrPut(id(p)) { Seen(p, null) }.let { it.person = p; it.gone = null }
+        val present = here.mapTo(HashSet(), id)
+        var again: Long? = null
+        val each = seen.entries.iterator()
+        while (each.hasNext()) {
+            val (who, s) = each.next()
+            if (who in present) continue
+            val left = HeldCameras.GONE_MS - (now - (s.gone ?: now.also { s.gone = it }))
+            if (left <= 0) each.remove() else again = minOf(again ?: left, left)
+        }
+        return Shown(seen.values.map { it.person }, again)
     }
 }
