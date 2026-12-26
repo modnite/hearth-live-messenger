@@ -9,9 +9,13 @@ import livekit.org.webrtc.VideoSink
 /**
  * How big my shared screen goes out. WebRTC never makes a shared screen smaller, so on a slow line a video or a game came out as a few
  * pictures a second. Here a screen that moves gets smaller until its pictures get through, and one that stands still goes out whole, so that
- * text stays readable. "Sharp text" doesn't use this. The same rule and numbers are in the desktop app (sharefit.rs).
+ * text stays readable. "Sharp text" always goes out whole. The same rule and numbers are in the desktop app (sharefit.rs).
  */
 class ShareFit : VideoProcessor {
+    /** Pictures a second that go out at most. Android gives as many as the screen draws. */
+    @Volatile var fps = 60
+    /** Off: always whole. */
+    @Volatile var on = true
     private val taken = AtomicInteger()
     @Volatile private var size = SIZES[0]
     @Volatile private var sink: VideoSink? = null
@@ -51,12 +55,13 @@ class ShareFit : VideoProcessor {
         if (at == 0L || now <= at) return
         val per = 1000.0 / (now - at)
         val was = size
-        size = step(captured * per, (sent - before) * per)
+        size = if (on) step(captured * per, (sent - before) * per) else SIZES[0]
         if (size != was) Log.i("Call", "screen share: ${sent - before} of $captured pictures got out, now ${(size * 100).toInt()}% of its size")
     }
 
     /** Both in pictures a second. Android only gives a new picture when something on the screen changed, so few of them mean it stands still. */
-    internal fun step(captured: Double, sent: Double): Double {
+    internal fun step(all: Double, sent: Double): Double {
+        val captured = all.coerceAtMost(fps.toDouble())
         sinceTry = sinceTry?.plus(1)
         busy = if (captured >= MOVES) busy + 1 else 0
         if (busy >= 2) moving = true else if (captured < STILL) moving = false
@@ -66,7 +71,7 @@ class ShareFit : VideoProcessor {
             if (++choppy >= CHOPPY_LOOKS && level < SIZES.lastIndex) {
                 level++; choppy = 0
                 // The larger size didn't fit after all: wait longer before the next try.
-                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceAtMost(PATIENCE_MOST) else PATIENCE
+                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceIn(PATIENCE, PATIENCE_MOST) else FIRST_TRY
                 sinceTry = null
             }
         } else {
@@ -80,6 +85,8 @@ class ShareFit : VideoProcessor {
         val SIZES = doubleArrayOf(1.0, 2.0 / 3, 0.5)
         const val ENOUGH = 0.7
         const val CHOPPY_LOOKS = 2
+        /** The first seconds of a share are always slow, whatever the line. */
+        const val FIRST_TRY = 4
         const val PATIENCE = 15
         const val PATIENCE_MOST = 300
         const val MOVES = 8.0

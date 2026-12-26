@@ -440,7 +440,37 @@ class CallController(private val app: HearthApp) {
 
     var shareQuality: ShareQuality
         get() = ShareQuality.entries.firstOrNull { it.name == viewPrefs.getString("shareQuality", null) } ?: ShareQuality.Everyday
-        set(v) { viewPrefs.edit().putString("shareQuality", v.name).apply() }
+        set(v) {
+            viewPrefs.edit().putString("shareQuality", v.name).apply()
+            if (_state.value.screenOn && !sharingStarting) app.scope.launch { shareInQuality(v) }
+        }
+
+    /**
+     * Another quality for what is shared now, with the capture going on: the system would ask again otherwise. A track keeps the limits it was
+     * published with, so it is published anew.
+     */
+    private suspend fun shareInQuality(q: ShareQuality) {
+        val lp = room?.localParticipant ?: return
+        val track = lp.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? io.livekit.android.room.track.LocalVideoTrack ?: return
+        shareFit?.set(q)
+        lp.screenShareTrackPublishDefaults = shareLimits(q)
+        sharingStarting = true // or the service would give up the capture in between
+        val sent = try {
+            lp.unpublishTrack(track, stopOnUnpublish = false)
+            runCatching { lp.publishVideoTrack(track, VideoTrackPublishOptions(null, lp.screenShareTrackPublishDefaults)) }.getOrDefault(false)
+        } finally {
+            sharingStarting = false
+        }
+        if (!sent) { track.stop(); stopScreen() }
+        rebuild(); push()
+        if (sent && shareQuality != q) shareInQuality(shareQuality) // another one was picked meanwhile
+    }
+
+    private fun shareLimits(q: ShareQuality) = io.livekit.android.room.participant.VideoTrackPublishDefaults(
+        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false,
+    )
+
+    private fun ShareFit.set(q: ShareQuality) { fps = q.fps; on = q != ShareQuality.Sharp }
 
     /**
      * [permission] is what the system's "start recording or casting" dialog returned. While sharing, the newly picked app or screen takes the
@@ -451,9 +481,7 @@ class CallController(private val app: HearthApp) {
         val q = shareQuality
         room?.localParticipant?.let { lp ->
             lp.screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, q.fps))
-            lp.screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-                videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false,
-            )
+            lp.screenShareTrackPublishDefaults = shareLimits(q)
         }
         projectionWanted = true
         sharingStarting = true
@@ -470,7 +498,7 @@ class CallController(private val app: HearthApp) {
 
     /** As LiveKit's setScreenShareEnabled does it, but each picture goes through [ShareFit], which it has no place for. */
     private suspend fun publishScreen(lp: io.livekit.android.room.participant.LocalParticipant, permission: android.content.Intent, q: ShareQuality) {
-        val fit = if (q == ShareQuality.Sharp) null else ShareFit()
+        val fit = ShareFit().apply { set(q) }
         val track = lp.createScreencastTrack(mediaProjectionPermissionResultData = permission, videoProcessor = fit) { lp.unpublishTrack(it) }
         track.startForegroundService(null, null)
         track.startCapture()
@@ -733,7 +761,7 @@ class CallController(private val app: HearthApp) {
         val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
         val stats = report.statsMap.values
         val available = stats.filter { it.type == "candidate-pair" }.mapNotNull { (it.members["availableOutgoingBitrate"] as? Number)?.toLong() }.maxOrNull()
-        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }
+        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" && it.members["active"] != false }
             .map { Uplink.Size(it.members["rid"] == "f", (it.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0, it.members["qualityLimitationReason"] as? String) }
         val before = uplink.sending
         val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
