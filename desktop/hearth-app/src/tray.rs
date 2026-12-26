@@ -5,6 +5,8 @@ use crate::app::ui;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// The app is in one of its dark themes, so its icons are the dark ones.
+static DARK: AtomicBool = AtomicBool::new(false);
 
 /// Hearth's name to Linux desktops: its app entry, its icon and its windows all go by it.
 #[cfg(target_os = "linux")]
@@ -20,10 +22,39 @@ pub fn visible() -> bool {
 }
 
 pub const ICON_256: &[u8] = include_bytes!("../ui/icons/hearth-256.png");
+const ICON_256_DARK: &[u8] = include_bytes!("../ui/icons/hearth-256-dark.png");
+
+pub fn dark() -> bool {
+    DARK.load(Ordering::Relaxed)
+}
+
+/// The icon that goes with the theme.
+pub fn icon_now() -> &'static [u8] {
+    if dark() { ICON_256_DARK } else { ICON_256 }
+}
+
+/// The theme changed: the tray takes the icon that goes with it, and so does every window opened from now on.
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, Ordering::Relaxed);
+    TRAY.with(|x| {
+        if let Some(t) = x.borrow().as_ref() {
+            t.set_dark(dark);
+        }
+    });
+}
+
+/// Gives an open window's taskbar button the icon of the theme. Slint only changes the small one in its title bar.
+#[cfg(windows)]
+pub fn dress(w: &slint::Window) {
+    use slint::winit_030::{winit::platform::windows::WindowExtWindows, WinitWindowAccessor};
+    w.with_winit_window(|x| x.set_taskbar_icon(winit_icon()));
+}
+#[cfg(not(windows))]
+pub fn dress(_: &slint::Window) {}
 
 /// The Hearth mark as RGBA at the given size.
 pub fn rgba(size: u32) -> (Vec<u8>, u32, u32) {
-    match image::load_from_memory(ICON_256) {
+    match image::load_from_memory(icon_now()) {
         Ok(img) => {
             let img = img.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8();
             (img.into_raw(), size, size)
@@ -34,8 +65,14 @@ pub fn rgba(size: u32) -> (Vec<u8>, u32, u32) {
 
 /// The window/taskbar icon for winit.
 pub fn winit_icon() -> Option<slint::winit_030::winit::window::Icon> {
-    let (px, w, h) = rgba(64);
-    slint::winit_030::winit::window::Icon::from_rgba(px, w, h).ok()
+    use slint::winit_030::winit::window::Icon;
+    static ICONS: [std::sync::OnceLock<Option<Icon>>; 2] = [const { std::sync::OnceLock::new() }; 2];
+    ICONS[dark() as usize]
+        .get_or_init(|| {
+            let (px, w, h) = rgba(64);
+            Icon::from_rgba(px, w, h).ok()
+        })
+        .clone()
 }
 
 /// Starts the tray icon; call on the UI thread.
@@ -63,6 +100,7 @@ fn show() {
             return;
         }
     };
+    t.set_dark(dark());
     t.on_act(|what| {
         let what = what.to_string();
         ui(move |app| match what.as_str() {

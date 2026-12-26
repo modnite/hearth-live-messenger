@@ -27,12 +27,12 @@ pub fn register() {
     }
 }
 
-/// The Hearth icon as a file, for the toast (written to the data folder once).
+/// The Hearth icon as a file, for the toast (written to the data folder when the theme calls for another).
 #[cfg(windows)]
 pub fn icon_file() -> Option<std::path::PathBuf> {
     let p = hearth_core::store::data_dir().join("hearth-icon.png");
-    if std::fs::read(&p).ok().as_deref() != Some(crate::tray::ICON_256) {
-        std::fs::write(&p, crate::tray::ICON_256).ok()?;
+    if std::fs::read(&p).ok().as_deref() != Some(crate::tray::icon_now()) {
+        std::fs::write(&p, crate::tray::icon_now()).ok()?;
     }
     Some(p)
 }

@@ -228,15 +228,20 @@ impl App {
             t.set_compact(p.compact);
             t.set_tiles(p.tiles);
         };
+        crate::tray::set_dark(theme != 0);
+        crate::tray::dress(self.main.window());
         apply(self.main.global::<H>(), self.main.global::<T>());
         for c in self.convs.borrow().values() {
+            crate::tray::dress(c.win.window());
             apply(c.win.global::<H>(), c.win.global::<T>());
             c.win.set_enter_sends(p.enter_sends);
         }
         if let Some(o) = self.options.borrow().as_ref() {
+            crate::tray::dress(o.win.window());
             apply(o.win.global::<H>(), o.win.global::<T>());
         }
         if let Some(c) = self.call.borrow().as_ref() {
+            crate::tray::dress(c.win.window());
             apply(c.win.global::<H>(), c.win.global::<T>());
         }
         for r in self.rings.borrow().iter() {

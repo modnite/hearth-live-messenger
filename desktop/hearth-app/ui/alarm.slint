@@ -1,5 +1,5 @@
 // A large flashing warning over everything else, until it is closed (alarm.rs).
-import { T } from "theme.slint";
+import { H, T } from "theme.slint";
 
 export component AlarmWindow inherits Window {
     in property <string> text;
@@ -18,7 +18,7 @@ export component AlarmWindow inherits Window {
     always-on-top: true;
     background: root.lit ? #c4141c : #1c0506;
     default-font-family: T.font;
-    icon: @image-url("icons/hearth.png");
+    icon: H.mode == 0 ? @image-url("icons/hearth.png") : @image-url("icons/hearth-dark.png");
 
     FocusScope {
         key-pressed(e) => {
