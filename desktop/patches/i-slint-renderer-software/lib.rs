@@ -584,12 +584,15 @@ impl SoftwareRenderer {
             "buffer of size {} with {pixels_per_line} pixels per line is too small to handle a window of size {size:?}",
             buffer_pixel_count
         );
+        let mut kept = self.kept.borrow_mut();
+        kept.next_frame();
         let buffer_renderer = SceneBuilder::new(
             size,
             factor,
             window_inner,
             RenderToBuffer {
                 buffer,
+                kept: Some(&mut *kept),
                 dirty_range_cache: Vec::new(),
                 dirty_region: Default::default(),
                 scale_factor: factor,
@@ -1900,6 +1903,8 @@ fn gradient_commands(
 
 struct RenderToBuffer<'a, TargetPixelBuffer> {
     buffer: &'a mut TargetPixelBuffer,
+    /// Hearth: pictures at the size they have on screen (smooth.rs)
+    kept: Option<&'a mut smooth::Kept>,
     dirty_range_cache: Vec<core::ops::Range<i16>>,
     dirty_region: PhysicalRegion,
     scale_factor: ScaleFactor,
@@ -2025,6 +2030,19 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         }) && self.buffer.draw_texture(texture, &self.dirty_region.intersection(&clip))
         {
             return;
+        }
+
+        let kept = self.kept.take();
+        if let Some(kept) = kept {
+            let small = kept.scaled(texture, &clip);
+            let drawn = small.is_some();
+            if let Some((small, geometry)) = small {
+                self.draw_clipped(geometry, rounded_clips, None, &small);
+            }
+            self.kept = Some(kept);
+            if drawn {
+                return;
+            }
         }
 
         let Some((texture, geometry)) = SceneTexture::from_target_texture(texture, &clip) else {
@@ -3937,6 +3955,7 @@ fn render_region(
     }
     let mut processor = RenderToBuffer {
         buffer: &mut buffer,
+        kept: None,
         dirty_range_cache: Vec::new(),
         dirty_region: PhysicalRegion { rectangles, count: region.len() },
         scale_factor,
