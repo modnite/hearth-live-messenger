@@ -109,6 +109,7 @@ pub mod history;
 pub mod message_store;
 pub mod models;
 pub mod realtime;
+pub mod sending;
 pub mod session;
 pub mod stickers;
 pub mod store;

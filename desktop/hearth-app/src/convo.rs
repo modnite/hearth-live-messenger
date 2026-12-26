@@ -61,6 +61,8 @@ pub struct Conv {
     voice_info: RefCell<HashMap<String, (i64, String)>>,
     voice_seen: RefCell<crate::voice::PlayState>,
     recorder: RefCell<Option<crate::voice::Recorder>>,
+    /// The others see "is recording a voice note" for as long as this is here.
+    recording_seen: RefCell<Option<hearth_core::sending::SendingNotice>>,
     rec_levels: RefCell<Vec<f32>>,
     /// messages picked with a click (Android's tap-to-select)
     picked: RefCell<Vec<String>>,
@@ -172,6 +174,7 @@ impl Conv {
             voice_info: RefCell::new(HashMap::new()),
             voice_seen: RefCell::new(Default::default()),
             recorder: RefCell::new(None),
+            recording_seen: RefCell::new(None),
             rec_levels: RefCell::new(vec![]),
             picked: RefCell::new(vec![]),
             jump_to: RefCell::new(None),
@@ -194,8 +197,12 @@ impl Conv {
                 let stale = c.typers.borrow().values().any(|t| t.elapsed().as_secs() > 6);
                 if stale {
                     c.typers.borrow_mut().retain(|_, t| t.elapsed().as_secs() <= 6);
-                    ui(|_| {});
-                    c.win.set_typing_line(SharedString::new());
+                    let room = c.room_id.clone();
+                    ui(move |app| {
+                        if let Some(c) = app.convs.borrow().get(&room) {
+                            c.update_typing_line(app);
+                        }
+                    });
                 }
             }
         });
@@ -302,6 +309,7 @@ impl Conv {
             if let Some(r) = c.recorder.borrow_mut().take() {
                 r.cancel();
             }
+            c.recording_seen.borrow_mut().take();
             c.win.set_recording(false);
         });
         on!(on_mic_send, |c, app| c.mic_send(&app));
@@ -1002,15 +1010,12 @@ impl Conv {
         self.update_typing_line(app);
     }
 
-    fn update_typing_line(&self, app: &App) {
-        let names: Vec<String> = self.typers.borrow().keys().map(|id| app.user_name(id)).collect();
-        let line = match names.len() {
-            0 => String::new(),
-            1 => format!("{} is typing...", names[0]),
-            2 => format!("{} and {} are typing...", names[0], names[1]),
-            _ => "Several people are typing...".into(),
-        };
-        self.win.set_typing_line(line.into());
+    /// Who is typing, or sending something, above the message box.
+    pub fn update_typing_line(&self, app: &App) {
+        let sending = app.sending_in(&self.room_id);
+        let typing: Vec<String> = self.typers.borrow().keys().filter(|id| !sending.iter().any(|(u, _)| u == *id)).map(|id| app.user_name(id)).collect();
+        let sending: Vec<(String, String)> = sending.into_iter().map(|(u, what)| (app.user_name(&u), what)).collect();
+        self.win.set_typing_line(busy_line(&sending, &typing).into());
     }
 
     /// Adds a nudge line, Hearth Live Messenger for Android's rule (NudgeNotes.kt): someone nudging again within a minute of their last nudge turns
@@ -1117,8 +1122,10 @@ impl Conv {
     pub fn send_bytes(&self, app: &App, bytes: Vec<u8>, name: String, mime: String) {
         let Some(s) = app.session() else { return };
         let room = self.room_id.clone();
+        let seen = s.sending(&room, hearth_core::sending::kind_of(&name, &mime, bytes.len() as i64));
         tokio::spawn(async move {
             let r = s.send_file(&room, bytes, &name, &mime, None).await;
+            drop(seen);
             if r.is_ok() {
                 crate::sounds::play(crate::sounds::Kind::Out);
             }
@@ -1772,6 +1779,7 @@ impl Conv {
                 self.win.set_rec_levels(ModelRc::default());
                 self.win.set_rec_time("0:00".into());
                 *self.recorder.borrow_mut() = Some(r);
+                *self.recording_seen.borrow_mut() = app.session().map(|s| s.sending(&self.room_id, hearth_core::sending::RECORDING));
                 self.win.set_recording(true);
             }
             Err(e) => {
@@ -1784,6 +1792,8 @@ impl Conv {
     fn mic_send(&self, app: &App) {
         let Some(r) = self.recorder.borrow_mut().take() else { return };
         self.win.set_recording(false);
+        // kept until the note itself is announced, so the line changes instead of going away in between
+        let _seen = self.recording_seen.borrow_mut().take();
         if let Some(wav) = r.finish() {
             let name = format!("voice-{}.wav", chrono::Utc::now().timestamp_millis());
             self.send_bytes(app, wav, name, "audio/wav".into());
@@ -1794,6 +1804,27 @@ impl Conv {
     pub fn start_call(self: &Rc<Self>, app: &Rc<App>) {
         crate::calls::start(app, &self.room_id);
     }
+}
+
+/// The line above the message box: who is sending what, then who is typing.
+fn busy_line(sending: &[(String, String)], typing: &[String]) -> String {
+    let doing = hearth_core::sending::doing;
+    let mut line = match sending {
+        [] => String::new(),
+        [(name, what)] => format!("{name} is {}...", doing(what)),
+        [(a, x), (b, y)] => format!("{a} and {b} are {}...", if x == y { doing(x) } else { "sending files" }),
+        _ => "Several people are sending files...".into(),
+    };
+    let typing = match typing {
+        [] => String::new(),
+        [name] => format!("{name} is typing..."),
+        [a, b] => format!("{a} and {b} are typing..."),
+        _ => "Several people are typing...".into(),
+    };
+    if !line.is_empty() && !typing.is_empty() {
+        line.push(' ');
+    }
+    line + &typing
 }
 
 /// Downloads an attachment and opens it with the system app (or asks where to save it).

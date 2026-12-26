@@ -770,6 +770,13 @@ impl Sender {
                     let name = g.name.clone();
                     let words = Some(caption.as_str()).filter(|c| i == 0 && !c.is_empty());
                     let (to, what) = (room.clone(), name.clone());
+                    // Seen by the others from here on: a video can take a while to be made smaller before any of it goes out.
+                    let size = match &g.source {
+                        Source::File(p) => std::fs::metadata(p).map_or(0, |m| m.len()),
+                        Source::Made(m) => std::fs::metadata(&m.0).map_or(0, |m| m.len()),
+                        Source::Bytes(b) => b.len() as u64,
+                    };
+                    let _seen = s.sending(&room, hearth_core::sending::kind_of(&g.name, &g.mime, size as i64));
                     let made = tokio::task::spawn_blocking(move || {
                         let at = Cell::new(None);
                         let made = g.make(&|done| {

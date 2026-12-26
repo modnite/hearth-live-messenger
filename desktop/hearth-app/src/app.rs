@@ -91,6 +91,8 @@ pub struct App {
     new_group_ids: RefCell<Vec<String>>,
     /// Who is typing in each chat, for the Chats list ("typing…").
     list_typing: RefCell<HashMap<String, HashMap<String, std::time::Instant>>>,
+    /// Who is sending or recording something in each chat, what, and when they last said so.
+    sending: RefCell<HashMap<String, HashMap<String, (String, std::time::Instant)>>>,
     /// Automatic sign-ins that found no server, since the last one that did.
     auto_tries: Cell<usize>,
     /// Automatic Away: the computer's keyboard and mouse, what the server was last told, and the timer that asks.
@@ -129,6 +131,7 @@ pub fn run() -> anyhow::Result<()> {
         events_gen: Cell::new(0),
         new_group_ids: RefCell::new(vec![]),
         list_typing: RefCell::new(HashMap::new()),
+        sending: RefCell::new(HashMap::new()),
         auto_tries: Cell::new(0),
         idle_watch: RefCell::new(None),
         idle_sent: Cell::new(None),
@@ -834,6 +837,12 @@ impl App {
                 if let (Some(set), Some(uid)) = (self.list_typing.borrow_mut().get_mut(&room), m.user_id.as_deref()) {
                     set.remove(uid);
                 }
+                // the file is here; words sent meanwhile don't mean that
+                if m.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
+                    if let (Some(set), Some(uid)) = (self.sending.borrow_mut().get_mut(&room), m.user_id.as_deref()) {
+                        set.remove(uid);
+                    }
+                }
                 crate::media::message_added(self, &m);
                 // my own, and a voice note while I have those off, make no sound and no notification
                 let mine = m.user_id.as_deref() == Some(self.me_id().as_str()) || self.me().refuses_all_of(&m);
@@ -924,6 +933,35 @@ impl App {
                 self.schedule_rebuild();
                 if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
                     c.typing(self, &user_id, typing);
+                }
+            }
+            SendingChanged { room_id, user_id, what } => {
+                if user_id == self.me_id() {
+                    return;
+                }
+                {
+                    let mut all = self.sending.borrow_mut();
+                    let set = all.entry(room_id.clone()).or_default();
+                    match what {
+                        Some(w) => {
+                            set.insert(user_id, (w, std::time::Instant::now()));
+                            // the end of it can get lost
+                            slint::Timer::single_shot(hearth_core::sending::FADES, || {
+                                ui(|app| {
+                                    app.sending.borrow_mut().values_mut().for_each(|s| s.retain(|_, (_, at)| at.elapsed() < hearth_core::sending::FADES));
+                                    app.schedule_rebuild();
+                                    app.convs.borrow().values().for_each(|c| c.update_typing_line(app));
+                                })
+                            });
+                        }
+                        None => {
+                            set.remove(&user_id);
+                        }
+                    }
+                }
+                self.schedule_rebuild();
+                if let Some(c) = self.convs.borrow().get(&room_id).cloned() {
+                    c.update_typing_line(self);
                 }
             }
             // My own, sent from another device, or in an archived chat: noted if the chat is open, but it doesn't open it.
@@ -1433,6 +1471,10 @@ impl App {
             let typers: Vec<String> = typing.get(&id).map(|t| t.keys().filter(|u| **u != me).cloned().collect()).unwrap_or_default();
             let live = calls.iter().any(|c| c.room_id.as_deref() == Some(id.as_str()) && c.participants.as_ref().map(|p| !p.is_empty()).unwrap_or(false));
             let (preview, kind) = self.preview_of(&session, r, &me, &typers, live);
+            let (preview, kind) = match self.sending_in(&id).first() {
+                Some((who, what)) => (sending_preview(&self.user_name(who), what, group), "typing"),
+                None => (preview, kind),
+            };
             let (name, status, letter_of, fill, pic) = if group {
                 let t = r.title(&me);
                 let online = r.members.clone().unwrap_or_default().iter().any(|m| {
@@ -1480,6 +1522,11 @@ impl App {
             refs.push(RowRef::Empty);
         }
         self.show_rows(rows, refs);
+    }
+
+    /// Who is sending or recording something in a chat, and what.
+    pub fn sending_in(&self, room: &str) -> Vec<(String, String)> {
+        self.sending.borrow().get(room).map(|s| s.iter().map(|(u, (what, _))| (u.clone(), what.clone())).collect()).unwrap_or_default()
     }
 
     /// The grey line under a chat's name, worded as Hearth Live Messenger for Android words it.
@@ -2066,6 +2113,12 @@ pub fn friendly(e: &hearth_core::error::Error) -> String {
 
 /// What the password box holds while a remembered password stands in for the real one: eight invisible characters,
 /// so the box shows eight dots.
+/// "sending a photo…" under a chat's name; in a group with who it is.
+fn sending_preview(name: &str, what: &str, group: bool) -> String {
+    let doing = hearth_core::sending::doing(what);
+    if group { format!("{} is {doing}…", name.split(' ').next().unwrap_or("Someone")) } else { format!("{doing}…") }
+}
+
 /// Someone who stops without a word is shown as typing this long.
 const TYPING_FADES: std::time::Duration = std::time::Duration::from_secs(6);
 /// Seconds between looks for the server after an automatic sign-in that did not reach it.

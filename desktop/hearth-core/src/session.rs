@@ -4,12 +4,12 @@
 //! is there for call signalling).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::api::{ApiClient, UploadSource};
 use crate::e2ee::{E2ee, E2eeKeyStore};
@@ -18,6 +18,7 @@ use crate::history;
 use crate::message_store::MessageStore;
 use crate::models::{presence, Attachment, CallState, CallToken, HearthUser, Message, ReadState, RememberedDevice, Room};
 use crate::realtime::{ConnectionState, Realtime, RealtimeEvent, RealtimeOptions};
+use crate::sending::{Busy, Change, SendingNotice};
 use crate::stickers::StickerService;
 
 /// Shown instead of a message this device cannot open yet.
@@ -50,6 +51,8 @@ pub enum SessionEvent {
     ContactsChanged,
     PresenceChanged(HearthUser),
     TypingChanged { room_id: String, user_id: String, typing: bool },
+    /// Someone is sending or recording something ([`crate::sending::doing`] has the words); `None` when it is over.
+    SendingChanged { room_id: String, user_id: String, what: Option<String> },
     Nudged { room_id: String, from_user_id: String, count: u32 },
     /// The server has something to say after a long run of nudges sent from here.
     NudgeSurprise { text: String },
@@ -108,6 +111,8 @@ struct Inner {
     resyncing: AtomicBool,
     resync_wanted: AtomicBool,
     realtime_options: RealtimeOptions,
+    /// What I am sending, on its way to the server (see [`Session::sending`]).
+    sending: OnceLock<mpsc::UnboundedSender<Change>>,
 }
 
 /// A signed-in session. Cheap to clone.
@@ -142,6 +147,7 @@ impl Session {
                 resyncing: AtomicBool::new(false),
                 resync_wanted: AtomicBool::new(false),
                 realtime_options,
+                sending: OnceLock::new(),
             }),
         }
     }
@@ -703,6 +709,45 @@ impl Session {
         self.require_realtime()?.set_typing(room_id, typing).await
     }
 
+    /// Tells the others in a chat what is on its way to them ([`crate::sending::kind_of`]), until the answer is dropped.
+    pub fn sending(&self, room_id: &str, what: &'static str) -> SendingNotice {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let tell = self.inner.sending.get_or_init(|| {
+            let (tx, rx) = mpsc::unbounded_channel();
+            tokio::spawn(Self::say_sending(Arc::downgrade(&self.inner), rx));
+            tx
+        });
+        let notice = SendingNotice { room: room_id.into(), id: NEXT.fetch_add(1, Ordering::Relaxed), tell: tell.clone() };
+        let _ = tell.send(Change::Start(notice.room.clone(), notice.id, what));
+        notice
+    }
+
+    /// One after the other, so the end of one file never overtakes the start of the next.
+    async fn say_sending(inner: std::sync::Weak<Inner>, mut changes: mpsc::UnboundedReceiver<Change>) {
+        let mut busy = Busy::default();
+        loop {
+            let all = busy.all();
+            let say: Vec<(String, Option<&str>)> = tokio::select! {
+                change = changes.recv() => match change {
+                    Some(Change::Start(room, id, what)) => {
+                        busy.start(&room, id, what);
+                        vec![(room, Some(what))]
+                    }
+                    Some(Change::End(room, id)) => {
+                        let left = busy.end(&room, id);
+                        vec![(room, left)]
+                    }
+                    None => return,
+                },
+                _ = tokio::time::sleep(crate::sending::REPEAT), if !all.is_empty() => all.into_iter().map(|(room, what)| (room, Some(what))).collect(),
+            };
+            let Some(rt) = inner.upgrade().and_then(|i| i.realtime.lock().clone()) else { continue };
+            for (room, what) in say {
+                let _ = rt.set_sending(&room, what).await;
+            }
+        }
+    }
+
     /// Over the open channel, so any number a second costs next to nothing; the ordinary request only while the channel is down.
     pub async fn nudge(&self, room_id: &str) -> Result<()> {
         if let Some(rt) = self.realtime() {
@@ -892,6 +937,7 @@ impl Session {
             RealtimeEvent::Typing { room_id, user_id, typing } => {
                 self.emit(SessionEvent::TypingChanged { room_id: opt(&room_id), user_id: opt(&user_id), typing: typing.unwrap_or(false) })
             }
+            RealtimeEvent::Sending { room_id, user_id, what } => self.emit(SessionEvent::SendingChanged { room_id: opt(&room_id), user_id: opt(&user_id), what }),
             RealtimeEvent::Nudge { room_id, user_id, count } => self.emit(SessionEvent::Nudged { room_id: opt(&room_id), from_user_id: opt(&user_id), count }),
             RealtimeEvent::NudgeSurprise { text } => {
                 if let Some(text) = text.filter(|t| !t.trim().is_empty()) {

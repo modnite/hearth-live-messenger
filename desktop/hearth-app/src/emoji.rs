@@ -648,6 +648,7 @@ pub fn send_gif(app: &App, conv: &Conv, key: &str) {
     let Some(s) = app.session() else { return };
     let room = conv.room_id.clone();
     tokio::spawn(async move {
+        let _seen = s.sending(&room, "gif");
         let url = g.full.as_ref().and_then(|f| f.url.clone()).unwrap_or_default();
         let mime = g.full.as_ref().and_then(|f| f.mime.clone()).unwrap_or_else(|| "image/gif".into());
         let bytes = s.stickers().picture(&url).await.ok().flatten().map(|b| b.to_vec());

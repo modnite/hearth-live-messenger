@@ -61,6 +61,9 @@ class Repository(
 
     private val _typing = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val typing: StateFlow<Map<String, Set<String>>> = _typing.asStateFlow()
+    private val _sending = MutableStateFlow<Map<String, Map<String, String>>>(emptyMap())
+    /** Who is sending or recording something in each chat, and what (see [doing]). */
+    val sending: StateFlow<Map<String, Map<String, String>>> = _sending.asStateFlow()
 
     private val _calls = MutableStateFlow<Map<String, ActiveCall>>(emptyMap())
     val calls: StateFlow<Map<String, ActiveCall>> = _calls.asStateFlow()
@@ -131,6 +134,9 @@ class Repository(
     private val messageFlows = HashMap<String, MutableStateFlow<List<Message>>>()
     private val exhausted = HashSet<String>()
     private val typingJobs = HashMap<String, Job>()
+    private val sendingJobs = HashMap<String, Job>()
+    /** What this phone is sending or recording, told to the others in the chat. */
+    val onItsWay = OnItsWay(scope) { roomId, what -> realtime.sending(roomId, what) }
 
     fun messagesFlow(roomId: String): StateFlow<List<Message>> = flowFor(roomId).asStateFlow()
 
@@ -363,6 +369,19 @@ class Repository(
             if (c.moveToFirst() && i >= 0) name = c.getString(i) ?: name
         }
         val mime = resolver.getType(uri) ?: "application/octet-stream"
+        // From here on: a video can take a while to be made smaller before any of it goes out.
+        val over = onItsWay.start(roomId, sendingKind(name, mime, runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: 0))
+        try {
+            sendNamed(roomId, uri, name, mime, caption, quality, clip, onFullSize, onProgress)
+        } finally {
+            over()
+        }
+    }
+
+    private suspend fun sendNamed(
+        roomId: String, uri: Uri, name: String, mime: String, caption: String, quality: Quality?, clip: Clip?, onFullSize: () -> Unit, onProgress: ((Long, Long) -> Unit)?,
+    ) {
+        val resolver = context.contentResolver
         val prepared = if (quality != null) try {
             MediaCompressor(context).prepare(uri, name, mime, quality, clip)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -403,10 +422,16 @@ class Repository(
         val bytes = withContext(Dispatchers.IO) {
             try { source.piece(0, source.size.toInt()) } catch (e: java.io.IOException) { throw ApiException(0, "Could not read that file.") }
         }
-        sendBytes(roomId, bytes, name, mime, caption, onProgress)
+        uploadBytes(roomId, bytes, name, mime, caption, onProgress)
     }
 
     suspend fun sendBytes(roomId: String, bytes: ByteArray, name: String, mime: String, caption: String = "", onProgress: ((Long, Long) -> Unit)? = null) {
+        val over = onItsWay.start(roomId, sendingKind(name, mime, bytes.size.toLong()))
+        try { uploadBytes(roomId, bytes, name, mime, caption, onProgress) } finally { over() }
+    }
+
+    /** The same without telling the others first: a sticker is there at once. */
+    suspend fun uploadBytes(roomId: String, bytes: ByteArray, name: String, mime: String, caption: String = "", onProgress: ((Long, Long) -> Unit)? = null) {
         val message = if (room(roomId)?.encrypted == true) {
             val (envelope, sealed) = e2ee.sealFile(roomId, bytes, mime)
             api.upload(roomId, sealed, name, "application/octet-stream", if (caption.isNotBlank()) sealIfNeeded(roomId, caption) else "", envelope, onProgress)
@@ -579,6 +604,8 @@ class Repository(
                 applyMessage(m, mine = m.userId == myId)
                 if (m.userId != myId) {
                     _typing.update { t -> t[m.roomId]?.let { t + (m.roomId to (it - m.userId)) } ?: t }
+                    // The file is here. Words sent meanwhile don't mean that.
+                    if (m.attachments.isNotEmpty()) setSending(m.roomId, m.userId, null)
                     markReadIfViewing(m.roomId)
                 }
             }
@@ -601,6 +628,11 @@ class Repository(
                 if (user == myId) return
                 val on = frame["typing"]?.jsonPrimitive?.booleanOrNull ?: false
                 setTyping(room, user, on)
+            }
+            "sending" -> {
+                val room = frame.str("roomId") ?: return
+                val user = frame.str("userId") ?: return
+                if (user != myId) setSending(room, user, frame.str("what"))
             }
             "read" -> {
                 val room = frame.str("roomId") ?: return
@@ -667,6 +699,20 @@ class Repository(
             startedAt = f["startedAt"]?.jsonPrimitive?.longOrNull ?: 0,
             participants = f["participants"]?.jsonArray?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }?.map { it.substringBefore(':') }?.distinct() ?: emptyList(),
         )
+    }
+
+    private fun setSending(room: String, user: String, what: String?) {
+        val key = "$room:$user"
+        sendingJobs.remove(key)?.cancel()
+        _sending.update { s ->
+            val there = s[room].orEmpty()
+            s + (room to if (what != null) there + (user to what) else there - user)
+        }
+        // The end of it can get lost.
+        if (what != null) sendingJobs[key] = scope.launch {
+            delay(OnItsWay.FADES_MS)
+            setSending(room, user, null)
+        }
     }
 
     private fun setTyping(room: String, user: String, on: Boolean) {

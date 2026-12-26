@@ -203,6 +203,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val me by app.repo.me.collectAsState()
     val messages by app.repo.messagesFlow(roomId).collectAsState()
     val typing by app.repo.typing.collectAsState()
+    val senders by app.repo.sending.collectAsState()
     val calls by app.repo.calls.collectAsState()
     val users by app.repo.users.collectAsState()
     val enterSends by app.prefs.enterSends.collectAsState()
@@ -471,6 +472,11 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     // Voice notes: Mic starts, Send or Discard ends.
     val recorder = remember { VoiceRecorder(context) }
     var recording by remember { mutableStateOf(false) }
+    // The others see it for as long as it runs, also when it ends by leaving the chat.
+    DisposableEffect(recording) {
+        val over = if (recording) app.repo.onItsWay.start(roomId, org.hearth.messenger.data.RECORDING) else null
+        onDispose { over?.invoke() }
+    }
     fun startRecording() { if (recorder.start()) recording = true else notice = "The microphone could not start." }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startRecording() else notice = "Allow the microphone to record voice messages."
@@ -544,10 +550,9 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
         line = if (room.isDm) other?.statusMessage?.ifBlank { null } else "${room.members.size} members",
         canCall = !callsOff, showNudge = false,
     )
-    val typingLine = when {
-        typers.isEmpty() -> null
-        room?.isDm == true -> (other?.displayName?.ifBlank { null } ?: "Someone") + " is typing…"
-        else -> app.repo.userName(typers.first()) + " is typing…"
+    val busyName = { id: String -> if (room?.isDm == true) other?.displayName?.ifBlank { null } ?: "Someone" else app.repo.userName(id) }
+    val typingLine = senders[roomId].orEmpty().let { s ->
+        org.hearth.messenger.data.busyLine(s.map { busyName(it.key) to it.value }, typers.filter { it !in s }.map(busyName))
     }
     // A call in this chat, unless this phone is already in it.
     val callState = app.callController?.state?.collectAsState()?.value
