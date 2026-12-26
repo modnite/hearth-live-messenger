@@ -421,7 +421,8 @@ private fun PersonVideo(controller: CallController, p: CallPerson, picture: Pict
             val shape = if (showFit) {
                 if (maxWidth.value / maxHeight.value < ratio) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxHeight().aspectRatio(ratio)
             } else Modifier.fillMaxSize()
-            key(track) {
+            // Not a new view for a new track: the last picture stays until the new one's first (a camera that is sent anew).
+            key(p.identity, controller.room) {
                 VideoView(
                     controller.room, track, shape,
                     mirror = mirrorSelf && p.isLocal && controller.state.value.lens?.front == true, fill = !showFit,

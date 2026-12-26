@@ -1096,24 +1096,51 @@ class CallController(private val app: HearthApp) {
         }
     }
 
+    private val heldCameras = HeldCameras<VideoTrack>()
+    private var heldJob: Job? = null
+
+    /** The camera to show for someone else: the last one for a moment longer when it is sent anew. */
+    private fun shownCamera(id: String, now: CameraNow<VideoTrack>): VideoTrack? {
+        val shown = heldCameras.look(id, android.os.SystemClock.elapsedRealtime(), now)
+        shown.again?.let { wait ->
+            heldJob?.cancel()
+            heldJob = app.scope.launch { delay(minOf(wait, HeldCameras.GONE_MS) + 20); rebuild() }
+        }
+        return shown.track
+    }
+
     private fun rebuild() {
         val r = room ?: return
+        heldCameras.keepOnly(r.remoteParticipants.keys.map { it.value }.toSet())
         updateMicrophoneMeter(r)
         val me = app.repo.me.value
         fun person(p: Participant, local: Boolean): CallPerson {
             val identity = p.identity?.value ?: ""
             val userId = identity.substringBefore(':')
             val user = app.repo.users.value[userId]
-            val cam = p.getTrackPublication(Track.Source.CAMERA)
+            // While a camera is sent anew there can be two for a moment: the last one that works counts.
+            val cams = p.trackPublications.values.filter { it.source == Track.Source.CAMERA }
+            val cam = cams.lastOrNull { it.track != null && !it.muted } ?: cams.lastOrNull()
+            val on = cam?.track != null && !cam.muted
+            val live = cam?.track as? VideoTrack
+            val camera = if (local) live else shownCamera(
+                identity,
+                when {
+                    on && live != null -> CameraNow.On(live)
+                    cam == null -> CameraNow.None
+                    cam.muted -> CameraNow.Muted
+                    else -> CameraNow.Coming
+                },
+            )
             val screen = p.getTrackPublication(Track.Source.SCREEN_SHARE)
             return CallPerson(
                 identity = identity, userId = userId,
                 name = if (local) (me?.displayName ?: "You") else user?.displayName?.ifBlank { null } ?: p.name ?: "Someone",
                 isLocal = local,
                 micOn = p.isMicrophoneEnabled,
-                camOn = cam?.track != null && cam.muted.not(),
+                camOn = if (local) on else camera != null,
                 speaking = if (local && microphoneActivity.hasSamples) localSpeaking else p.isSpeaking,
-                camera = cam?.track as? VideoTrack,
+                camera = camera,
                 screen = screen?.track as? VideoTrack,
                 mutedByMe = !local && identity in mutedForMe.value,
                 screenRatio = screen?.dimensions?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else null } ?: (16f / 9f),
