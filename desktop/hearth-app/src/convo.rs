@@ -17,11 +17,14 @@ struct NudgeLine {
     text: String,
 }
 
-fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeLine>, from: &str, name: &str, now: i64, n: u32) {
+/// Returns the text of the line this one takes the place of, if any.
+fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeLine>, from: &str, name: &str, now: i64, n: u32) -> Option<String> {
     const MERGE_MS: i64 = 60_000;
+    let mut old = None;
     let count = match nudges.get(from) {
         Some(last) if now - last.at < MERGE_MS => {
             lines.retain(|(at, text)| !(*at == last.at && *text == last.text));
+            old = Some(last.text.clone());
             last.count.saturating_add(n)
         }
         _ => n,
@@ -29,6 +32,52 @@ fn add_nudge(lines: &mut Vec<(i64, String)>, nudges: &mut HashMap<String, NudgeL
     let text = if count > 1 { format!("{name} sent a nudge \u{00D7}{count}") } else { format!("{name} sent a nudge") };
     lines.push((now, text.clone()));
     nudges.insert(from.to_string(), NudgeLine { at: now, count, text });
+    old
+}
+
+/// Shows `new` as the newest line of the transcript, in place of `old`, without building the rest again: cheap enough for every nudge. False when
+/// `old` isn't among the lines after the last message.
+fn renew_line(model: &VecModel<Msg>, ids: &mut Vec<Option<String>>, old: Option<&str>, new: &str) -> bool {
+    let rows = model.row_count();
+    let Some(old) = old else {
+        model.push(Msg { kind: "system".into(), body: new.into(), ..Default::default() });
+        ids.push(None);
+        return true;
+    };
+    let tail = (0..rows).rev().map_while(|i| model.row_data(i).filter(|m| m.kind == "system").map(|m| (i, m)));
+    let Some(at) = tail.into_iter().find(|(_, m)| m.body == old).map(|(i, _)| i) else { return false };
+    for i in at..rows - 1 {
+        if let Some(next) = model.row_data(i + 1) {
+            model.set_row_data(i, next);
+        }
+    }
+    model.set_row_data(rows - 1, Msg { kind: "system".into(), body: new.into(), ..Default::default() });
+    true
+}
+
+/// My own nudges are shown when I click. The server sends them back to me too, along with the ones I send from other devices: this tells them apart.
+#[derive(Default)]
+struct OwnNudges {
+    waiting: Cell<u32>,
+    last: Cell<Option<Instant>>,
+}
+
+impl OwnNudges {
+    fn clicked(&self, now: Instant) {
+        self.waiting.set(self.waiting.get() + 1);
+        self.last.set(Some(now));
+    }
+
+    /// `n` came back: how many of them are not shown yet.
+    fn came_back(&self, n: u32, now: Instant) -> u32 {
+        // some never come back (the connection dropped): don't hold that against a later one
+        if self.last.get().is_none_or(|at| now.saturating_duration_since(at) > std::time::Duration::from_secs(10)) {
+            self.waiting.set(0);
+        }
+        let mine = n.min(self.waiting.get());
+        self.waiting.set(self.waiting.get() - mine);
+        n - mine
+    }
 }
 
 pub struct Conv {
@@ -45,8 +94,7 @@ pub struct Conv {
     extra_lines: RefCell<Vec<(i64, String)>>,
     /// Everyone's newest nudge line, as on Android (NudgeNotes.kt).
     nudges: RefCell<HashMap<String, NudgeLine>>,
-    /// The transcript is about to be redrawn for nudges that came in (a flood is redrawn a few times a second, not once per nudge).
-    nudge_redraw: Cell<bool>,
+    own_nudges: OwnNudges,
     /// When someone was last seen typing here, for the typing sound.
     typing_heard: Cell<Option<Instant>>,
     reply_to: RefCell<Option<String>>,
@@ -161,7 +209,7 @@ impl Conv {
             messages: RefCell::new(vec![]),
             extra_lines: RefCell::new(vec![]),
             nudges: RefCell::new(HashMap::new()),
-            nudge_redraw: Cell::new(false),
+            own_nudges: OwnNudges::default(),
             typing_heard: Cell::new(None),
             reply_to: RefCell::new(None),
             editing: RefCell::new(None),
@@ -336,9 +384,10 @@ impl Conv {
                     let _ = s.nudge(&room).await;
                 });
             }
-            // The line is added when the server sends the nudge back to us (see `nudged`), so each one is counted once.
-            crate::shake::shake(&c.win);
-            crate::sounds::nudge(Some(app.main.global::<MainState>().get_server().to_string()));
+            c.own_nudges.clicked(Instant::now());
+            c.note_nudge(&app, &app.me_id(), 1);
+            crate::shake::shake(&c.win, 1);
+            crate::sounds::nudge(Some(app.main.global::<MainState>().get_server().to_string()), 1);
         });
         on!(on_open_link, |c, app, u| {
             let _ = &c;
@@ -1022,18 +1071,11 @@ impl Conv {
     /// their line into "Name sent a nudge ×N", moved down to now, also when others nudged in between.
     fn note_nudge(self: &Rc<Self>, app: &App, from: &str, count: u32) {
         let name = if from == app.me_id() { "You".to_string() } else { app.user_name(from) };
-        add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis(), count);
-        if !self.nudge_redraw.replace(true) {
-            let room = self.room_id.clone();
-            slint::Timer::single_shot(std::time::Duration::from_millis(120), move || {
-                ui(move |app| {
-                    let c = app.convs.borrow().get(&room).cloned();
-                    if let Some(c) = c {
-                        c.nudge_redraw.set(false);
-                        c.rebuild(app);
-                    }
-                })
-            });
+        let old = add_nudge(&mut self.extra_lines.borrow_mut(), &mut self.nudges.borrow_mut(), from, &name, chrono::Utc::now().timestamp_millis(), count);
+        let new = self.nudges.borrow().get(from).map(|n| n.text.clone()).unwrap_or_default();
+        let shown = renew_line(&self.model, &mut self.row_ids.borrow_mut(), old.as_deref(), &new);
+        if !shown {
+            self.rebuild(app);
         }
     }
 
@@ -1042,10 +1084,13 @@ impl Conv {
     }
 
     pub fn nudged(self: &Rc<Self>, app: &App, from: &str, count: u32) {
-        self.note_nudge(app, from, count);
+        let new = if from == app.me_id() { self.own_nudges.came_back(count, Instant::now()) } else { count };
+        if new > 0 {
+            self.note_nudge(app, from, new);
+        }
         // Our own nudge already shook the window when the button was pressed.
         if from != app.me_id() && app.prefs.borrow().shake_on_nudge {
-            crate::shake::shake(&self.win);
+            crate::shake::shake(&self.win, count);
         }
     }
 
@@ -2181,6 +2226,39 @@ mod nudge_tests {
         add_nudge(&mut lines, &mut nudges, "B", "B", 0, 3);
         add_nudge(&mut lines, &mut nudges, "B", "B", 50, 4);
         assert_eq!(lines, [(50, "B sent a nudge \u{00D7}7".to_string())]);
+    }
+
+    #[test]
+    fn my_clicks_count_once_and_my_other_devices_too() {
+        let (own, t) = (OwnNudges::default(), Instant::now());
+        own.clicked(t);
+        own.clicked(t);
+        own.clicked(t);
+        assert_eq!(own.came_back(1, t), 0);
+        assert_eq!(own.came_back(4, t), 2);
+        assert_eq!(own.came_back(1, t), 1);
+        // two that never came back, then one from my phone a while later
+        own.clicked(t);
+        own.clicked(t);
+        assert_eq!(own.came_back(1, t + std::time::Duration::from_secs(20)), 1);
+    }
+
+    #[test]
+    fn the_line_is_renewed_in_place() {
+        let row = |kind: &str, body: &str| Msg { kind: kind.into(), body: body.into(), ..Default::default() };
+        let model = VecModel::from(vec![row("system", "old"), row("msg", "hi")]);
+        let mut ids = vec![None, Some("1".to_string())];
+        let bodies = |m: &VecModel<Msg>| m.iter().map(|r| r.body.to_string()).collect::<Vec<_>>();
+        assert!(renew_line(&model, &mut ids, None, "A"));
+        assert!(renew_line(&model, &mut ids, None, "B"));
+        assert!(renew_line(&model, &mut ids, Some("A"), "A2"));
+        assert_eq!(bodies(&model), ["old", "hi", "B", "A2"]);
+        assert!(renew_line(&model, &mut ids, Some("A2"), "A3"));
+        assert_eq!(bodies(&model), ["old", "hi", "B", "A3"]);
+        assert_eq!(ids.len(), 4);
+        // a line above the last message takes a full rebuild
+        assert!(!renew_line(&model, &mut ids, Some("old"), "x"));
+        assert_eq!(bodies(&model), ["old", "hi", "B", "A3"]);
     }
 
     #[test]
