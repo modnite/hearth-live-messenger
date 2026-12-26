@@ -95,6 +95,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +133,7 @@ import org.hearth.messenger.ui.TransferBar
 import org.hearth.messenger.ui.fileSize
 import org.hearth.messenger.ui.theme.AppTheme
 import java.io.File
+import org.hearth.messenger.data.Captures
 
 private val QuickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
@@ -325,31 +327,35 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
         if (uris.isNotEmpty()) outgoing = uris
     }
-    var captureTarget by remember { mutableStateOf<android.net.Uri?>(null) }
-    var wantVideo by remember { mutableStateOf(false) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val target = captureTarget
-        if (ok && target != null) outgoing = listOf(target)
+    // Kept over a restart: the camera can push this app out of memory, and an update can stop it.
+    var captureFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var wantVideo by rememberSaveable { mutableStateOf(false) }
+    // What was taken goes to the phone's gallery before anything else, so a send that is cut off never loses it. Leaving the chat doesn't stop that.
+    fun taken(ok: Boolean) {
+        val file = captureFile?.let { File(it) } ?: return
+        captureFile = null
+        if (ok) app.scope.launch {
+            val saved = Captures.keep(context.applicationContext, file)
+            if (saved == null) notice = "This could not be saved to your phone's gallery."
+            outgoing = listOf(saved ?: Captures.uriOf(context, file))
+        }
     }
-    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok ->
-        val target = captureTarget
-        if (ok && target != null) outgoing = listOf(target)
-    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken(it) }
+    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { taken(it) }
     fun launchCapture(video: Boolean) {
-        val dir = File(context.cacheDir, "shared").also { it.mkdirs() }
-        val file = File(dir, "capture-" + System.currentTimeMillis() + if (video) ".mp4" else ".jpg")
-        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-        captureTarget = uri
+        val file = Captures.newFile(context, video)
+        captureFile = file.path
+        val uri = Captures.uriOf(context, file)
         if (video) takeVideo.launch(uri) else takePhoto.launch(uri)
     }
     // The camera app can only be asked for a picture once this app (which lists the camera in its manifest) has been allowed to use it.
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchCapture(wantVideo) else notice = "Allow the camera to take photos and videos."
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        if (answers[android.Manifest.permission.CAMERA] == true) launchCapture(wantVideo) else notice = "Allow the camera to take photos and videos."
     }
     fun capture(video: Boolean) {
         wantVideo = video
-        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCapture(video)
-        else cameraPermission.launch(android.Manifest.permission.CAMERA)
+        if (Captures.permissions.all { androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) launchCapture(video)
+        else cameraPermission.launch(Captures.permissions)
     }
     fun sendFavourite(file: File, mime: String) {
         emojiForDraft = false
