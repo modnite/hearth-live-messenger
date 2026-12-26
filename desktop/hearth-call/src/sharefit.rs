@@ -11,7 +11,9 @@ const LINES: [u32; 4] = [1080, 720, 540, 360];
 /// Fewer than this part of the pictures getting through is choppy.
 const ENOUGH: f64 = 0.7;
 const CHOPPY_LOOKS: u32 = 2;
-/// Going well for this many looks (one a second), the next larger size is tried.
+/// Going well for this many looks (one a second), the next larger size is tried. The first seconds of a share are always slow, whatever the line.
+const FIRST_TRY: u32 = 4;
+/// The same once a larger size didn't fit.
 const PATIENCE: u32 = 15;
 const PATIENCE_MOST: u32 = 300;
 
@@ -78,7 +80,7 @@ impl ShareFit {
                 self.level += 1;
                 self.choppy = 0;
                 // the larger size didn't fit after all: wait longer before the next try
-                self.patience = if self.tried.take().is_some_and(|t| t < PATIENCE) { (self.patience * 2).min(PATIENCE_MOST) } else { PATIENCE };
+                self.patience = if self.tried.take().is_some_and(|t| t < PATIENCE) { (self.patience * 2).clamp(PATIENCE, PATIENCE_MOST) } else { FIRST_TRY };
             }
         } else {
             self.choppy = 0;
@@ -143,9 +145,12 @@ mod tests {
         let mut f = ShareFit::default();
         assert_eq!((f.step(30.0, 6.0), f.step(30.0, 6.0)), (1080, 720));
         assert_eq!((f.step(30.0, 12.0), f.step(30.0, 12.0)), (720, 540));
+        assert!((0..3).all(|_| f.step(30.0, 29.0) == 540));
+        assert_eq!(f.step(30.0, 29.0), 720);
+        // it doesn't fit: back, and longer until the next try, then twice as long
+        assert_eq!((f.step(30.0, 12.0), f.step(30.0, 12.0)), (720, 540));
         assert!((0..14).all(|_| f.step(30.0, 29.0) == 540));
         assert_eq!(f.step(30.0, 29.0), 720);
-        // it doesn't fit: back, and twice as long until the next try
         assert_eq!((f.step(30.0, 12.0), f.step(30.0, 12.0)), (720, 540));
         assert!((0..29).all(|_| f.step(30.0, 29.0) == 540));
         assert_eq!(f.step(30.0, 29.0), 720);

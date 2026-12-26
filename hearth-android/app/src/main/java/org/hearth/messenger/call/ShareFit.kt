@@ -71,7 +71,7 @@ class ShareFit : VideoProcessor {
             if (++choppy >= CHOPPY_LOOKS && level < SIZES.lastIndex) {
                 level++; choppy = 0
                 // The larger size didn't fit after all: wait longer before the next try.
-                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceAtMost(PATIENCE_MOST) else PATIENCE
+                patience = if ((sinceTry ?: PATIENCE) < PATIENCE) (patience * 2).coerceIn(PATIENCE, PATIENCE_MOST) else FIRST_TRY
                 sinceTry = null
             }
         } else {
@@ -85,6 +85,8 @@ class ShareFit : VideoProcessor {
         val SIZES = doubleArrayOf(1.0, 2.0 / 3, 0.5)
         const val ENOUGH = 0.7
         const val CHOPPY_LOOKS = 2
+        /** The first seconds of a share are always slow, whatever the line. */
+        const val FIRST_TRY = 4
         const val PATIENCE = 15
         const val PATIENCE_MOST = 300
         const val MOVES = 8.0
