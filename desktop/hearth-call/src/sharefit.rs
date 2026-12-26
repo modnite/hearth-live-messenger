@@ -1,17 +1,19 @@
 //! How big my shared screen goes out. On a line that can't take all of it, a screen that moves (a video, a game) would
 //! come out as a few pictures a second, and WebRTC's own way out of that leaves a page of text at 360 lines long after
 //! it stopped moving. So: a still screen always goes out whole, and one that moves gets smaller until the pictures get
-//! through. Only for "Everyday": "Sharp text" always stays whole, and "Gaming" leaves it to WebRTC to keep the pace.
+//! through. "Sharp text" always stays whole.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// Lines of the largest picture sent, and what a slow line gets while the picture moves.
-const LINES: [u32; 3] = [1080, 720, 540];
+/// Lines of a full picture, and what is left of it on a slow line while it moves. A smaller window shrinks alike.
+const LINES: [u32; 4] = [1080, 720, 540, 360];
 /// Fewer than this part of the pictures getting through is choppy.
 const ENOUGH: f64 = 0.7;
 const CHOPPY_LOOKS: u32 = 2;
-/// Going well for this many looks (one a second), the next larger size is tried.
+/// Going well for this many looks (one a second), the next larger size is tried. The first seconds of a share are always slow, whatever the line.
+const FIRST_TRY: u32 = 4;
+/// The same once a larger size didn't fit.
 const PATIENCE: u32 = 15;
 const PATIENCE_MOST: u32 = 300;
 
@@ -33,10 +35,10 @@ impl Flow {
         self.taken.fetch_add(1, Ordering::Relaxed);
         self.moving.store(moving, Ordering::Relaxed);
     }
-    /// The largest picture to send now. A still one is always whole.
-    pub fn most(&self) -> (u32, u32) {
+    /// The part of its size a picture is sent at now. A still one is always whole.
+    pub fn part(&self) -> f64 {
         let lines = if self.moving.load(Ordering::Relaxed) { self.lines.load(Ordering::Relaxed) } else { LINES[0] };
-        (lines * 16 / 9, lines)
+        lines as f64 / LINES[0] as f64
     }
     pub fn whole(&self) {
         self.lines.store(LINES[0], Ordering::Relaxed);
@@ -78,7 +80,7 @@ impl ShareFit {
                 self.level += 1;
                 self.choppy = 0;
                 // the larger size didn't fit after all: wait longer before the next try
-                self.patience = if self.tried.take().is_some_and(|t| t < PATIENCE) { (self.patience * 2).min(PATIENCE_MOST) } else { PATIENCE };
+                self.patience = if self.tried.take().is_some_and(|t| t < PATIENCE) { (self.patience * 2).clamp(PATIENCE, PATIENCE_MOST) } else { FIRST_TRY };
             }
         } else {
             self.choppy = 0;
@@ -143,9 +145,12 @@ mod tests {
         let mut f = ShareFit::default();
         assert_eq!((f.step(30.0, 6.0), f.step(30.0, 6.0)), (1080, 720));
         assert_eq!((f.step(30.0, 12.0), f.step(30.0, 12.0)), (720, 540));
+        assert!((0..3).all(|_| f.step(30.0, 29.0) == 540));
+        assert_eq!(f.step(30.0, 29.0), 720);
+        // it doesn't fit: back, and longer until the next try, then twice as long
+        assert_eq!((f.step(30.0, 12.0), f.step(30.0, 12.0)), (720, 540));
         assert!((0..14).all(|_| f.step(30.0, 29.0) == 540));
         assert_eq!(f.step(30.0, 29.0), 720);
-        // it doesn't fit: back, and twice as long until the next try
         assert_eq!((f.step(30.0, 12.0), f.step(30.0, 12.0)), (720, 540));
         assert!((0..29).all(|_| f.step(30.0, 29.0) == 540));
         assert_eq!(f.step(30.0, 29.0), 720);

@@ -160,6 +160,7 @@ library! {
     pa_stream_write: fn(Ptr, *const c_void, usize, *const c_void, i64, c_int) -> c_int;
     pa_stream_peek: fn(Ptr, *mut *const c_void, *mut usize) -> c_int;
     pa_stream_drop: fn(Ptr) -> c_int;
+    pa_stream_readable_size: fn(Ptr) -> usize;
 }
 
 fn lib() -> Option<&'static Lib> {
@@ -371,8 +372,9 @@ impl Pulse {
         self.open(device, title, role, Io::Play(Box::new(fill)), latency_ms)
     }
 
-    /// Records `device` (or the system's default) and hands over 48 kHz mono in small pieces.
-    pub fn record(self: &Arc<Self>, device: Option<&str>, title: &str, role: &str, got: impl FnMut(&[f32]) + Send + 'static) -> Result<Stream, String> {
+    /// Records `device` (or the system's default) and hands over 48 kHz mono in small pieces, each with how many
+    /// samples were waiting, itself included: the first of them is that old.
+    pub fn record(self: &Arc<Self>, device: Option<&str>, title: &str, role: &str, got: impl FnMut(&[f32], usize) + Send + 'static) -> Result<Stream, String> {
         self.open(device, title, role, Io::Record(Box::new(got)), 10)
     }
 
@@ -447,7 +449,7 @@ impl Drop for Pulse {
 
 enum Io {
     Play(Box<dyn FnMut(&mut [f32]) + Send>),
-    Record(Box<dyn FnMut(&[f32]) + Send>),
+    Record(Box<dyn FnMut(&[f32], usize) + Send>),
 }
 
 /// An open microphone or speaker; dropping it closes it.
@@ -493,12 +495,15 @@ extern "C" fn stream_read(raw: Ptr, _: usize, data: Ptr) {
     loop {
         let (mut buf, mut n) = (null(), 0usize);
         unsafe {
+            let waiting = (lib.pa_stream_readable_size)(raw);
             if (lib.pa_stream_peek)(raw, &mut buf, &mut n) < 0 || n == 0 {
                 return;
             }
             // no buffer but a length: a gap in the recording
             if !buf.is_null() {
-                got(std::slice::from_raw_parts(buf as *const f32, n / std::mem::size_of::<f32>()));
+                let size = std::mem::size_of::<f32>();
+                let waited = if waiting == usize::MAX { n } else { waiting.max(n) };
+                got(std::slice::from_raw_parts(buf as *const f32, n / size), waited / size);
             }
             (lib.pa_stream_drop)(raw);
         }

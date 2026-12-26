@@ -3,8 +3,11 @@
 One entry per release. All dates are 2026.
 
 ## Unreleased
+- Picking another screen sharing quality works right away, also while you are sharing.
 - The icon has Hearth's sky behind the butterfly instead of white, and turns dark in dark mode.
 - The butterfly sits in the middle of its icon.
+- Fixed: in a call, other people's cameras went off and on by themselves. Their app was changing how it sends the picture; the old picture now stays until the new one is there.
+- Fixed: in a call with one other person your camera could switch the way it is sent again and again, and they lost your picture for a second or two each time.
 
 ## 1.25.0 (25 Dec)
 - Voice notes can be turned off in Settings. It counts for your account, on every device: the button stays Send, and nobody can send you one.

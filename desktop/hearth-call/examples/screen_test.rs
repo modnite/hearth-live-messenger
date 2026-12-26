@@ -43,18 +43,21 @@ async fn run() {
         while let Some(ev) = rx_a.recv().await {
             if let RoomEvent::TrackSubscribed { track: RemoteTrack::Video(v), publication, .. } = ev {
                 println!("A: subscribed to {:?}", publication.source());
-                let mut stream = NativeVideoStream::new(v.rtc_track());
-                let start = Instant::now();
-                let mut n = 0;
-                let mut last = Instant::now();
-                while let Some(f) = stream.next().await {
-                    n += 1;
-                    if last.elapsed() >= Duration::from_secs(2) {
-                        println!("A: {:.1} pictures/s, {}x{} at {:.1} s", n as f64 / last.elapsed().as_secs_f64(), f.buffer.width(), f.buffer.height(), start.elapsed().as_secs_f64());
-                        n = 0;
-                        last = Instant::now();
+                // a new share is a new track
+                tokio::spawn(async move {
+                    let mut stream = NativeVideoStream::new(v.rtc_track());
+                    let start = Instant::now();
+                    let mut n = 0;
+                    let mut last = Instant::now();
+                    while let Some(f) = stream.next().await {
+                        n += 1;
+                        if last.elapsed() >= Duration::from_secs(2) {
+                            println!("A: {:.1} pictures/s, {}x{} at {:.1} s", n as f64 / last.elapsed().as_secs_f64(), f.buffer.width(), f.buffer.height(), start.elapsed().as_secs_f64());
+                            n = 0;
+                            last = Instant::now();
+                        }
                     }
-                }
+                });
             }
         }
     });
@@ -72,12 +75,18 @@ async fn run() {
     }
     // THEN=<window title part> is shared instead half way
     let mut then = std::env::var("THEN").ok();
+    // QUALITY2=<quality> is picked half way
+    let mut quality2 = std::env::var("QUALITY2").ok();
     let half = Instant::now() + Duration::from_secs(secs / 2);
     let own = format!("{}{}", hearth_call::SCREEN, engine_id(&tb));
     let until = Instant::now() + Duration::from_secs(secs);
     let (mut last, mut n) = (None, 0u32);
     while Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(10)).await;
+        if let Some(q) = quality2.take_if(|_| Instant::now() >= half) {
+            println!("B: now in {q}");
+            engine.set_share_quality(hearth_call::ShareQuality::from_key(&q));
+        }
         if let Some(want) = then.take_if(|_| Instant::now() >= half) {
             let pick = tokio::task::spawn_blocking(move || choose(&want)).await.unwrap();
             println!("B: sharing {pick:?} instead");

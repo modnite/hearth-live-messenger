@@ -17,7 +17,9 @@
 mod audio;
 mod background;
 mod camera;
+mod echo;
 mod line;
+mod pace;
 #[cfg(windows)]
 mod dshow;
 #[cfg(windows)]
@@ -55,7 +57,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::{compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
+use livekit::options::{DegradationPreference, compute_appropriate_encoding, compute_default_simulcast_presets, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::prelude::{
@@ -72,6 +74,7 @@ pub use background::Background;
 use background::BackgroundFilter;
 use camera::Camera;
 use line::{own_address, Line, Moves, Traffic};
+use pace::Pace;
 use sharefit::ShareFit;
 use uplink::{Sending, Uplink};
 use livekit::webrtc::audio_source::RtcAudioSource;
@@ -82,6 +85,13 @@ pub const LOCAL: &str = "local";
 
 /// How long one attempt to reach the call server may take.
 const CONNECT_LIMIT: Duration = Duration::from_secs(20);
+/// Someone's camera can be sent anew in the middle of a call: their app picks another way to send it when their line
+/// changes. The new picture takes a second or two, and the old one stays that long, so their camera doesn't seem to go
+/// off and on. Gone for longer than this, it was turned off. The same rule and times are in the web app (heldCamera.ts)
+/// and the Android app (HeldCamera.kt): change all three together.
+const CAMERA_GONE: Duration = Duration::from_secs(2);
+/// A new camera was announced: its picture gets longer to arrive.
+const CAMERA_COMING: Duration = Duration::from_secs(5);
 /// One attempt to move the call to another network gets this long before the next.
 const MOVE_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
@@ -108,8 +118,13 @@ struct State {
     /// The camera goes out as one picture that adapts to a slow line, not in several sizes.
     cam_single: bool,
     video_readers: HashMap<String, JoinHandle<()>>,
+    /// Which track each picture comes from now (by its sid).
+    showing: HashMap<String, String>,
+    /// Cameras that just stopped, and since when: their last picture stays for a moment (see [`keeps_picture`]).
+    held: HashMap<String, Instant>,
     events_task: Option<JoinHandle<()>>,
     mic_device: Option<String>,
+    keep_noise: bool,
     speaker_device: Option<String>,
     camera_device: Option<String>,
     screen: Option<screen::ScreenShare>,
@@ -121,6 +136,8 @@ struct State {
     screen_next: Option<screen::ScreenShare>,
     screen_starting: bool,
     share_quality: Option<ShareQuality>,
+    /// The share is being started anew in another quality.
+    screen_anew: bool,
 }
 
 struct Inner {
@@ -240,6 +257,15 @@ impl CallEngine {
         s.mic_device = id;
     }
 
+    /// Whether background noise is taken out of the microphone (it is unless told otherwise).
+    pub fn set_less_noise(&self, on: bool) {
+        let mut s = self.inner.state.lock();
+        s.keep_noise = !on;
+        if let Some(audio) = &s.audio {
+            audio.set_less_noise(on);
+        }
+    }
+
     pub fn pick_speaker(&self, id: Option<String>) {
         let mut s = self.inner.state.lock();
         if let Some(audio) = &s.audio {
@@ -326,7 +352,7 @@ impl CallEngine {
                 let on_devices: audio::DeviceSink = Arc::new(move |d| {
                     let _ = events.send(CallEvent::Devices(d));
                 });
-                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, on_error, on_devices);
+                let a = CallAudio::start(self.inner.rt.clone(), s.mic_device.clone(), s.speaker_device.clone(), mic, !s.keep_noise, on_error, on_devices);
                 for id in &s.muted_for_me {
                     a.set_muted(id, true);
                 }
@@ -486,7 +512,7 @@ impl CallEngine {
     fn fit_share_to_line(&self, stats: &[RtcStats], fit: &mut ShareFit) {
         let track = {
             let s = self.inner.state.lock();
-            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q)| *q == ShareQuality::Everyday)).map(|t| t.rtc_track().id())
+            s.screen_track.as_ref().filter(|_| s.screen_source.as_ref().is_some_and(|(_, q)| q.may_shrink())).map(|t| t.rtc_track().id())
         };
         let source = track.and_then(|id| {
             stats.iter().find_map(|s| match s {
@@ -531,7 +557,7 @@ impl CallEngine {
                     available = Some(available.unwrap_or(0.0).max(p.candidate_pair.available_outgoing_bitrate));
                 }
                 // My shared screen goes out in one size and has no name.
-                RtcStats::OutboundRtp(o) if o.stream.kind == "video" && !o.outbound.rid.is_empty() => {
+                RtcStats::OutboundRtp(o) if o.stream.kind == "video" && !o.outbound.rid.is_empty() && o.outbound.active => {
                     sizes.push((o.outbound.rid == "f", o.outbound.frames_per_second, o.outbound.quality_limitation_reason));
                 }
                 _ => {}
@@ -570,14 +596,11 @@ impl CallEngine {
                     };
                     if let Some(h) = reader {
                         h.abort();
-                        // the last frame must not stay behind (a stopped screen share left a frozen picture)
-                        let key = picture_key(&participant.identity().to_string(), publication.source());
-                        self.inner.pictures.lock().remove(&key);
+                        self.picture_stopped(picture_key(&participant.identity().to_string(), publication.source()), &sid, publication.is_muted(), generation);
                     }
                     if let Some(a) = audio {
                         a.remove_voice(&sid);
                     }
-                    let _ = participant;
                     self.report_participants();
                 }
                 RoomEvent::ActiveSpeakersChanged { speakers } => {
@@ -639,13 +662,61 @@ impl CallEngine {
 
     // ------------------------------------------------------------------ remote video
 
+    /// A track with someone's picture ended.
+    fn picture_stopped(&self, key: String, sid: &str, muted: bool, generation: u64) {
+        {
+            let mut s = self.inner.state.lock();
+            if s.showing.get(&key).is_some_and(|now| now != sid) {
+                return; // another one took its place already
+            }
+            s.showing.remove(&key);
+            // The last frame of a shared screen must not stay behind.
+            if key.starts_with(SCREEN) || muted {
+                drop(s);
+                self.inner.pictures.lock().remove(&key);
+                return;
+            }
+            s.held.insert(key.clone(), Instant::now());
+        }
+        let me = self.clone();
+        self.inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let room = {
+                    let s = me.inner.state.lock();
+                    if s.generation != generation || !s.held.contains_key(&key) {
+                        return;
+                    }
+                    s.room.clone()
+                };
+                let coming = room.is_some_and(|r| {
+                    r.remote_participants().into_values().filter(|p| p.identity().to_string() == key).any(|p| {
+                        p.track_publications().into_values().any(|x| x.kind() == TrackKind::Video && x.source() != TrackSource::Screenshare && !x.is_muted())
+                    })
+                });
+                let mut s = me.inner.state.lock();
+                let Some(since) = s.held.get(&key).copied() else { return };
+                if keeps_picture(since.elapsed(), coming) {
+                    continue;
+                }
+                s.held.remove(&key);
+                drop(s);
+                me.inner.pictures.lock().remove(&key);
+                me.report_participants();
+                return;
+            }
+        });
+    }
+
     fn start_video_reader(&self, sid: String, identity: String, track: RemoteVideoTrack, generation: u64) {
+        let own = sid.clone();
         let me = self.clone();
         let id = identity.clone();
         let handle = self.inner.rt.spawn(async move {
             let mut stream = NativeVideoStream::new(track.rtc_track());
             let subscribed = std::time::Instant::now();
             let mut first = true;
+            let mut pace = Pace::new();
             // the last picture as it came, for when the space it is shown in changes and no new one comes
             let mut last: Option<(I420Buffer, (u32, u32))> = None;
             loop {
@@ -653,10 +724,13 @@ impl CallEngine {
                     Ok(Some(frame)) => frame,
                     Ok(None) => break,
                     Err(_) => {
-                        if me.inner.state.lock().generation != generation {
-                            break;
+                        {
+                            let s = me.inner.state.lock();
+                            if s.generation != generation || (!first && s.showing.get(&id) != Some(&own)) {
+                                break;
+                            }
                         }
-                        if let Some((full, made)) = last.as_mut() {
+                        if let Some((full, made)) = last.as_mut().filter(|_| !pace.late()) {
                             let size = me.size_for(&id, (full.width(), full.height()));
                             if size != *made {
                                 *made = size;
@@ -667,20 +741,35 @@ impl CallEngine {
                         continue;
                     }
                 };
-                if first {
-                    first = false;
-                    log::info!("call: first picture from {id} {} ms after subscribing", subscribed.elapsed().as_millis());
-                }
-                if me.inner.state.lock().generation != generation {
-                    break;
-                }
-                let (w, h) = (frame.buffer.width(), frame.buffer.height());
-                if w == 0 || h == 0 {
+                // a camera that stops can send one last black picture of a few pixels
+                if frame.buffer.width() <= 16 || frame.buffer.height() <= 16 {
                     continue;
                 }
-                let size = me.size_for(&id, (w, h));
+                if first {
+                    first = false;
+                    let mut s = me.inner.state.lock();
+                    s.held.remove(&id);
+                    s.showing.insert(id.clone(), own.clone());
+                    drop(s);
+                    me.report_participants();
+                    log::info!("call: first picture from {id} {} ms after subscribing", subscribed.elapsed().as_millis());
+                }
+                {
+                    // While a camera is sent anew both tracks can be here for a moment: the new one counts.
+                    let s = me.inner.state.lock();
+                    if s.generation != generation || s.showing.get(&id) != Some(&own) {
+                        break;
+                    }
+                }
+                let (w, h) = (frame.buffer.width(), frame.buffer.height());
+                let began = Instant::now();
+                if !pace.came(subscribed.elapsed().as_micros() as i64, frame.timestamp_us, began) {
+                    continue;
+                }
+                let size = pace.size((w, h), me.size_for(&id, (w, h)), began);
                 let mut full = frame.buffer.to_i420();
                 let picture = screen::picture_in(&mut full, size);
+                pace.made(began.elapsed(), Instant::now());
                 me.inner.pictures.lock().insert(id.clone(), picture);
                 last = Some((full, size));
             }
@@ -971,9 +1060,9 @@ impl CallEngine {
     }
 
     fn report_participants(&self) {
-        let (room, speaking, muted, cam_on, mic_on, sharing) = {
+        let (room, speaking, muted, cam_on, mic_on, sharing, held) = {
             let s = self.inner.state.lock();
-            (s.room.clone(), s.speaking.clone(), s.muted_for_me.clone(), s.cam_on && s.camera.is_some(), s.mic_on, s.screen_track.is_some())
+            (s.room.clone(), s.speaking.clone(), s.muted_for_me.clone(), s.cam_on && s.camera.is_some(), s.mic_on, s.screen_track.is_some(), s.held.keys().cloned().collect::<HashSet<_>>())
         };
         let mut list = Vec::new();
         if let Some(room) = room {
@@ -1014,7 +1103,7 @@ impl CallEngine {
                 list.push(CallParticipant {
                     user_id: user_of(&id),
                     name: p.name(),
-                    has_video: pubs.iter().any(|x| showing(&x) && x.source() != TrackSource::Screenshare),
+                    has_video: held.contains(&id) || pubs.iter().any(|x| showing(&x) && x.source() != TrackSource::Screenshare),
                     mic_on: pubs.iter().any(|x| x.kind() == TrackKind::Audio && !x.is_muted()),
                     speaking: speaking.contains(&id),
                     muted_for_me: muted.contains(&id),
@@ -1092,6 +1181,8 @@ impl CallEngine {
             s.screen_next = None;
             s.screen_track = None;
             s.screen_source = None;
+            s.showing.clear();
+            s.held.clear();
             (s.room.take(), std::mem::take(&mut s.video_readers), s.events_task.take())
         };
         for (_, h) in readers {
@@ -1115,9 +1206,41 @@ impl CallEngine {
         self.inner.state.lock().share_quality.unwrap_or(ShareQuality::Everyday)
     }
 
-    /// Takes effect the next time sharing starts (as on Android).
+    /// Takes effect at once, also on what is shared now.
     pub fn set_share_quality(&self, q: ShareQuality) {
         self.inner.state.lock().share_quality = Some(q);
+        self.share_in_quality();
+    }
+
+    /// Starts the share anew when it goes out in another quality than the one picked: the call only takes the size of
+    /// the stream and what gives way on a slow line when a video starts.
+    fn share_in_quality(&self) {
+        let pick = {
+            let mut s = self.inner.state.lock();
+            let q = s.share_quality.unwrap_or(ShareQuality::Everyday);
+            let s = &mut *s;
+            let (Some(share), Some(source)) = (&s.screen, &mut s.screen_source) else { return };
+            if source.1 == q || s.screen_anew {
+                return;
+            }
+            if screen::wayland() {
+                // the desktop would ask again what to share, so only the pace changes until the next share
+                share.set_fps(q.fps());
+                source.1 = q;
+                return;
+            }
+            s.screen_anew = true;
+            // what was picked last, if it is only about to take over
+            s.screen_next.as_ref().unwrap_or(share).pick()
+        };
+        let me = self.clone();
+        self.inner.rt.spawn(async move {
+            me.stop_screen().await;
+            // stopped by the person meanwhile
+            if std::mem::take(&mut me.inner.state.lock().screen_anew) {
+                me.share(pick).await;
+            }
+        });
     }
 
     /// Starts or stops sharing the screen (the first whole screen; on Wayland the desktop's own
@@ -1126,6 +1249,7 @@ impl CallEngine {
         if on {
             self.share(None).await;
         } else {
+            self.inner.state.lock().screen_anew = false;
             self.stop_screen().await;
         }
     }
@@ -1146,7 +1270,7 @@ impl CallEngine {
             (room, s.share_quality.unwrap_or(ShareQuality::Everyday))
         };
         self.report_local();
-        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, q.page());
+        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
@@ -1154,7 +1278,7 @@ impl CallEngine {
             simulcast: false,
             // a cap at exactly the share's rate would drop pictures that come a little early
             video_encoding: Some(VideoEncoding { max_bitrate: q.bitrate(), max_framerate: q.fps() as f64 * 1.25 }),
-            degradation_preference: Some(q.gives_up()),
+            degradation_preference: Some(DegradationPreference::MaintainResolution),
             ..Default::default()
         };
         if screen::wayland() {
@@ -1180,6 +1304,8 @@ impl CallEngine {
         log::info!("screen share: started ({})", q.label());
         self.report_local();
         self.report_participants();
+        // another one may have been picked while it started
+        self.share_in_quality();
     }
 
     /// Something else in the place of what is shared now. False when nothing is.
@@ -1341,6 +1467,11 @@ const RESIZED: Duration = Duration::from_millis(150);
 /// Pictures of a shared screen are kept under this prefix plus the sharer's identity.
 pub const SCREEN: &str = "screen:";
 
+/// Whether the last picture of a camera that stopped `gone` ago is still shown.
+fn keeps_picture(gone: Duration, coming: bool) -> bool {
+    gone < if coming { CAMERA_COMING } else { CAMERA_GONE }
+}
+
 fn picture_key(identity: &str, source: TrackSource) -> String {
     if source == TrackSource::Screenshare {
         format!("{SCREEN}{identity}")
@@ -1443,6 +1574,15 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_that_is_sent_anew_keeps_its_picture() {
+        let after = Duration::from_millis;
+        assert!(keeps_picture(after(1_900), false));
+        assert!(!keeps_picture(after(2_000), false), "turned off");
+        assert!(keeps_picture(after(4_900), true));
+        assert!(!keeps_picture(after(5_000), true));
+    }
+
+    #[test]
     fn every_version_has_the_cameras_rate() {
         for (rate, most) in [(30, 3_000_000), (60, 4_242_640)] {
             let o = camera_options(1280, 720, rate, false);
@@ -1496,6 +1636,51 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         println!("sent {rate}, got {:.1} a second at {size:?}", n as f64 / 10.0);
+        a.leave().await;
+        b.leave().await;
+    }
+
+    /// While a camera is sent anew the other side always has a picture of it, and it goes once the camera is off:
+    /// LK_URL, TOKEN_A (identity "a") and TOKEN_B in the environment, a `livekit-server --dev` running.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a LiveKit server"]
+    async fn a_camera_sent_anew_does_not_blink() {
+        let env = |k: &str| std::env::var(k).unwrap();
+        let (a, b) = (CallEngine::new(), CallEngine::new());
+        a.join(&env("LK_URL"), &env("TOKEN_A"), false, false, None).await.unwrap();
+        b.join(&env("LK_URL"), &env("TOKEN_B"), false, false, None).await.unwrap();
+        a.inner.state.lock().cam_on = true;
+        let feeder = a.clone();
+        std::thread::spawn(move || {
+            for n in 0..30 * 14u32 {
+                let rgba: Vec<u8> = (0..640u32 * 360).flat_map(|i| [(i + n * 7) as u8, (i / 640) as u8, n as u8, 255]).collect();
+                feeder.on_camera_picture(Picture::new(640, 360, rgba), 30);
+                std::thread::sleep(Duration::from_millis(33));
+            }
+        });
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let first = b.picture("a").expect("a picture").serial;
+        let mut events = b.subscribe();
+        for _ in 0..2 {
+            a.ensure_camera_published();
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_secs(4) {
+                let p = b.picture("a").unwrap_or_else(|| panic!("no picture {:?} after the camera was sent anew", began.elapsed()));
+                let light = p.rgba.iter().map(|x| *x as u64).sum::<u64>() / p.rgba.len() as u64;
+                assert!(p.width > 100 && light > 90, "a black picture of {}x{} after {:?}", p.width, p.height, began.elapsed());
+                while let Ok(e) = events.try_recv() {
+                    if let CallEvent::Participants(list) = e {
+                        assert!(list.iter().any(|p| p.id == "a" && p.has_video), "shown as off after {:?}", began.elapsed());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        assert!(b.picture("a").unwrap().serial > first, "the new camera is shown");
+        a.set_camera(false).await;
+        a.inner.state.lock().cam_on = false;
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        assert!(b.picture("a").is_none(), "the camera is off");
         a.leave().await;
         b.leave().await;
     }

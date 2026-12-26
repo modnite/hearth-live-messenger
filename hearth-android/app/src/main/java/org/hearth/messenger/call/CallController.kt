@@ -288,6 +288,7 @@ class CallController(private val app: HearthApp) {
             // screen is not showing), and bringing everyone's pictures back on return then takes seconds in a group. Dynacast still saves the sender's work.
             adaptiveStream = false, dynacast = true,
             e2eeOptions = keyProvider?.let { io.livekit.android.e2ee.E2EEOptions(keyProvider = it) },
+            audioTrackCaptureDefaults = io.livekit.android.room.track.LocalAudioTrackOptions(noiseSuppression = app.prefs.lessNoise.value),
             screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, 60)),
             screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
                 videoEncoding = io.livekit.android.room.track.VideoEncoding(8_000_000, 60), simulcast = false,
@@ -439,7 +440,37 @@ class CallController(private val app: HearthApp) {
 
     var shareQuality: ShareQuality
         get() = ShareQuality.entries.firstOrNull { it.name == viewPrefs.getString("shareQuality", null) } ?: ShareQuality.Everyday
-        set(v) { viewPrefs.edit().putString("shareQuality", v.name).apply() }
+        set(v) {
+            viewPrefs.edit().putString("shareQuality", v.name).apply()
+            if (_state.value.screenOn && !sharingStarting) app.scope.launch { shareInQuality(v) }
+        }
+
+    /**
+     * Another quality for what is shared now, with the capture going on: the system would ask again otherwise. A track keeps the limits it was
+     * published with, so it is published anew.
+     */
+    private suspend fun shareInQuality(q: ShareQuality) {
+        val lp = room?.localParticipant ?: return
+        val track = lp.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? io.livekit.android.room.track.LocalVideoTrack ?: return
+        shareFit?.set(q)
+        lp.screenShareTrackPublishDefaults = shareLimits(q)
+        sharingStarting = true // or the service would give up the capture in between
+        val sent = try {
+            lp.unpublishTrack(track, stopOnUnpublish = false)
+            runCatching { lp.publishVideoTrack(track, VideoTrackPublishOptions(null, lp.screenShareTrackPublishDefaults)) }.getOrDefault(false)
+        } finally {
+            sharingStarting = false
+        }
+        if (!sent) { track.stop(); stopScreen() }
+        rebuild(); push()
+        if (sent && shareQuality != q) shareInQuality(shareQuality) // another one was picked meanwhile
+    }
+
+    private fun shareLimits(q: ShareQuality) = io.livekit.android.room.participant.VideoTrackPublishDefaults(
+        videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false,
+    )
+
+    private fun ShareFit.set(q: ShareQuality) { fps = q.fps; on = q != ShareQuality.Sharp }
 
     /**
      * [permission] is what the system's "start recording or casting" dialog returned. While sharing, the newly picked app or screen takes the
@@ -450,9 +481,7 @@ class CallController(private val app: HearthApp) {
         val q = shareQuality
         room?.localParticipant?.let { lp ->
             lp.screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(1920, 1080, q.fps))
-            lp.screenShareTrackPublishDefaults = io.livekit.android.room.participant.VideoTrackPublishDefaults(
-                videoEncoding = io.livekit.android.room.track.VideoEncoding(q.bitrate.toInt(), q.fps), simulcast = false,
-            )
+            lp.screenShareTrackPublishDefaults = shareLimits(q)
         }
         projectionWanted = true
         sharingStarting = true
@@ -469,7 +498,7 @@ class CallController(private val app: HearthApp) {
 
     /** As LiveKit's setScreenShareEnabled does it, but each picture goes through [ShareFit], which it has no place for. */
     private suspend fun publishScreen(lp: io.livekit.android.room.participant.LocalParticipant, permission: android.content.Intent, q: ShareQuality) {
-        val fit = if (q == ShareQuality.Sharp) null else ShareFit()
+        val fit = ShareFit().apply { set(q) }
         val track = lp.createScreencastTrack(mediaProjectionPermissionResultData = permission, videoProcessor = fit) { lp.unpublishTrack(it) }
         track.startForegroundService(null, null)
         track.startCapture()
@@ -507,6 +536,12 @@ class CallController(private val app: HearthApp) {
     fun setExtraEcho(on: Boolean) {
         app.prefs.setSoftwareEcho(on)
         if (_state.value.phase == Phase.Connected && !_state.value.screenOn) rejoin("echo cancelling changed")
+    }
+
+    /** Like [setExtraEcho], it needs the microphone opened anew. */
+    fun setLessNoise(on: Boolean) {
+        app.prefs.setLessNoise(on)
+        if (_state.value.phase == Phase.Connected && !_state.value.screenOn) rejoin("noise cancelling changed")
     }
 
     fun selectLens(lens: Lens) {
@@ -726,7 +761,7 @@ class CallController(private val app: HearthApp) {
         val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
         val stats = report.statsMap.values
         val available = stats.filter { it.type == "candidate-pair" }.mapNotNull { (it.members["availableOutgoingBitrate"] as? Number)?.toLong() }.maxOrNull()
-        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" }
+        val sizes = stats.filter { it.type == "outbound-rtp" && it.members["kind"] == "video" && it.members["active"] != false }
             .map { Uplink.Size(it.members["rid"] == "f", (it.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0, it.members["qualityLimitationReason"] as? String) }
         val before = uplink.sending
         val now = uplink.look(android.os.SystemClock.elapsedRealtime() / 1000, available, Uplink.heldBack(sizes), r.remoteParticipants.size == 1)
@@ -1096,24 +1131,51 @@ class CallController(private val app: HearthApp) {
         }
     }
 
+    private val heldCameras = HeldCameras<VideoTrack>()
+    private var heldJob: Job? = null
+
+    /** The camera to show for someone else: the last one for a moment longer when it is sent anew. */
+    private fun shownCamera(id: String, now: CameraNow<VideoTrack>): VideoTrack? {
+        val shown = heldCameras.look(id, android.os.SystemClock.elapsedRealtime(), now)
+        shown.again?.let { wait ->
+            heldJob?.cancel()
+            heldJob = app.scope.launch { delay(minOf(wait, HeldCameras.GONE_MS) + 20); rebuild() }
+        }
+        return shown.track
+    }
+
     private fun rebuild() {
         val r = room ?: return
+        heldCameras.keepOnly(r.remoteParticipants.keys.map { it.value }.toSet())
         updateMicrophoneMeter(r)
         val me = app.repo.me.value
         fun person(p: Participant, local: Boolean): CallPerson {
             val identity = p.identity?.value ?: ""
             val userId = identity.substringBefore(':')
             val user = app.repo.users.value[userId]
-            val cam = p.getTrackPublication(Track.Source.CAMERA)
+            // While a camera is sent anew there can be two for a moment: the last one that works counts.
+            val cams = p.trackPublications.values.filter { it.source == Track.Source.CAMERA }
+            val cam = cams.lastOrNull { it.track != null && !it.muted } ?: cams.lastOrNull()
+            val on = cam?.track != null && !cam.muted
+            val live = cam?.track as? VideoTrack
+            val camera = if (local) live else shownCamera(
+                identity,
+                when {
+                    on && live != null -> CameraNow.On(live)
+                    cam == null -> CameraNow.None
+                    cam.muted -> CameraNow.Muted
+                    else -> CameraNow.Coming
+                },
+            )
             val screen = p.getTrackPublication(Track.Source.SCREEN_SHARE)
             return CallPerson(
                 identity = identity, userId = userId,
                 name = if (local) (me?.displayName ?: "You") else user?.displayName?.ifBlank { null } ?: p.name ?: "Someone",
                 isLocal = local,
                 micOn = p.isMicrophoneEnabled,
-                camOn = cam?.track != null && cam.muted.not(),
+                camOn = if (local) on else camera != null,
                 speaking = if (local && microphoneActivity.hasSamples) localSpeaking else p.isSpeaking,
-                camera = cam?.track as? VideoTrack,
+                camera = camera,
                 screen = screen?.track as? VideoTrack,
                 mutedByMe = !local && identity in mutedForMe.value,
                 screenRatio = screen?.dimensions?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else null } ?: (16f / 9f),
