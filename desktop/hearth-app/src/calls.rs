@@ -498,6 +498,11 @@ impl CallCtl {
     }
 
     fn pull_pictures(&self) {
+        let hidden = self.win.window().is_minimized();
+        self.engine.set_hidden(hidden);
+        if hidden {
+            return;
+        }
         // Pictures are made in the size they are shown in: the window itself scales by leaving out pixels.
         let scale = self.win.window().scale_factor();
         let (large, focus) = (self.win.get_focus_layout(), self.win.get_focus_index().max(0) as usize);
@@ -519,21 +524,20 @@ impl CallCtl {
             }
             // My own camera is kept under hearth_call::LOCAL, not under my call identity.
             let key = if t.is_local { hearth_call::LOCAL } else { t.id.as_str() };
-            if !t.is_local {
-                self.engine.set_shown(key, shown(i), !(t.is_screen || self.win.get_fit_video()));
-            }
+            self.engine.set_shown(key, shown(i), !(t.is_screen || self.win.get_fit_video()));
             let Some(pic) = self.engine.picture(key) else { continue };
             let seen = self.serials.borrow().get(t.id.as_str()).copied();
             if seen == Some(pic.serial) {
                 continue;
             }
             self.serials.borrow_mut().insert(t.id.to_string(), pic.serial);
-            let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pic.rgba, pic.width, pic.height);
             // I see myself like in a mirror, as on Android. Only here: the others get the
             // camera's picture as it is, so writing stays readable for them.
-            if t.is_local && !t.is_screen && self.win.get_mirror_me() {
-                mirror(buf.make_mut_slice(), pic.width);
-            }
+            let buf = if t.is_local && !t.is_screen && self.win.get_mirror_me() {
+                mirrored(&pic.rgba, pic.width, pic.height)
+            } else {
+                SharedPixelBuffer::clone_from_slice(&pic.rgba, pic.width, pic.height)
+            };
             // nothing in it is see-through; marked this way it is drawn the quick way, not the smooth one (patches/i-slint-renderer-software)
             t.video = slint::Image::from_rgba8_premultiplied(buf);
             t.has_video = true;
@@ -899,8 +903,15 @@ fn background(p: &crate::prefs::Prefs) -> hearth_call::Background {
 }
 
 /// Swaps left and right, row by row.
-fn mirror<P>(pixels: &mut [P], width: u32) {
-    pixels.chunks_exact_mut((width as usize).max(1)).for_each(|row| row.reverse());
+fn mirrored(rgba: &[u8], width: u32, height: u32) -> SharedPixelBuffer<slint::Rgba8Pixel> {
+    let mut out = SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+    let row = (width as usize).max(1);
+    for (to, from) in out.make_mut_slice().chunks_exact_mut(row).zip(rgba.chunks_exact(row * 4)) {
+        for (to, p) in to.iter_mut().zip(from.as_chunks::<4>().0.iter().rev()) {
+            *to = slint::Rgba8Pixel::new(p[0], p[1], p[2], p[3]);
+        }
+    }
+    out
 }
 
 /// Whether one tile is shown large and which, after the tiles changed from `before` to `after`
@@ -937,9 +948,9 @@ mod tests {
     #[test]
     fn mirror_swaps_left_and_right_only() {
         // an "L", which reads wrong when mirrored
-        let mut l = *b"#..#..##.";
-        super::mirror(&mut l, 3);
-        assert_eq!(&l, b"..#..#.##");
+        let l: Vec<u8> = b"#..#..##.".iter().flat_map(|p| [*p, 1, 2, 255]).collect();
+        let turned: Vec<u8> = super::mirrored(&l, 3, 3).as_slice().iter().map(|p| p.r).collect();
+        assert_eq!(turned, b"..#..#.##");
     }
 }
 

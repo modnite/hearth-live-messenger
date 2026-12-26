@@ -253,19 +253,42 @@ pub(super) fn draw_texture_line(
                 }
             }
             TexturePixelFormat::Rgba => {
-                for (pix, p) in line_buffer.iter_mut().zip(src.as_chunks::<4>().0) {
-                    blend_rgba(pix, p[3], p);
+                for (pixels, src) in line_buffer.chunks_mut(OPAQUE_RUN).zip(src.chunks(OPAQUE_RUN * 4)) {
+                    if !copy_opaque(pixels, src) {
+                        for (pix, p) in pixels.iter_mut().zip(src.as_chunks::<4>().0) {
+                            blend_rgba(pix, p[3], p);
+                        }
+                    }
                 }
             }
             TexturePixelFormat::RgbaPremultiplied => {
-                for (pix, p) in line_buffer.iter_mut().zip(src.as_chunks::<4>().0) {
-                    blend_premultiplied(pix, p);
+                for (pixels, src) in line_buffer.chunks_mut(OPAQUE_RUN).zip(src.chunks(OPAQUE_RUN * 4)) {
+                    if !copy_opaque(pixels, src) {
+                        for (pix, p) in pixels.iter_mut().zip(src.as_chunks::<4>().0) {
+                            blend_premultiplied(pix, p);
+                        }
+                    }
                 }
             }
             TexturePixelFormat::AlphaMap | TexturePixelFormat::SignedDistanceField => {
                 unreachable!("rejected by has_contiguous_path")
             }
         }
+    }
+
+    /// Hearth: photos and video have nothing see-through; a run of such pixels is copied, many at a time.
+    const OPAQUE_RUN: usize = 32;
+
+    #[inline(always)]
+    fn copy_opaque(pixels: &mut [impl TargetPixel], src: &[u8]) -> bool {
+        let src = src.as_chunks::<4>().0;
+        if src.iter().fold(0xff, |a, p| a & p[3]) != 0xff {
+            return false;
+        }
+        for (pix, p) in pixels.iter_mut().zip(src) {
+            *pix = TargetPixel::from_rgb(p[0], p[1], p[2]);
+        }
+        true
     }
 
     #[inline(always)]
@@ -1565,7 +1588,12 @@ pub trait TargetPixel: Sized + Copy {
     #[doc(hidden)]
     #[inline]
     fn blend_dithered(&mut self, color: PremultipliedRgbaColor, _noise: u8, _: InternalToken) {
-        self.blend(color)
+        // Hearth: nothing shines through, so there is nothing to mix (most gradients are like this)
+        if color.alpha == u8::MAX {
+            *self = Self::from_rgb(color.red, color.green, color.blue);
+        } else {
+            self.blend(color)
+        }
     }
 }
 

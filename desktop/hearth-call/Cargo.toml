@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+test-camera = []  # a folder of pictures instead of a webcam, see src/camera.rs
+
 [dependencies]
 livekit = { version = "0.14", features = ["rustls-tls-native-roots"] }
 tokio = { workspace = true }
@@ -12,7 +15,7 @@ parking_lot = { workspace = true }
 log = { workspace = true }
 futures = { workspace = true }
 cpal = "0.15"
-zune-jpeg = "0.4"
+zune-jpeg = "0.5.17"  # from here on it can leave a picture in its own colours
 
 # Wayland screen sharing goes through the desktop portal, which needs a GLib main loop.
 [target.'cfg(target_os = "linux")'.dependencies]
