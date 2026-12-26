@@ -60,7 +60,10 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     #[cfg(target_os = "linux")]
-    hearth_call::prepare_session();
+    {
+        hearth_call::answer_chip_question();
+        hearth_call::prepare_session();
+    }
     startup::mark("main");
     notify::register();
     // Warnings, plus call timings and devices, go to hearth.log in the data folder (a fresh file

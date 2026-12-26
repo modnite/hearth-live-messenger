@@ -2964,10 +2964,12 @@ name = "hearth-call"
 version = "2.7.1"
 dependencies = [
  "cpal",
+ "env_logger",
  "futures",
  "libloading",
  "livekit",
  "log",
+ "openh264",
  "parking_lot",
  "tokio",
  "v4l",
@@ -5373,6 +5375,26 @@ checksum = "8d8c8b8e725ad26404d6896eb2f064294a0a7b4f1d9120210d85544684c4ca95"
 dependencies = [
  "is-wsl",
  "libc",
+]
+
+[[package]]
+name = "openh264"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a30840cd2b2cd6ae39af2544f66adf55357f68e0e4938a096fe0e9f8f412b59"
+dependencies = [
+ "openh264-sys2",
+ "wide",
+]
+
+[[package]]
+name = "openh264-sys2"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8de206369120cab1be98e587adad1389e2ec00b63c62cdb3c13238000c1290a"
+dependencies = [
+ "libloading",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -8850,8 +8872,6 @@ dependencies = [
 [[package]]
 name = "webrtc-sys"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e73ad7421bc6a3da3173936701d51a14aebad1b2ebd54d52e226a5b67744400"
 dependencies = [
  "cc",
  "cxx",
@@ -9039,6 +9059,15 @@ dependencies = [
  "home",
  "once_cell",
  "rustix 0.38.44",
+]
+
+[[package]]
+name = "wide"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbd369bff78f02972ae98b7c4f78e737b626266f55d779fb1e40e91babb72a09"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]

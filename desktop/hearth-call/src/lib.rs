@@ -17,6 +17,7 @@
 mod audio;
 mod background;
 mod camera;
+mod chip;
 mod echo;
 mod line;
 mod pace;
@@ -52,7 +53,7 @@ mod v4l2;
 #[cfg(target_os = "linux")]
 pub use audio::{MicRecording, RATE};
 #[cfg(target_os = "linux")]
-pub use screen::linux::prepare_session;
+pub use {chip::linux::answer as answer_chip_question, screen::linux::prepare_session};
 pub use screen::{share_choices, wayland as share_picked_by_desktop, ShareChoice, ShareKind, SharePick, ShareQuality, Thumb};
 
 pub use model::{CallEvent, CallParticipant, Connection, Devices, LocalMedia, MediaDevice, Picture};
@@ -359,9 +360,8 @@ impl CallEngine {
             s.cam_on = cam;
         }
         self.drop_room().await;
-        // trying out the graphics chip takes a moment, which a share shouldn't have to wait for
-        #[cfg(windows)]
-        drop(tokio::task::spawn_blocking(gpushare::available));
+        // trying out the graphics chip takes a moment, which neither the camera nor a share should have to wait for
+        drop(tokio::task::spawn_blocking(chip::available));
 
         // Speakers and microphone (kept across rejoins).
         {
@@ -1037,7 +1037,13 @@ impl CallEngine {
         };
         let source = NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false);
         let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
-        let options = camera_options(size.0, size.1, size.2, single);
+        let chip = tokio::task::spawn_blocking(chip::available).await.unwrap_or(false);
+        let mut options = camera_options(size.0, size.1, size.2, single);
+        if chip {
+            // decided here and not during the call: another kind of video would be a new one, with a gap for the others
+            options.video_codec = VideoCodec::H264;
+            options.video_encoder = VideoEncoderBackend::Hardware;
+        }
         let result = room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
         let same_room = |s: &State| s.room.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room));
         let (kept, anew) = {
