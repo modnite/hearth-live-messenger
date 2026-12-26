@@ -252,8 +252,42 @@ class CallController(private val app: HearthApp) {
     private var keyProvider: io.livekit.android.e2ee.BaseKeyProvider? = null
     private val callKeys = CallKeys(app.api, app.e2ee, { app.store.deviceId })
 
-    // H.264 inside an encrypted call has not been seen to arrive from a phone yet (CameraCostTest.arrivesSealed): such a call stays with VP8 until it has.
-    private fun videoCodec() = if (keyProvider != null) "vp8" else CallCodec.name
+    // The chip's H.264, unless the others could not read it: once settles the call, twice settles it for this version of the app.
+    private var refusedNow = false
+    private val refusedKey = "chipVideoRefused-${org.hearth.messenger.BuildConfig.VERSION_CODE}"
+    private fun videoCodec() = if (refusedNow || viewPrefs.getInt(refusedKey, 0) >= 2) "vp8" else CallCodec.name
+    private val cameraRead = Unreadable()
+    private val shareRead = Unreadable()
+
+    /** Once a second: whether the others can read what this phone's chip makes. If not, it goes out the way it did before, which costs more but shows. */
+    private suspend fun watchReadable(r: Room) {
+        if (videoCodec() != "h264") return
+        suspend fun requests(source: Track.Source): Long? {
+            val track = r.localParticipant.getTrackPublication(source)?.track as? LocalVideoTrack ?: return null
+            val report = try { track.getRTCStats() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return null
+            return report.statsMap.values.filter { it.type == "outbound-rtp" }
+                .sumOf { s -> listOf("pliCount", "firCount").sumOf { (s.members[it] as? Number)?.toLong() ?: 0L } }
+        }
+        val second = android.os.SystemClock.elapsedRealtime() / 1000
+        val camera = requests(Track.Source.CAMERA)?.let { cameraRead.look(second, it) } ?: false.also { cameraRead.forget() }
+        val share = requests(Track.Source.SCREEN_SHARE)?.let { shareRead.look(second, it) } ?: false.also { shareRead.forget() }
+        if ((!camera && !share) || room !== r) return
+        Log.w("Call", "the others can't read this phone's H.264 (${if (camera) "camera" else "share"}): sending VP8")
+        refusedNow = true
+        viewPrefs.edit().putInt(refusedKey, viewPrefs.getInt(refusedKey, 0) + 1).apply()
+        cameraRead.forget(); shareRead.forget()
+        if (sentCamera != null) {
+            val running = anewJob
+            val options = VideoTrackPublishOptions(name = "camera", source = Track.Source.CAMERA, videoCodec = videoCodec())
+            anewJob = app.scope.launch {
+                running?.join() // two are being sent: first that comes to its end
+                val track = sentCamera ?: return@launch
+                runCatching { sendAnew(r, track, options) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
+            }
+        }
+        if (_state.value.screenOn && !sharingStarting) shareInQuality(shareQuality)
+    }
     private var wantSpeaker = false
 
     fun liveCallExists(roomId: String?): Boolean = roomId != null && app.repo.calls.value.containsKey(roomId)
@@ -325,6 +359,8 @@ class CallController(private val app: HearthApp) {
         )
         val r = LiveKit.create(app, share, LiveKitOverrides(
             okHttpClient = okhttp3.OkHttpClient.Builder().socketFactory(sockets).build(),
+            videoEncoderFactory = if (CallCodec.name == "h264") ChipVideo.ofThisPhone() else null,
+            eglBase = if (CallCodec.name == "h264") ChipVideo.egl else null,
             audioOptions = AudioOptions(
                 audioHandler = audio,
                 // By default the phone's own echo canceller and noise suppressor do the work, as they always did. Settings can switch to WebRTC's
@@ -907,6 +943,7 @@ class CallController(private val app: HearthApp) {
         stopCamera()
         heldForBackground = false
         resting = false
+        refusedNow = false; cameraRead.forget(); shareRead.forget()
         job?.cancel()
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
@@ -1179,6 +1216,7 @@ class CallController(private val app: HearthApp) {
                 if (ok) {
                     if (lostAt != 0L) { lostAt = 0L; _state.update { it.copy(reconnecting = false) } }
                     runCatching { fitCameraToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Call", "the camera could not be sent anew", it) }
+                    runCatching { watchReadable(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     runCatching { fitShareToLine(r) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 } else {
                     if (lostAt == 0L) { lostAt = now; _state.update { it.copy(reconnecting = true) }; Log.w("Call", "connection lost: state=${r.state} net=$net silent=$silent") }
