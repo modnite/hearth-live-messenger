@@ -1,7 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
     <!-- The Hearth butterfly for the status bar. Made by tools/app-icon/make.mjs; change it there. -->
-    <group android:translateX="9.6" android:translateY="13.2" android:rotation="20" android:scaleX="0.1152" android:scaleY="0.1152">
+    <group android:translateX="10.23" android:translateY="12.944" android:rotation="20" android:scaleX="0.1133" android:scaleY="0.1133">
         <group android:scaleX="-0.86" android:scaleY="0.94">
             <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z M26.4,-45 A9.6,9.6 0 1 1 45.6,-45 A9.6,9.6 0 1 1 26.4,-45Z M52.4,-53 A9.6,9.6 0 1 1 71.6,-53 A9.6,9.6 0 1 1 52.4,-53Z M78.4,-45 A9.6,9.6 0 1 1 97.6,-45 A9.6,9.6 0 1 1 78.4,-45Z" />
             <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z" />

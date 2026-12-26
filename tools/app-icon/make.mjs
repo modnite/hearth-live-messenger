@@ -33,7 +33,8 @@ const WINGS = {
 // away from us, so its dots shrink towards the tip.
 const DOTS = { purple: [[43, -46, 7.6, 0.9], [63, -52, 7, 1], [81, -43, 6.3, 0.75]] };
 const BIG_DOTS = { purple: [[36, -45, 9.6, 1], [62, -53, 9.6, 1], [88, -45, 9.6, 1]] };
-const PLACE = { x: 108, y: 138, turn: 20, scale: 0.96, far: [-0.86, 0.94] };   // in the 256 x 256 icon
+// Centred by eye: the wings differ in size, so this sits between the middle of the outline and the middle of the weight.
+const PLACE = { x: 113, y: 136, turn: 20, scale: 0.96, far: [-0.86, 0.94] };   // in the 256 x 256 icon
 
 // ---- svg ----
 const stops = (name, w) => `<stop class="${name}-top" offset="0" stop-color="${w.top}"/><stop class="${name}-low" offset="1" stop-color="${w.low}"/>`;
@@ -41,7 +42,7 @@ const gradients = `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">${stops(
   + Object.entries({ ...WINGS, body: BODY, head: HEAD }).map(([name, w]) => `<linearGradient id="${name}" gradientUnits="userSpaceOnUse" x1="0" y1="${w.y[0]}" x2="0" y2="${w.y[1]}">${stops(name, w)}</linearGradient>`).join('');
 // Inside an <img> this follows the page's color-scheme, so the icon goes with the theme picked in the app.
 const night = `@media (prefers-color-scheme: dark) { ${Object.entries(NIGHT).map(([name, w]) => `.${name}-top { stop-color: ${w.top} } .${name}-low { stop-color: ${w.low} }`).join(' ')} }`;
-function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = 0, far = PLACE.far, over = '' } = {}) {
+function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = [0, 0], far = PLACE.far, over = '' } = {}) {
   const wing = (name) => {
     const w = WINGS[name];
     const spots = (dots[name] ?? []).map(([x, y, r, o]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#FFFFFF"${o < 1 ? ` opacity="${o}"` : ''}/>`).join('');
@@ -49,7 +50,7 @@ function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = 0, far =
     return w.far ? `<g transform="scale(${far.join(' ')})">${drawn}</g>` : drawn;
   };
   const at = (v) => +(128 + (v - 128) * grow).toFixed(2);
-  return `<g transform="translate(${at(PLACE.x) + shift} ${at(PLACE.y)}) rotate(${PLACE.turn}) scale(${+(PLACE.scale * grow).toFixed(3)})">
+  return `<g transform="translate(${+(at(PLACE.x) + shift[0]).toFixed(2)} ${+(at(PLACE.y) + shift[1]).toFixed(2)}) rotate(${PLACE.turn}) scale(${+(PLACE.scale * grow).toFixed(3)})">
       ${Object.keys(WINGS).map(wing).join('\n      ')}
       <path d="${body[0]}" fill="${flat ?? 'url(#body)'}"/><path d="${body[1]}" fill="${flat ?? 'url(#head)'}"/>
     </g>${over}`;
@@ -65,13 +66,16 @@ const rounded = (options) => svg(`<rect id="tile" x="8" y="8" width="240" height
   <g id="art">
     ${art(options)}
   </g>`);
-// The smallest icon is 16 pixels wide and its wing barely six, so there the purple side is drawn wider and
-// each dot gets exactly one pixel, with one between them. pixel() is the middle of a pixel when the tile (240 units, no margin) is drawn at 16.
-const pixel = (n) => 8 + (n + 0.5) * 15;
-const PIXEL_DOTS = [[2, 4], [4, 3], [6, 4]].map(([x, y]) => `<circle cx="${pixel(x)}" cy="${pixel(y)}" r="8.4" fill="#FFFFFF"/>`).join('');
-const TINY = { dots: {}, body: THICK, grow: 1.08, shift: 14, far: [-1, 1], over: PIXEL_DOTS };
-const SMALL = { dots: BIG_DOTS, body: THICK, grow: 1.12 };
-const full = rounded(), small = rounded(SMALL), tiny = rounded(TINY).replace('viewBox="0 0 256 256"', 'viewBox="8 8 240 240"');
+// In the smallest icons each dot gets exactly one pixel, with one between them. from and unit: where the picture
+// starts and how big a pixel is (at 16 the tile fills the picture, 240 units; at 20 and 24 it has its margin, 256).
+const pixelDots = (spots, from, unit) => spots.map(([x, y]) => `<circle cx="${from + (x + 0.5) * unit}" cy="${from + (y + 0.5) * unit}" r="${0.56 * unit}" fill="#FFFFFF"/>`).join('');
+// At 16 pixels the wing is barely six wide, so there the purple side is drawn wider.
+const TINY = { dots: {}, body: THICK, grow: 1.06, shift: [4.5, 1.5], far: [-1, 1], over: pixelDots([[2, 4], [4, 3], [6, 4]], 8, 15) };
+const SMALL = { dots: BIG_DOTS, body: THICK, grow: 1.09, shift: [-1, -1] };
+const SMALL_20 = { ...SMALL, dots: {}, over: pixelDots([[3, 5], [5, 4], [7, 5]], 0, 12.8) };
+const SMALL_24 = { ...SMALL, dots: {}, over: pixelDots([[4, 6], [6, 5], [8, 6]], 0, 256 / 24) };
+const full = rounded(), tiny = rounded(TINY).replace('viewBox="0 0 256 256"', 'viewBox="8 8 240 240"');
+const SMALL_SIZES = { 16: tiny, 20: rounded(SMALL_20), 24: rounded(SMALL_24), 32: rounded(SMALL) };
 const square = svg(`<rect width="256" height="256" fill="url(#sky)"/>\n  ${art()}`);
 const framed = svg(`<rect width="256" height="256" rx="24" fill="#C4CACE"/><rect x="11" y="11" width="234" height="234" rx="14" fill="url(#sky)"/>
   <g transform="translate(128 128) scale(0.9) translate(-128 -128)">${art()}</g>`);
@@ -126,7 +130,7 @@ put(here(`${drawables}/ic_launcher_foreground_night.xml`), vector(108, 'The same
 put(here(`${drawables}/ic_launcher_background.xml`), backdrop('The sky behind the butterfly.', SKY));
 put(here(`${drawables}/ic_launcher_background_night.xml`), backdrop('The sky behind the butterfly in dark mode.', NIGHT.sky));
 put(here(`${drawables}/ic_launcher_monochrome.xml`), vector(108, 'The themed (single colour) launcher icon.', 0.3, { mono: true }));
-put(here(`${drawables}/ic_stat_hearth.xml`), vector(24, 'The Hearth butterfly for the status bar.', 0.12, { mono: true, dots: BIG_DOTS, body: THICK }));
+put(here(`${drawables}/ic_stat_hearth.xml`), vector(24, 'The Hearth butterfly for the status bar.', 0.118, { mono: true, dots: BIG_DOTS, body: THICK }));
 put(here('desktop/hearth-app/ui/icons/hearth.svg'), full);
 put(here('site/assets/hearth.svg'), full);
 put(here('site/assets/favicon.svg'), tiny);
@@ -186,7 +190,7 @@ function ico(pictures) {
   return Buffer.concat([head, ...pictures.map(([, data]) => data)]);
 }
 const icons = [];
-for (const size of [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]) icons.push([size, await png(size < 20 ? tiny : size < 40 ? small : full, size)]);
+for (const size of [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]) icons.push([size, await png(SMALL_SIZES[size] ?? full, size)]);
 const big = icons.at(-1)[1];
 for (const icon of icons) if (icon[0] < 256) icon[1] = await bitmap(icon[1], icon[0]);
 const windows = ico(icons);
