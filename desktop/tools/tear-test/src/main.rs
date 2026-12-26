@@ -4,7 +4,9 @@
 //!     cargo run --release -- [seconds per way]
 //!
 //! Ways: `rects` (three BitBlts at any moment, as softbuffer does), `one` (one BitBlt at any moment), `wait` (DwmFlush, then one
-//! BitBlt), `waitrects` (DwmFlush, then three), `dxgi` (a flip-model swap chain).
+//! BitBlt), `waitrects` (DwmFlush, then three), `dxgi` (a flip-model swap chain), and `hearth` (a real Slint window, drawn by the
+//! patched renderer and softbuffer in desktop/patches).
+//! nigg10, Dec 26 2026, 590 pictures each: rects 43-62 torn, one 17-26, the three that wait 0.
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
     win::run()
@@ -130,11 +132,62 @@ mod win {
 
     pub fn run() -> Result<()> {
         let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(10);
+        if let Err(e) = hearth(secs) {
+            println!("hearth: {e}");
+        }
         for way in ["rects", "one", "wait", "waitrects", "dxgi"] {
             if let Err(e) = one_way(way, secs) {
                 println!("{way}: {e}");
             }
         }
+        Ok(())
+    }
+
+    slint::slint! {
+        export component Grey inherits Window {
+            in property <int> n;
+            no-frame: true;
+            always-on-top: true;
+            background: rgb(n, n, n);
+        }
+    }
+
+    fn hearth(secs: u64) -> Result<()> {
+        use slint::ComponentHandle;
+        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select().unwrap();
+        let g = Grey::new().unwrap();
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN) - 2 * X, GetSystemMetrics(SM_CYSCREEN) - 2 * Y) };
+        g.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+        g.window().set_position(slint::PhysicalPosition::new(X, Y));
+        g.show().unwrap();
+        let weak = g.as_weak();
+        let drew = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let n = drew.clone();
+        // the next grey for each picture, once the one before is on screen
+        let step = slint::Timer::default();
+        step.start(slint::TimerMode::Repeated, Duration::from_millis(4), move || {
+            n.set(n.get() + 1);
+            if let Some(g) = weak.upgrade() {
+                g.set_n(grey(n.get()) as i32);
+            }
+        });
+        // the first second is the window opening
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let watcher = seen.clone();
+        slint::Timer::single_shot(Duration::from_secs(1), move || {
+            DONE.store(false, Relaxed);
+            *watcher.borrow_mut() = Some((std::thread::spawn(move || watch(w, h)), processor()));
+        });
+        slint::Timer::single_shot(Duration::from_secs(secs + 1), || {
+            DONE.store(true, Relaxed);
+            slint::quit_event_loop().unwrap();
+        });
+        slint::run_event_loop().unwrap();
+        let (watcher, used) = seen.borrow_mut().take().unwrap();
+        let used = processor() - used;
+        let s = watcher.join().unwrap()?;
+        g.hide().unwrap();
+        println!("hearth    {w}x{h}: recorded {} ({:.1}/s), TORN {}, processor {:.0} %", s.pictures, s.pictures as f64 / secs as f64, s.torn, used.as_secs_f64() * 100. / secs as f64);
         Ok(())
     }
 
