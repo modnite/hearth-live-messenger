@@ -20,7 +20,7 @@ pub struct Options {
 const PAGES: [&str; 9] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Sticker packs", "Notifications and sounds", "Files and backup", "Appearance", "About"];
 pub const APPEARANCE: i32 = 7;
 pub const ABOUT: i32 = 8;
-const SWATCHES: [&str; 11] = ["blue", "royal", "teal", "green", "amber", "orange", "red", "pink", "violet", "graphite", "custom"];
+pub const SWATCHES: [&str; 11] = ["blue", "royal", "teal", "green", "amber", "orange", "red", "pink", "violet", "graphite", "custom"];
 
 /// The accent number each swatch is saved under. Orange came last, after "your colour", so everyone keeps the colour they had.
 const SWATCH_ACCENT: [i32; 11] = [0, 1, 2, 3, 4, 10, 5, 6, 7, 8, 9];

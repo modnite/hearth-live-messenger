@@ -149,7 +149,7 @@ export component OptionsWindow inherits Window {
                                         }
                                     }
                                     if it.kind == "swatches": HorizontalLayout {
-                                        spacing: 8px;
+                                        spacing: 3px; // eleven of them, and the window can be 680 px wide
                                         Text { text: it.label; color: H.text; vertical-alignment: center; horizontal-stretch: 1; }
                                         for o[j] in it.options: VerticalLayout {
                                             alignment: center;
