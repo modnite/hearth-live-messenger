@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes the website's screenshots (site/shots/*.webp, then assets/preview.webp and og.png) from the real windows and screens, with made-up people.
-# Needs: node + playwright, python3, cwebp, an X display (DISPLAY, Xvfb will do), a release build of hearth-app,
-# the Android SDK. The desktop photo editor (photo.webp) is drawn on by hand: hearth-app --demo-send=$PICS/canoe.jpg.
+# Needs: node + playwright, python3, cwebp, xdotool, ImageMagick, an empty X display (DISPLAY=:9 with
+# Xvfb :9 -screen 0 1920x1400x24), a release build of hearth-app, the Android SDK.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../.." && pwd)
 work=${WORK:-$(mktemp -d)}; pics=$work/pics; desk=$work/desk; out=$repo/site/shots
@@ -11,6 +11,7 @@ app=$repo/desktop/target/release/hearth-app
 SLINT_SCALE_FACTOR=2 "$app" --demo-site="$desk" --pics="$pics" &
 SLINT_SCALE_FACTOR=2 "$app" --demo-site="$desk" --pics="$pics" --looks &
 wait
+bash "$here/photo.sh" "$app" "$pics/canoe.jpg" "$desk/photo.png"
 if [ -z "${NO_PHONE:-}" ]; then
   (cd "$repo/hearth-android" && SITE_PICS=$pics ./gradlew testDebugUnitTest --tests '*SiteShotTest' --tests '*SendScreenShotTest.phone')
 fi

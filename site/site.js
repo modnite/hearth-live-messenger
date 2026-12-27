@@ -75,7 +75,7 @@ tabs.forEach((t, i) => {
 });
 
 // --- Themes: the same rule the apps use (hue turned from Hearth blue, saturation scaled), on this page too
-const ACCENTS = { blue: '#2f86b5', royal: '#2f66e8', teal: '#0fa08f', green: '#22b03c', amber: '#ffbe00', red: '#e0352f', pink: '#e0407f', violet: '#7a35e8', graphite: '#566b7e' };
+const ACCENTS = { blue: '#2f86b5', royal: '#2f66e8', teal: '#0fa08f', green: '#22b03c', amber: '#ffbe00', orange: '#f4600c', red: '#e0352f', pink: '#e0407f', violet: '#7a35e8', graphite: '#566b7e' };
 const TINTED = ['soft', 'section', 'caption', 'sky', 'sky3', 'bar1', 'bar2', 'accent', 'line', 'chip', 'wall', 'on', 'ontext', 'link', 'button', 'surface'];
 const root = document.documentElement, look = { mode: 'light', accent: 'blue' };
 
