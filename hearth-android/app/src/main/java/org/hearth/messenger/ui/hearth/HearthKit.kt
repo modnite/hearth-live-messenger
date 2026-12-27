@@ -88,7 +88,7 @@ fun PresenceSquare(p: Presence, modifier: Modifier = Modifier) {
 
 /** .tile: a square picture of [size] inside a 3 dp ring (so the whole tile is size + 6 dp, as the board's content-box CSS draws it), green when online and grey otherwise. */
 @Composable
-fun FramedTile(size: Dp, online: Boolean, modifier: Modifier = Modifier, picture: @Composable () -> Unit) {
+fun FramedTile(size: Dp, online: Boolean, modifier: Modifier = Modifier, frame: Brush? = null, picture: @Composable () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     val whole = size + 6.dp
     if (!HearthLook.tiles) {
@@ -99,7 +99,7 @@ fun FramedTile(size: Dp, online: Boolean, modifier: Modifier = Modifier, picture
         }
         return
     }
-    Box(modifier.size(whole).shadow(2.dp, shape).clip(shape).background(if (online) H.Online else H.Offline)) {
+    Box(modifier.size(whole).shadow(2.dp, shape).clip(shape).then(if (frame != null) Modifier.background(frame) else Modifier.background(if (online) H.Online else H.Offline))) {
         Box(Modifier.padding(3.dp).size(size).clip(RoundedCornerShape(5.dp))) { picture() }
         Box(Modifier.padding(3.dp).size(size).border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(5.dp)))
     }

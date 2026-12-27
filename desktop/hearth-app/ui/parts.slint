@@ -698,12 +698,14 @@ export component FramedTile inherits Rectangle {
     in property <string> letter: "?";
     in property <color> fill: #6fa8d6;
     in property <string> status: "";
+    // the Hearth mark in the light theme has a pale blue frame in place of the grey one
+    in property <bool> day-mark: false;
     width: size + 6px;
     height: size + 6px;
     if T.tiles: Rectangle {
         border-radius: 8px;
         // the frame shows availability: green Available, red Busy, amber Away, grey offline
-        background: root.status == "online" ? H.online : root.status == "busy" ? H.sq-busy : root.status == "away" ? H.sq-away : H.offline;
+        background: root.day-mark ? @linear-gradient(180deg, #ffffff, #cfe8f4) : root.status == "online" ? H.online : root.status == "busy" ? H.sq-busy : root.status == "away" ? H.sq-away : H.offline;
         drop-shadow-blur: 4px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #0000004d;
