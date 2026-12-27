@@ -466,7 +466,15 @@ mod sys {
         key.set_value("NoModify", &1u32)?;
         key.set_value("NoRepair", &1u32)?;
         key.set_value("EstimatedSize", &((size / 1024) as u32))?;
+        refresh_icons();
         Ok(())
+    }
+
+    /// Windows keeps icons by file name, so after an update the shortcuts and the taskbar would go on showing the old
+    /// version's icon: ask Explorer to read them again.
+    fn refresh_icons() {
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_FLUSHNOWAIT, SHCNF_IDLIST};
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, None, None) };
     }
 
     /// Only one Hearth runs, and its files can't be replaced while it does: ask it to quit (it leaves a call
