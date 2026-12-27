@@ -24,7 +24,6 @@ pub fn show(text: &str) {
             return;
         }
     };
-    w.global::<crate::H>().set_mode(crate::tray::dark() as i32);
     w.set_text(text.into());
     w.on_close(close);
     let weak = w.as_weak();
