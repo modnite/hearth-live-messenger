@@ -10,11 +10,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const option = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 // ---- the drawing, in the butterfly's own space: body upright at x = 0, right wing drawn, left one mirrored ----
-// Behind it: Hearth's sky, the same two colours as the header in the apps (HearthPalette.kt, Sky2 and Sky3).
-// In dark mode the sky turns dark, and the body light so that it still shows.
-const SKY = { top: '#8FD0EE', low: '#E8F5FB' };
-const NIGHT = { sky: { top: '#1E5677', low: '#15303F' }, body: { top: '#F2F8FC', low: '#A9C6DA' }, head: { top: '#FFFFFF', low: '#BCD4E4' } };
-const BODY = { top: '#4E6C88', low: '#1A2733', y: [-35, 60] }, HEAD = { top: '#7C9BB8', low: '#2F4358', y: [-60, -36] };
+// Behind it: Hearth's night sky, the two colours of the header in the dark theme (HearthPalette.kt, Sky2 and Sky3).
+// It is the same in light and dark mode (che, Dec 27).
+const SKY = { top: '#1E5677', low: '#15303F' };
+const BODY = { top: '#F2F8FC', low: '#A9C6DA', y: [-35, 60] }, HEAD = { top: '#FFFFFF', low: '#BCD4E4', y: [-60, -36] };
 const UPPER = 'M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z';
 const LOWER = 'M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z';
 const TORSO = 'M0,-35 C7.5,-35 10.8,-23 10.4,-8 C9.8,14 5,60 0,60 C-5,60 -9.8,14 -10.4,-8 C-10.8,-23 -7.5,-35 0,-35Z';
@@ -33,15 +32,16 @@ const WINGS = {
 // away from us, so its dots shrink towards the tip.
 const DOTS = { purple: [[43, -46, 7.6, 0.9], [63, -52, 7, 1], [81, -43, 6.3, 0.75]] };
 const BIG_DOTS = { purple: [[36, -45, 9.6, 1], [62, -53, 9.6, 1], [88, -45, 9.6, 1]] };
-// Centred by eye: the wings differ in size, so this sits between the middle of the outline and the middle of the weight.
-const PLACE = { x: 113, y: 136, turn: 20, scale: 0.96, far: [-0.86, 0.94] };   // in the 256 x 256 icon
+// Where it sits in the 256 x 256 icon. Centred by eye: the right wing is bigger, so with even gaps on both sides the
+// body sits left of the middle and it all looks too far left. This is halfway between that and the body in the middle.
+// Phones may cut the launcher icon round, and there the corners count too, so it sits a little lower.
+const PLACE = { x: 118, y: 133.5, turn: 20, scale: 0.9, far: [-0.86, 0.94] };
+const LAUNCHER = { x: 118, y: 136.5 };
 
 // ---- svg ----
-const stops = (name, w) => `<stop class="${name}-top" offset="0" stop-color="${w.top}"/><stop class="${name}-low" offset="1" stop-color="${w.low}"/>`;
-const gradients = `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">${stops('sky', SKY)}</linearGradient>`
-  + Object.entries({ ...WINGS, body: BODY, head: HEAD }).map(([name, w]) => `<linearGradient id="${name}" gradientUnits="userSpaceOnUse" x1="0" y1="${w.y[0]}" x2="0" y2="${w.y[1]}">${stops(name, w)}</linearGradient>`).join('');
-// Inside an <img> this follows the page's color-scheme, so the icon goes with the theme picked in the app.
-const night = `@media (prefers-color-scheme: dark) { ${Object.entries(NIGHT).map(([name, w]) => `.${name}-top { stop-color: ${w.top} } .${name}-low { stop-color: ${w.low} }`).join(' ')} }`;
+const stops = (w) => `<stop offset="0" stop-color="${w.top}"/><stop offset="1" stop-color="${w.low}"/>`;
+const gradients = `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">${stops(SKY)}</linearGradient>`
+  + Object.entries({ ...WINGS, body: BODY, head: HEAD }).map(([name, w]) => `<linearGradient id="${name}" gradientUnits="userSpaceOnUse" x1="0" y1="${w.y[0]}" x2="0" y2="${w.y[1]}">${stops(w)}</linearGradient>`).join('');
 function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = [0, 0], far = PLACE.far, over = '' } = {}) {
   const wing = (name) => {
     const w = WINGS[name];
@@ -57,7 +57,6 @@ function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = [0, 0], 
 }
 const svg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <!-- The Hearth butterfly. Made by tools/app-icon/make.mjs in hearth-live-messenger; change it there. -->
-  <style>${night}</style>
   <defs>${gradients}</defs>
   ${inner}
 </svg>
@@ -70,8 +69,8 @@ const rounded = (options) => svg(`<rect id="tile" x="8" y="8" width="240" height
 // starts and how big a pixel is (at 16 the tile fills the picture, 240 units; at 20 and 24 it has its margin, 256).
 const pixelDots = (spots, from, unit) => spots.map(([x, y]) => `<circle cx="${from + (x + 0.5) * unit}" cy="${from + (y + 0.5) * unit}" r="${0.56 * unit}" fill="#FFFFFF"/>`).join('');
 // At 16 pixels the wing is barely six wide, so there the purple side is drawn wider.
-const TINY = { dots: {}, body: THICK, grow: 1.06, shift: [4.5, 1.5], far: [-1, 1], over: pixelDots([[2, 4], [4, 3], [6, 4]], 8, 15) };
-const SMALL = { dots: BIG_DOTS, body: THICK, grow: 1.09, shift: [-1, -1] };
+const TINY = { dots: {}, body: THICK, grow: 1.13, shift: [1.1, 4], far: [-1, 1], over: pixelDots([[2, 4], [4, 3], [6, 4]], 8, 15) };
+const SMALL = { dots: BIG_DOTS, body: THICK, grow: 1.14, shift: [-3.8, -0.5] };
 const SMALL_20 = { ...SMALL, dots: {}, over: pixelDots([[3, 5], [5, 4], [7, 5]], 0, 12.8) };
 const SMALL_24 = { ...SMALL, dots: {}, over: pixelDots([[4, 6], [6, 5], [8, 6]], 0, 256 / 24) };
 const full = rounded(), tiny = rounded(TINY).replace('viewBox="0 0 256 256"', 'viewBox="8 8 240 240"');
@@ -82,7 +81,7 @@ const framed = svg(`<rect width="256" height="256" rx="24" fill="#C4CACE"/><rect
 
 // ---- Android vectors ----
 const argb = (hex, alpha = 1) => `#${Math.round(alpha * 255).toString(16).padStart(2, '0').toUpperCase()}${hex.slice(1)}`;
-function vector(size, note, scale, { mono = false, dots = DOTS, body = THIN, torso = BODY, head = HEAD } = {}) {
+function vector(size, note, scale, { mono = false, dots = DOTS, body = THIN, place = PLACE } = {}) {
   const at = (v) => +(size / 2 + (v - 128) * scale).toFixed(3);
   const shaded = (path, w) => `<path android:pathData="${path}">
                 <aapt:attr name="android:fillColor">
@@ -101,15 +100,15 @@ function vector(size, note, scale, { mono = false, dots = DOTS, body = THIN, tor
   return `<vector xmlns:android="http://schemas.android.com/apk/res/android"${mono ? '' : ' xmlns:aapt="http://schemas.android.com/aapt"'}
     android:width="${size}dp" android:height="${size}dp" android:viewportWidth="${size}" android:viewportHeight="${size}">
     <!-- ${note} Made by tools/app-icon/make.mjs; change it there. -->
-    <group android:translateX="${at(PLACE.x)}" android:translateY="${at(PLACE.y)}" android:rotation="${PLACE.turn}" android:scaleX="${s}" android:scaleY="${s}">
+    <group android:translateX="${at(place.x)}" android:translateY="${at(place.y)}" android:rotation="${PLACE.turn}" android:scaleX="${s}" android:scaleY="${s}">
         <group android:scaleX="${PLACE.far[0]}" android:scaleY="${PLACE.far[1]}">
             ${side(true)}
         </group>
         <group>
             ${side(false)}
         </group>
-        ${mono ? `<path android:fillColor="#FFFFFFFF" android:pathData="${body.join(' ')}" />` : `${shaded(body[0], torso)}
-        ${shaded(body[1], head)}`}
+        ${mono ? `<path android:fillColor="#FFFFFFFF" android:pathData="${body.join(' ')}" />` : `${shaded(body[0], BODY)}
+        ${shaded(body[1], HEAD)}`}
     </group>
 </vector>
 `;
@@ -125,12 +124,11 @@ const backdrop = (note, w) => `<shape xmlns:android="http://schemas.android.com/
 const put = (path, data) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, data); console.log(path); };
 const here = (path) => join(root, path);
 const drawables = 'hearth-android/app/src/main/res/drawable';
-put(here(`${drawables}/ic_launcher_foreground.xml`), vector(108, 'The Hearth butterfly on the launcher (che\'s pick, Dec 25).', 0.3));
-put(here(`${drawables}/ic_launcher_foreground_night.xml`), vector(108, 'The same butterfly for dark mode: its body is light.', 0.3, { torso: { ...BODY, ...NIGHT.body }, head: { ...HEAD, ...NIGHT.head } }));
+put(here(`${drawables}/ic_launcher_foreground.xml`), vector(108, 'The Hearth butterfly on the launcher (che\'s pick, Dec 25).', 0.3, { place: LAUNCHER }));
 put(here(`${drawables}/ic_launcher_background.xml`), backdrop('The sky behind the butterfly.', SKY));
-put(here(`${drawables}/ic_launcher_background_night.xml`), backdrop('The sky behind the butterfly in dark mode.', NIGHT.sky));
-put(here(`${drawables}/ic_launcher_monochrome.xml`), vector(108, 'The themed (single colour) launcher icon.', 0.3, { mono: true }));
-put(here(`${drawables}/ic_stat_hearth.xml`), vector(24, 'The Hearth butterfly for the status bar.', 0.118, { mono: true, dots: BIG_DOTS, body: THICK }));
+put(here(`${drawables}/ic_launcher_monochrome.xml`), vector(108, 'The themed (single colour) launcher icon.', 0.3, { mono: true, place: LAUNCHER }));
+put(here(`${drawables}/hearth_mark.xml`), vector(108, 'The Hearth butterfly for the square tile on the sign-in screen.', 0.42));
+put(here(`${drawables}/ic_stat_hearth.xml`), vector(24, 'The Hearth butterfly for the status bar.', 0.126, { mono: true, place: { x: 112, y: 133.5 }, dots: BIG_DOTS, body: THICK }));
 put(here('desktop/hearth-app/ui/icons/hearth.svg'), full);
 put(here('site/assets/hearth.svg'), full);
 put(here('site/assets/favicon.svg'), tiny);
@@ -150,8 +148,7 @@ const require = createRequire(web ? join(web, 'package.json') : import.meta.url)
 const { chromium } = (() => { try { return require('playwright'); } catch { return require('@playwright/test'); } })();
 const browser = await chromium.launch({ executablePath: process.env.HEARTH_CHROMIUM });
 const page = await browser.newPage();
-async function png(picture, size, dark = false) {
-  await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+async function png(picture, size) {
   await page.setViewportSize({ width: size, height: size });
   await page.setContent(`<style>body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${picture}`);
   return page.screenshot({ omitBackground: true });
@@ -198,14 +195,10 @@ for (const app of ['hearth-app/ui/icons', 'hearth-launch/ui', 'hearth-setup/ui']
   put(here(`desktop/${app}/hearth.ico`), windows);
   put(here(`desktop/${app}/hearth-256.png`), big);
 }
-// the app's own windows and tray go with the theme
 const mine = 'desktop/hearth-app/ui/icons';
 put(here(`${mine}/hearth.png`), await png(full, 64));
-put(here(`${mine}/hearth-dark.png`), await png(full, 64, true));
-put(here(`${mine}/hearth-256-dark.png`), await png(full, 256, true));
 put(here(`${mine}/hearth-tile.png`), await png(square, 256));
-put(here(`${mine}/hearth-tile-dark.png`), await png(square, 256, true));
 // the installer and splash: the butterfly before and after its colours come in (hearth.slint adds the dots)
 put(here('desktop/hearth-setup/ui/butterfly.png'), await png(svg(art({ dots: {} })), 256));
-put(here('desktop/hearth-setup/ui/butterfly-empty.png'), await png(svg(art({ dots: {}, flat: '#FFFFFF' })), 256));
+put(here('desktop/hearth-setup/ui/butterfly-empty.png'), await png(svg(art({ dots: {}, flat: '#4C7C98' })), 256));
 await browser.close();

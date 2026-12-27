@@ -140,7 +140,7 @@ fun LoginScreen() {
                     Modifier.size(104.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
                         .border(4.dp, Color(0xFF3FB53F), androidx.compose.foundation.shape.RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
-                ) { org.hearth.messenger.ui.hearth.entry.AppMark(dark = dark) }
+                ) { org.hearth.messenger.ui.hearth.entry.AppMark() }
                 else {
                 // The butterfly, on its own in the accent colour.
                 Icon(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.ic_stat_hearth), null, tint = if (hybrid) Color.White else MaterialTheme.colorScheme.primary, modifier = Modifier.size(96.dp))

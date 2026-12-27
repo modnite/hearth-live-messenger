@@ -1,7 +1,6 @@
 // The tray icon: Open, status, Options, Sign out, Exit. A click opens the contact list.
 export component HearthTray inherits SystemTrayIcon {
-    in property <bool> dark;
-    icon: root.dark ? @image-url("icons/hearth-256-dark.png") : @image-url("icons/hearth-256.png");
+    icon: @image-url("icons/hearth-256.png");
     tooltip: "Hearth Live Messenger";
     title: "Hearth Live Messenger";
     callback act(string);

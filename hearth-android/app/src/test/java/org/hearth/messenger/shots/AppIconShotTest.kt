@@ -28,8 +28,8 @@ class AppIconShotTest {
         Row(Modifier.fillMaxSize()) {
             for (dark in listOf(false, true)) {
                 val wall = if (dark) Color(0xFF1B1F24) else Color(0xFFEFF3F6)
-                val fg = painterResource(if (dark) R.drawable.ic_launcher_foreground_night else R.drawable.ic_launcher_foreground)
-                val sky = if (dark) Palette.Dark else Palette.Light
+                val fg = painterResource(R.drawable.ic_launcher_foreground)
+                val sky = Palette.Dark
                 Row(Modifier.weight(1f).fillMaxHeight().background(wall), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     for (shape in listOf(CircleShape, RoundedCornerShape(22.dp))) {
                         Box(Modifier.size(72.dp).clip(shape).background(Brush.verticalGradient(listOf(sky.Sky2, sky.Sky3)))) {

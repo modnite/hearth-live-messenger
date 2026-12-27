@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -182,13 +181,12 @@ fun SignInView(
     }
 }
 
-/** The Hearth app mark: the launcher's butterfly on Hearth's sky. It goes with the theme picked in the app, which can differ from the phone's. */
+/** The Hearth app mark: the butterfly on Hearth's night sky, the same in every theme. */
 @Composable
-fun AppMark(modifier: Modifier = Modifier, dark: Boolean = org.hearth.messenger.ui.hearth.HearthLook.dark) {
-    val sky = if (dark) org.hearth.messenger.ui.hearth.Palette.Dark else org.hearth.messenger.ui.hearth.Palette.Light
-    val butterfly = if (dark) org.hearth.messenger.R.drawable.ic_launcher_foreground_night else org.hearth.messenger.R.drawable.ic_launcher_foreground
+fun AppMark(modifier: Modifier = Modifier) {
+    val sky = org.hearth.messenger.ui.hearth.Palette.Dark
     Box(modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sky.Sky2, sky.Sky3))), contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(butterfly), null, Modifier.fillMaxSize().scale(1.4f))
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.hearth_mark), null, Modifier.fillMaxSize())
     }
 }
 

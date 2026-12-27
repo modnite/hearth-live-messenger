@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## Unreleased
+- The icon is the dark one everywhere, in light mode too, and the butterfly sits in the middle of it.
+
 ## 1.26.0 (26 Dec)
 - Calls have their own encryption key, in chats without encryption too. It starts once the server and everyone's app are up to date.
 - Encrypted video calls and screen sharing are lighter too on phones whose chip can't make VP8. If the others can't show the new video, the phone goes back to the old one by itself.
