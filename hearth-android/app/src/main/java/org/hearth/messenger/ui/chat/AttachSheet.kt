@@ -72,7 +72,7 @@ internal fun AttachSheet(
             for (row in tiles.chunked(4)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 for ((icon, label, action) in row) Column(Modifier.width(76.dp).clickable(onClick = action), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFE6F2F9)), contentAlignment = Alignment.Center) {
-                        Icon(icon, label, tint = Color(0xFF2F93C4))
+                        Icon(icon, label, tint = Color(0xFF2F86B5))
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(label, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 2)
@@ -83,7 +83,7 @@ internal fun AttachSheet(
                     .border(1.dp, Color(0xFFD8E8F0), RoundedCornerShape(8.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Preview before sending", color = Color(0xFF355A88), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text("Preview before sending", color = Color(0xFF2C5F80), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (hd) Button(onClick = {}, contentPadding = ButtonDefaults.ContentPadding) { Text("HD", fontSize = 13.sp) } else OutlinedButton(onClick = { prefs.setSendHd(true) }) { Text("HD", fontSize = 13.sp) }
                     if (!hd) Button(onClick = {}) { Text("Standard", fontSize = 13.sp) } else OutlinedButton(onClick = { prefs.setSendHd(false) }) { Text("Standard", fontSize = 13.sp) }

@@ -14,7 +14,7 @@ component Chip inherits Rectangle {
     height: 28px;
     border-radius: 14px;
     background: root.on ? white : touch.has-hover ? #FFFFFF26 : transparent;
-    label := Text { text: root.text; color: root.on ? #0A4A6B : white; font-size: T.body; font-weight: 600; }
+    label := Text { text: root.text; color: root.on ? #0C4766 : white; font-size: T.body; font-weight: 600; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -90,7 +90,7 @@ component Pens inherits Rectangle {
         width: 38px;
         height: 34px;
         border-radius: 17px;
-        background: i == root.on ? #2F93C4 : touch.has-hover ? #FFFFFF26 : transparent;
+        background: i == root.on ? #2F86B5 : touch.has-hover ? #FFFFFF26 : transparent;
         Glyph { data: g; size: 18px; colour: white; }
         touch := TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
     }
@@ -325,7 +325,7 @@ export component SendWindow inherits Window {
                     font-weight: 600;
                     color: root.typed-colour;
                     text-cursor-width: 2px;
-                    selection-background-color: #2F93C4A0;
+                    selection-background-color: #2F86B5A0;
                     horizontal-alignment: center;
                     single-line: false;
                     wrap: word-wrap;
@@ -374,9 +374,9 @@ export component SendWindow inherits Window {
             width: 42px;
             height: 42px;
             border-radius: 21px;
-            background: @linear-gradient(180deg, #5CB8E2 0%, #2F93C4 100%);
+            background: @linear-gradient(180deg, #5CB8E2 0%, #2F86B5 100%);
             border-width: 1px;
-            border-color: #8FD0EE;
+            border-color: #55B3DF;
             Glyph { data: G.tick; size: 22px; colour: white; }
             TouchArea { mouse-cursor: pointer; clicked => { root.end-tool(true); } }
         }
@@ -454,7 +454,7 @@ export component SendWindow inherits Window {
                     Rectangle { x: 0; width: bar.a; background: #000000A6; }
                     Rectangle { x: bar.e; width: parent.width - bar.e; background: #000000A6; }
                 }
-                Rectangle { x: bar.a; width: max(24px, bar.e - bar.a); border-radius: 6px; border-width: 3px; border-color: #2F93C4; }
+                Rectangle { x: bar.a; width: max(24px, bar.e - bar.a); border-radius: 6px; border-width: 3px; border-color: #2F86B5; }
                 for right in [false, true]: Rectangle {
                     x: right ? max(bar.a + 12px, bar.e - 12px) : bar.a;
                     width: 12px;
@@ -462,7 +462,7 @@ export component SendWindow inherits Window {
                     border-bottom-left-radius: right ? 0px : 6px;
                     border-top-right-radius: right ? 6px : 0px;
                     border-bottom-right-radius: right ? 6px : 0px;
-                    background: #2F93C4;
+                    background: #2F86B5;
                     Rectangle { width: 2px; height: 18px; border-radius: 1px; background: white; }
                 }
                 if root.position > root.from + 0.001 && root.position < root.until: Rectangle {
@@ -570,7 +570,7 @@ export component SendWindow inherits Window {
                     enabled: root.tool == "";
                     color: white;
                     font-size: 14px;
-                    selection-background-color: #2F93C4A0;
+                    selection-background-color: #2F86B5A0;
                     single-line: false;
                     wrap: word-wrap;
                     vertical-alignment: center;
@@ -594,7 +594,7 @@ export component SendWindow inherits Window {
                 background: root.hd ? white : transparent;
                 border-width: 1px;
                 border-color: root.hd ? white : #FFFFFF80;
-                Text { text: "HD"; color: root.hd ? #0A4A6B : white; font-size: 12.5px; font-weight: 600; }
+                Text { text: "HD"; color: root.hd ? #0C4766 : white; font-size: 12.5px; font-weight: 600; }
                 TouchArea { mouse-cursor: pointer; clicked => { root.hd = !root.hd; } }
             }
         }
@@ -606,8 +606,8 @@ export component SendWindow inherits Window {
             border-radius: 23px;
             background: @linear-gradient(180deg, #D8F0FB 0%, #6FC3E8 100%);
             border-width: 1px;
-            border-color: #8FD0EE;
-            Glyph { x: 13px; data: G.send; size: 22px; colour: #0A4A6B; }
+            border-color: #55B3DF;
+            Glyph { x: 13px; data: G.send; size: 22px; colour: #0C4766; }
             TouchArea { mouse-cursor: pointer; clicked => { root.send(); } }
         }
 

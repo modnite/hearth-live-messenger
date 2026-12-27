@@ -196,8 +196,8 @@ class Prefs(context: Context) {
     val lessNoise: StateFlow<Boolean> = _lessNoise.asStateFlow()
     fun setLessNoise(on: Boolean) { p.edit().putBoolean("lessNoise", on).apply(); _lessNoise.value = on }
 
-    /** The accent colour (an ARGB number), or null for Hearth Live Messenger's own orange. */
-    private val _accent = setting { if (p.contains("accent")) p.getInt("accent", 0) else null }
+    /** The accent colour (an ARGB number), or null for Hearth's own blue. */
+    private val _accent = setting { if (p.contains("accent")) org.hearth.messenger.ui.settings.accentNow(p.getInt("accent", 0)) else null }
     val accent: StateFlow<Int?> = _accent.asStateFlow()
     fun setAccent(argb: Int?) {
         if (argb == null) p.edit().remove("accent").apply() else p.edit().putInt("accent", argb).apply()

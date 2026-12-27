@@ -182,7 +182,7 @@ fun CallScreen(nav: NavHostController, roomId: String, video: Boolean, answer: B
     BackHandler(enabled = state.phase == Phase.Lobby) { controller.hangup(); nav.leaveCall() }
 
     val hybridCall = org.hearth.messenger.ui.theme.LocalAppSkin.current.skin == org.hearth.messenger.ui.theme.Skin.Hybrid
-    Box(Modifier.fillMaxSize().then(if (hybridCall) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF1F6F98), Color(0xFF10202B)))) else Modifier.background(AppTheme.colors.callBackground))) {
+    Box(Modifier.fillMaxSize().then(if (hybridCall) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF27719A), Color(0xFF12293A)))) else Modifier.background(AppTheme.colors.callBackground))) {
         when (state.phase) {
             Phase.Lobby, Phase.Failed -> Lobby(controller, state, answer) { nav.leaveCall() }
             Phase.Connecting, Phase.Connected -> InCall(controller, state, pip) { nav.leaveCall() }

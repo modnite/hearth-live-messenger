@@ -116,7 +116,7 @@ component Tile inherits Rectangle {
         border-radius: 16px;
         visible: press.has-hover || mta.has-hover || t.muted-for-me || root.show-mute;
         background: t.muted-for-me ? #e8f1f7 : mta.has-hover ? #2a3a48 : #0b1620cc;
-        Glyph { data: t.muted-for-me ? G.volume-off : G.volume; size: 18px; colour: t.muted-for-me ? #10202b : white; }
+        Glyph { data: t.muted-for-me ? G.volume-off : G.volume; size: 18px; colour: t.muted-for-me ? #0e1f2c : white; }
         mta := TouchArea { mouse-cursor: pointer; clicked => { root.mute-for-me(); } }
     }
 }
@@ -169,7 +169,7 @@ component ChoiceList inherits VerticalLayout {
 
 component Split inherits Rectangle {
     height: 11px;
-    Rectangle { x: 8px; width: parent.width - 16px; height: 1px; background: #2a4354; }
+    Rectangle { x: 8px; width: parent.width - 16px; height: 1px; background: #264659; }
 }
 
 export component CallWindow inherits Window {
@@ -593,7 +593,7 @@ export component CallWindow inherits Window {
                         height: 30px;
                         border-radius: 15px;
                         border-width: i == root.colour-index ? 2px : 0;
-                        border-color: #4aaee0;
+                        border-color: #55b3df;
                         Rectangle { width: 22px; height: 22px; border-radius: 11px; background: c; }
                         TouchArea { mouse-cursor: pointer; clicked => { root.colour-index = i; root.pick-background(2, i); } }
                     }

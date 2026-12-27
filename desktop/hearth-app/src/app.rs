@@ -2163,8 +2163,8 @@ pub fn list_time(ms: i64) -> String {
 /// The accent swatch's tint for the palette, as Hearth Live Messenger for Android's HearthLook.paletteFor: (hue turn from Hearth blue in degrees,
 /// saturation scale). Hearth blue itself is no tint.
 pub fn accent_tint(index: i32, custom: &str) -> (f32, f32) {
-    // the same colours as the swatches in Options (SwatchColour in options.slint); 9 is "your colour"
-    const RGB: [u32; 9] = [0x2f93c4, 0x3b6fe0, 0x15998a, 0x2e9e4a, 0xe0a00e, 0xd93636, 0xd83a78, 0x7a47e0, 0x5e707d];
+    // the same colours as the swatches in Options (SwatchColour in options.slint); 9 is "your colour", and orange came after it
+    const RGB: [u32; 11] = [0x2f86b5, 0x2f66e8, 0x0fa08f, 0x22b03c, 0xffbe00, 0xe0352f, 0xe0407f, 0x7a35e8, 0x566b7e, 0, 0xf4600c];
     if index == CUSTOM_ACCENT {
         return match parse_hex(custom) {
             Some(rgb) => tint_of(rgb),
@@ -2240,7 +2240,7 @@ fn tint_of(rgb: u32) -> (f32, f32) {
     const HEARTH_HUE: f32 = 199.0;
     let (h, s, _) = hsl_of(rgb);
     let calm = if (50.0..=170.0).contains(&h) { 0.7 } else { 1.0 };
-    (h - HEARTH_HUE, (s / 0.55).clamp(0.2, 1.0) * calm)
+    (h - HEARTH_HUE, (s / 0.55).clamp(0.2, 1.2) * calm)
 }
 
 #[cfg(test)]
@@ -2254,7 +2254,7 @@ mod accent_tests {
         // "your colour": the sliders and the code agree both ways
         let c = super::picker_colour(20, 80);
         assert_eq!(super::picker_sliders(c), (20, 80));
-        assert_eq!(super::accent_tint(9, "#d93636"), super::accent_tint(5, ""));
+        assert_eq!(super::accent_tint(9, "#e0352f"), super::accent_tint(5, ""));
         assert!(sat < 0.5, "{sat}");
     }
 }

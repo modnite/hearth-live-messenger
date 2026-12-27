@@ -56,7 +56,7 @@ fun IncomingCallScreen(onAnswer: (String) -> Unit) {
     val user = users[call.fromUserId]
     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val hybridCall = org.hearth.messenger.ui.theme.LocalAppSkin.current.skin == org.hearth.messenger.ui.theme.Skin.Hybrid
-    Box(Modifier.fillMaxSize().then(if (hybridCall) Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color(0xFF1F6F98), androidx.compose.ui.graphics.Color(0xFF10202B)))) else Modifier.background(AppTheme.colors.callBackground)).clickable(enabled = false) {}) {
+    Box(Modifier.fillMaxSize().then(if (hybridCall) Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color(0xFF27719A), androidx.compose.ui.graphics.Color(0xFF12293A)))) else Modifier.background(AppTheme.colors.callBackground)).clickable(enabled = false) {}) {
         if (landscape) Row(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(32.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly,

@@ -20,7 +20,10 @@ pub struct Options {
 const PAGES: [&str; 9] = ["Profile", "Username and password", "Privacy", "Chats and calls", "Sticker packs", "Notifications and sounds", "Files and backup", "Appearance", "About"];
 pub const APPEARANCE: i32 = 7;
 pub const ABOUT: i32 = 8;
-const SWATCHES: [&str; 10] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite", "custom"];
+const SWATCHES: [&str; 11] = ["blue", "royal", "teal", "green", "amber", "orange", "red", "pink", "violet", "graphite", "custom"];
+
+/// The accent number each swatch is saved under. Orange came last, after "your colour", so everyone keeps the colour they had.
+const SWATCH_ACCENT: [i32; 11] = [0, 1, 2, 3, 4, 10, 5, 6, 7, 8, 9];
 
 fn item(kind: &str, key: &str, label: &str) -> SettingItem {
     SettingItem { kind: kind.into(), key: key.into(), label: label.into(), selected: -1, progress: -1.0, ..Default::default() }
@@ -226,7 +229,7 @@ impl Options {
                 choice("theme", "Theme", &["Same as the computer", "Light", "Dark", "Black"], if p.theme == crate::prefs::SYSTEM_THEME { 0 } else { p.theme + 1 }),
                 SettingItem {
                     options: ModelRc::new(VecModel::from(SWATCHES.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())),
-                    selected: p.accent,
+                    selected: SWATCH_ACCENT.iter().position(|a| *a == p.accent).unwrap_or(0) as i32,
                     ..item("swatches", "accent", "Accent colour")
                 },
                 switch("says", "\u{201c}Name says:\u{201d} lines", p.says),
@@ -357,12 +360,12 @@ impl Options {
             match key {
                 "theme" => p.theme = if i == 0 { crate::prefs::SYSTEM_THEME } else { i - 1 },
                 "density" => p.compact = i == 1,
-                "accent" if i == crate::app::CUSTOM_ACCENT => {
+                "accent" if SWATCH_ACCENT.get(i as usize) == Some(&crate::app::CUSTOM_ACCENT) => {
                     drop(p);
                     self.open_picker(app);
                     return;
                 }
-                "accent" => p.accent = i,
+                "accent" => p.accent = SWATCH_ACCENT.get(i as usize).copied().unwrap_or(0),
                 "wallpaper-dim" => p.wallpaper_dim = i.clamp(0, 70),
                 "wallpaper" => {
                     if i == 2 && !crate::wallpaper::photo_path().exists() {

@@ -3,6 +3,7 @@ package org.hearth.messenger.ui.hearth.settings
 import org.hearth.messenger.data.canSwitchVoiceNotes
 import org.hearth.messenger.data.voiceNotesOff
 import org.hearth.messenger.ui.back
+import org.hearth.messenger.ui.settings.Accents
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -176,19 +177,6 @@ private fun NotificationsBinder(nav: NavHostController) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------- appearance
-
-/** The accent colours on offer, the same as before; null follows Hearth's own blue. */
-private val Accents = listOf(
-    "Hearth default" to null,
-    "Blue" to 0xFF2F6FED.toInt(),
-    "Teal" to 0xFF0F9D8A.toInt(),
-    "Green" to 0xFF2E9E4F.toInt(),
-    "Yellow" to 0xFFE0A100.toInt(),
-    "Red" to 0xFFD93025.toInt(),
-    "Pink" to 0xFFD6336C.toInt(),
-    "Purple" to 0xFF7048E8.toInt(),
-    "Graphite" to 0xFF607D8B.toInt(),
-)
 
 private fun parseHex(text: String): Int? {
     val t = text.trim().removePrefix("#")

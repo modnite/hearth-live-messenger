@@ -65,7 +65,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 
 /* The pieces every Hearth screen is built from. Names follow the board CSS classes (.sky, .bar, .sec, .r, .tile, .nav ...). */
 
-/** .sky: #349CCD at the top, #8FD0EE at 90 dp, #E8F5FB at 170 dp, white from 260 dp, whatever the box's height. */
+/** .sky: #3B9ECD at the top, #55B3DF at 90 dp, #D3EDF8 at 170 dp, white from 260 dp, whatever the box's height. */
 fun Modifier.sky(): Modifier = drawBehind {
     // The sky band (che, Dec 19): a light sky that ends on a crisp line where the list starts, no fade to white.
     drawRect(Brush.verticalGradient(listOf(H.Sky2, H.Sky3)))

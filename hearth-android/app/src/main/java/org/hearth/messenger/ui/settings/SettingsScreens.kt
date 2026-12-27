@@ -589,11 +589,11 @@ private fun SkinCards() {
     val skin by app.prefs.skin.collectAsState()
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((s, wash) in listOf(
-            org.hearth.messenger.ui.theme.Skin.Hybrid to listOf(Color(0xFF49A9D6), Color(0xFFEAF5FB)),
+            org.hearth.messenger.ui.theme.Skin.Hybrid to listOf(Color(0xFF45A5D5), Color(0xFFE6F5FC)),
             org.hearth.messenger.ui.theme.Skin.Classic to listOf(Color.White, Color(0xFFFFDBCB)),
         )) Column(
             Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface)
-                .border(if (skin == s) 2.dp else 1.dp, if (skin == s) Color(0xFF2F93C4) else Color(0xFFD8E8F0), RoundedCornerShape(8.dp))
+                .border(if (skin == s) 2.dp else 1.dp, if (skin == s) Color(0xFF2F86B5) else Color(0xFFD8E8F0), RoundedCornerShape(8.dp))
                 .clickable { app.prefs.setSkin(s) }.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

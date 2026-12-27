@@ -59,10 +59,10 @@ internal fun HybridChatHeader(
     val typers = typing[roomId].orEmpty().filter { it != meId }
     val live = calls[roomId]
     val darkHead = MaterialTheme.colorScheme.background.luminance() < 0.3f
-    val ink = if (darkHead) Color.White else Color(0xFF1B3C5A)
-    val link = if (darkHead) Color.White else Color(0xFF355A88)
+    val ink = if (darkHead) Color.White else Color(0xFF17364B)
+    val link = if (darkHead) Color.White else Color(0xFF2C5F80)
     var headMenu by remember { mutableStateOf(false) }
-    val sky = if (darkHead) listOf(Color(0xFF1B5F80), Color(0xFF14465F)) else listOf(Color(0xFF349CCD), Color(0xFFA0D8F2))
+    val sky = if (darkHead) listOf(Color(0xFF1B5F80), Color(0xFF14465F)) else listOf(Color(0xFF3B9ECD), Color(0xFFA0D8F2))
     if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 500) {
         // On its side: one slim bar with the name, who is in it and the actions, as drawn for the landscape layouts.
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(sky)).statusBarsPadding()) {

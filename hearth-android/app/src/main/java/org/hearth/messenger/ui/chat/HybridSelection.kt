@@ -34,13 +34,13 @@ internal fun HybridSelectionBar(
     val single = messages.singleOrNull()
     val live = messages.all { it.deletedAt == null }
     val anyMine = messages.any { it.userId == meId }
-    val link = Color(0xFF355A88)
+    val link = Color(0xFF2C5F80)
     Row(
         Modifier.fillMaxWidth().background(Color(0xFFDCEDF7)).statusBarsPadding().padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("✕", color = link, fontSize = 18.sp, modifier = Modifier.clickable(onClick = onClose))
-        Text("${messages.size} selected", color = Color(0xFF1B3C5A), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text("${messages.size} selected", color = Color(0xFF17364B), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (single != null && live) Text("Reply", color = link, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onReply))
         if (live) Text("Forward", color = link, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onForward))
         if (live && anyMine) Text("Delete", color = Color(0xFFC0392B), fontSize = 13.sp, modifier = Modifier.clickable(onClick = onDelete))
@@ -55,7 +55,7 @@ internal fun HybridActionMenu(
 ) {
     Popup(alignment = Alignment.TopCenter, offset = androidx.compose.ui.unit.IntOffset(0, 300), properties = PopupProperties(focusable = false)) {
         Column(Modifier.padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, Color(0xFFCFE3EF), RoundedCornerShape(8.dp))) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, Color(0xFFC8E1EE), RoundedCornerShape(8.dp))) {
                 val items = buildList<Triple<String, Boolean, () -> Unit>> {
                     add(Triple("Reply", false, onReply)); add(Triple("Forward", false, onForward)); add(Triple("Pin to chat", false, onPin))
                     if (mine && message.body.isNotBlank()) add(Triple("Edit (your messages)", false, onEdit))

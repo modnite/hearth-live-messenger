@@ -535,7 +535,7 @@ private fun HybridRail(tab: Int, onTab: (Int) -> Unit, unread: Int, waiting: Int
     val app = LocalContext.current.hearth
     val me by app.repo.me.collectAsState()
     val dark = org.hearth.messenger.ui.components.isDarkScheme()
-    val wash = if (dark) listOf(Color(0xFF1B2A34), Color(0xFF14202A)) else listOf(Color.White, Color(0xFFDBEEF7))
+    val wash = if (dark) listOf(Color(0xFF1B2A34), Color(0xFF14202A)) else listOf(Color.White, Color(0xFFD3EDF8))
     Column(
         Modifier.fillMaxHeight().width(if (wide) 64.dp else 54.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(wash)).statusBarsPadding().padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -549,7 +549,7 @@ private fun HybridRail(tab: Int, onTab: (Int) -> Unit, unread: Int, waiting: Int
             ) {
                 Text(
                     tabLabel(t.label) + if (count > 0) " $count" else "", fontSize = 10.5.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    color = if (tab == i) Color(0xFF0A4A6B) else if (dark) Color(0xFFB9DDF0) else Color(0xFF355A88), maxLines = 1, softWrap = false,
+                    color = if (tab == i) Color(0xFF0C4766) else if (dark) Color(0xFFB9DDF0) else Color(0xFF2C5F80), maxLines = 1, softWrap = false,
                 )
             }
         }

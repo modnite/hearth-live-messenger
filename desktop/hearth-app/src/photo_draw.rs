@@ -281,7 +281,7 @@ pub fn draw_pick(on: &mut Pixmap, a: Area, unit: f32) {
         let stroke = Stroke { width: 1.5 * unit, dash: StrokeDash::new(vec![5.0 * unit, 4.0 * unit], 0.0), ..Default::default() };
         on.stroke_path(&p, &solid(0xFFFFFF, 255), &stroke, Transform::identity(), None);
     }
-    for (r, c) in [(8.0, 0xFFFFFF), (6.0, 0x2F93C4)] {
+    for (r, c) in [(8.0, 0xFFFFFF), (6.0, 0x2F86B5)] {
         if let Some(p) = PathBuilder::from_circle(a.r, a.b, r * unit) {
             on.fill_path(&p, &solid(c, 255), FillRule::Winding, Transform::identity(), None);
         }
