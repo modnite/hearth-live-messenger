@@ -26,6 +26,10 @@ import org.hearth.messenger.ui.hearth.entry.RestoreView
 import org.hearth.messenger.ui.hearth.entry.SignInState
 import org.hearth.messenger.ui.hearth.entry.SignInView
 import org.hearth.messenger.ui.hearth.home.Picture
+import org.hearth.messenger.ui.hearth.HearthLook
+import org.hearth.messenger.ui.hearth.Palette
+import androidx.compose.runtime.snapshots.Snapshot
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -44,6 +48,13 @@ class EntryAndCallsShotTest {
 
     @Test fun c1SignIn() = shot("c1-signin", 390, 844) {
         HearthTheme { SignInView(signIn, {}, {}, {}, {}, {}, {}, {}, {}) }
+    }
+
+    @After fun reset() = Snapshot.withMutableSnapshot { HearthLook.palette = Palette.Light; HearthLook.dark = false }
+
+    @Test fun c1cSignInDark() {
+        Snapshot.withMutableSnapshot { HearthLook.palette = Palette.Dark; HearthLook.dark = true }
+        shot("c1c-signin-dark", 390, 844) { HearthTheme { SignInView(signIn, {}, {}, {}, {}, {}, {}, {}, {}) } }
     }
 
     @Test fun c1bSignInPlain() = shot("c1b-signin-plain", 390, 844) {

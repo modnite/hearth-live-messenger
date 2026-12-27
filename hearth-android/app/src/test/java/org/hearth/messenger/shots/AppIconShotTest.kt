@@ -17,7 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.graphics.Brush
-import org.hearth.messenger.ui.hearth.Palette
 
 /** The launcher icon as a phone masks it (circle and rounded square), on a light and a dark wallpaper. */
 @RunWith(RobolectricTestRunner::class)
@@ -29,10 +28,9 @@ class AppIconShotTest {
             for (dark in listOf(false, true)) {
                 val wall = if (dark) Color(0xFF1B1F24) else Color(0xFFEFF3F6)
                 val fg = painterResource(R.drawable.ic_launcher_foreground)
-                val sky = Palette.Dark
                 Row(Modifier.weight(1f).fillMaxHeight().background(wall), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     for (shape in listOf(CircleShape, RoundedCornerShape(22.dp))) {
-                        Box(Modifier.size(72.dp).clip(shape).background(Brush.verticalGradient(listOf(sky.Sky2, sky.Sky3)))) {
+                        Box(Modifier.size(72.dp).clip(shape).background(Brush.verticalGradient(listOf(Color(0xFF2F86B5), Color(0xFF12293A))))) {
                             Image(fg, null, Modifier.requiredSize(108.dp))
                         }
                     }

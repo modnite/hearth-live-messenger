@@ -186,16 +186,17 @@ fun SignInView(
 @Composable
 fun AppMark(modifier: Modifier = Modifier) {
     val dark = org.hearth.messenger.ui.hearth.HearthLook.dark
-    val sky = if (dark) listOf(Color(0xFF1E5677), Color(0xFF15303F)) else listOf(Color(0xFF55B3DF), Color(0xFFD3EDF8))
+    val sky = if (dark) listOf(Color(0xFF2F86B5), Color(0xFF12293A)) else listOf(Color(0xFF55B3DF), Color(0xFFD3EDF8))
     val butterfly = if (dark) org.hearth.messenger.R.drawable.hearth_mark else org.hearth.messenger.R.drawable.hearth_mark_day
     Box(modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(sky)), contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(butterfly), null, Modifier.fillMaxSize())
     }
 }
 
-/** The frame around the mark in the light theme; null in the dark one, which has the usual grey frame. */
-private fun appMarkFrame() = if (org.hearth.messenger.ui.hearth.HearthLook.dark) null
-    else androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.White, Color(0xFFCFE8F4)))
+/** The blue frame around the mark, in place of the grey one of a person's picture. */
+private fun appMarkFrame() = androidx.compose.ui.graphics.Brush.verticalGradient(
+    if (org.hearth.messenger.ui.hearth.HearthLook.dark) listOf(Color(0xFF7FB2CC), Color(0xFF3A6880)) else listOf(Color.White, Color(0xFFCFE8F4)),
+)
 
 @Immutable
 data class FirstLookState(
