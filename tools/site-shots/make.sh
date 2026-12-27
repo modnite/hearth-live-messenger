@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the website's screenshots (site/shots/*.webp) from the real windows and screens, with made-up people.
+# Makes the website's screenshots (site/shots/*.webp, then assets/preview.webp and og.png) from the real windows and screens, with made-up people.
 # Needs: node + playwright, python3, cwebp, an X display (DISPLAY, Xvfb will do), a release build of hearth-app,
 # the Android SDK. The desktop photo editor (photo.webp) is drawn on by hand: hearth-app --demo-send=$PICS/canoe.jpg.
 set -euo pipefail
@@ -21,4 +21,6 @@ phone=$repo/hearth-android/app/build/shots
 for f in "$phone"/site-chat-*.png; do n=$(basename "$f" .png); web "$f" "phone-${n#site-chat-}"; done
 for n in list group call ring contacts stickers; do web "$phone/site-$n.png" "phone-$n"; done
 web "$phone/send-text.png" phone-photo
+node "$here/page.js" "$repo/site" "$work"
+cwebp -quiet -q 84 -sharp_yuv "$work/preview.png" -o "$repo/site/assets/preview.webp"; cp "$work/og.png" "$repo/site/assets/og.png"
 du -sh "$out"
