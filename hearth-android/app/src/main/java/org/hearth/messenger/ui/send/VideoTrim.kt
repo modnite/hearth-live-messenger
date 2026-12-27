@@ -205,7 +205,7 @@ internal fun TrimBar(item: Outgoing, player: ClipPlayer, modifier: Modifier) {
                 addRoundRect(RoundRect(Rect(a - edge, 0f, b + edge, size.height), round))
                 addRect(Rect(a, line, b, size.height - line))
             }
-            drawPath(frame, Color(0xFF2F93C4))
+            drawPath(frame, Color(0xFF2F86B5))
             for (x in listOf(a - edge / 2, b + edge / 2)) drawLine(Color.White, Offset(x, size.height * 0.32f), Offset(x, size.height * 0.68f), 2.dp.toPx(), StrokeCap.Round)
             if (player.playing) {
                 val x = edge + player.at.coerceIn(clip.from, clip.to).toFloat() / length * inner

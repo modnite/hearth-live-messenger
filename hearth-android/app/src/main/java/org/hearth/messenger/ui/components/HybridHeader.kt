@@ -44,8 +44,8 @@ import org.hearth.messenger.hearth
 import org.hearth.messenger.ui.theme.Skin
 import org.hearth.messenger.ui.theme.LocalAppSkin
 
-private val Sky = Color(0xFF349CCD)
-private val SkyMid = Color(0xFF8FD0EE)
+private val Sky = Color(0xFF3B9ECD)
+private val SkyMid = Color(0xFF55B3DF)
 
 @Composable
 fun isDarkScheme() = MaterialTheme.colorScheme.background.luminance() < 0.3f
@@ -118,7 +118,7 @@ fun SkyBar(content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(colors))) { content() }
 }
 
-private val Navy = Color(0xFF1B3C5A)
+private val Navy = Color(0xFF17364B)
 private val SkyLine = Color(0xFF8FB6CC)
 
 /**
@@ -135,7 +135,7 @@ fun HybridHead(query: String, onQuery: (String) -> Unit, placeholder: String, ac
         Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(topC)).statusBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = inkC, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (action != null) Text(action, color = if (darkC) Color.White else Color(0xFF355A88), fontSize = 12.sp, modifier = Modifier.clickable(enabled = onAction != null) { onAction?.invoke() })
+                if (action != null) Text(action, color = if (darkC) Color.White else Color(0xFF2C5F80), fontSize = 12.sp, modifier = Modifier.clickable(enabled = onAction != null) { onAction?.invoke() })
             }
             androidx.compose.foundation.text.BasicTextField(
                 value = query, onValueChange = onQuery, singleLine = true,
@@ -183,7 +183,7 @@ fun HybridHead(query: String, onQuery: (String) -> Unit, placeholder: String, ac
                     modifier = Modifier.clickable { editing = true },
                 )
             }
-            if (action != null) Text(action, color = if (dark) Color.White else Color(0xFF355A88), fontSize = 12.sp, modifier = Modifier.clickable(enabled = onAction != null) { onAction?.invoke() }.padding(8.dp))
+            if (action != null) Text(action, color = if (dark) Color.White else Color(0xFF2C5F80), fontSize = 12.sp, modifier = Modifier.clickable(enabled = onAction != null) { onAction?.invoke() }.padding(8.dp))
         }
         androidx.compose.foundation.text.BasicTextField(
             value = query, onValueChange = onQuery, singleLine = true,
@@ -229,7 +229,7 @@ fun SettingsHead(onEdit: () -> Unit) {
     val app = androidx.compose.ui.platform.LocalContext.current.hearth
     val me by app.repo.me.collectAsState()
     val dark = isDarkScheme()
-    val colors = if (dark) listOf(Color(0xFF1B5F80), Color(0xFF16506D)) else listOf(Color(0xFF349CCD), Color(0xFFA0D8F2))
+    val colors = if (dark) listOf(Color(0xFF1B5F80), Color(0xFF16506D)) else listOf(Color(0xFF3B9ECD), Color(0xFFA0D8F2))
     val ink = if (dark) Color.White else Color(0xFF0E2A3B)
     Row(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(colors)).statusBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp),
@@ -243,7 +243,7 @@ fun SettingsHead(onEdit: () -> Unit) {
                 Text("@" + u.username + " \u00B7 " + statusLabel(u.status) + " \u25BE", color = ink.copy(alpha = 0.85f), fontSize = 12.5.sp, maxLines = 1)
             }
             Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFF4FAFE)).border(1.dp, Color(0xFF8FB6CC), RoundedCornerShape(4.dp)).clickable(onClick = onEdit).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text("Edit profile", color = Color(0xFF1B3C5A), fontSize = 13.sp)
+                Text("Edit profile", color = Color(0xFF17364B), fontSize = 13.sp)
             }
         }
     }
@@ -253,9 +253,9 @@ fun SettingsHead(onEdit: () -> Unit) {
 @Composable
 fun HybridTabBar(labels: List<String>, selected: Int, counts: List<Int>, compact: Boolean, onSelect: (Int) -> Unit) {
     val dark = isDarkScheme()
-    val wash = if (dark) listOf(Color(0xFF1B2A34), Color(0xFF14202A)) else listOf(Color.White, Color(0xFFDBEEF7))
+    val wash = if (dark) listOf(Color(0xFF1B2A34), Color(0xFF14202A)) else listOf(Color.White, Color(0xFFD3EDF8))
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(wash))) {
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(if (dark) Color(0xFF2B4252) else Color(0xFFCFE3EF)))
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(if (dark) Color(0xFF2B4252) else Color(0xFFC8E1EE)))
         Row(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = if (compact) 4.dp else 10.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceAround,
@@ -264,7 +264,7 @@ fun HybridTabBar(labels: List<String>, selected: Int, counts: List<Int>, compact
                 val on = i == selected
                 Text(
                     label + if ((counts.getOrNull(i) ?: 0) > 0) " " + counts[i] else "", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (on) Color(0xFF0A4A6B) else if (dark) Color(0xFFB9DDF0) else Color(0xFF355A88),
+                    color = if (on) Color(0xFF0C4766) else if (dark) Color(0xFFB9DDF0) else Color(0xFF2C5F80),
                     modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(if (on) Color(0xFFBFE4F5) else Color.Transparent)
                         .clickable { onSelect(i) }.padding(horizontal = 14.dp, vertical = 4.dp),
                 )
@@ -278,7 +278,7 @@ fun HybridTabBar(labels: List<String>, selected: Int, counts: List<Int>, compact
 fun HybridFab(onClick: () -> Unit) {
     Box(
         Modifier.size(56.dp).shadow(6.dp, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF49A9D6), Color(0xFF2F93C4)))).clickable(onClick = onClick),
+            .background(Brush.verticalGradient(listOf(Color(0xFF45A5D5), Color(0xFF2F86B5)))).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text("+", color = Color.White, fontSize = 28.sp) }
 }

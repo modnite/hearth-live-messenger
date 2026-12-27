@@ -319,6 +319,11 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
         w.set_page(crate::options::APPEARANCE);
         vec![
             SettingItem { on: true, ..it("switch", "doodles", "Doodles") },
+            SettingItem {
+                options: slint::ModelRc::new(slint::VecModel::from(crate::options::SWATCHES.iter().map(|s| slint::SharedString::from(*s)).collect::<Vec<_>>())),
+                selected: 5,
+                ..it("swatches", "accent", "Accent colour")
+            },
             SettingItem { selected: 30, progress: 70.0, ..it("slider", "wallpaper-dim", "Dimming") },
             SettingItem { on: true, ..it("switch", "footer", "Connection line under the list") },
         ]

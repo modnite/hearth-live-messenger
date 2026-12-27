@@ -61,7 +61,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import org.hearth.messenger.ui.hearth.H
 
-private val Accent = Color(0xFF2F93C4)
+private val Accent = Color(0xFF2F86B5)
 
 /** What a tool holds while it is open: its colour and size, and which words or cover are picked. The edits themselves are the photo's. */
 class EditDesk(private val item: Outgoing, val tool: EditTool) {

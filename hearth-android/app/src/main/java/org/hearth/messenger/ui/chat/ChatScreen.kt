@@ -919,7 +919,7 @@ private fun Composer(
         val hasText = text.isNotBlank()
         if (hy && compactBars) {
             // On its side there is no height for a second row: the toolbar sits beside the field, as drawn.
-            val inkC = if (MaterialTheme.colorScheme.background.luminance() < 0.3f) Color.White else Color(0xFF355A88)
+            val inkC = if (MaterialTheme.colorScheme.background.luminance() < 0.3f) Color.White else Color(0xFF2C5F80)
             Icon(if (panelOpen) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions, if (panelOpen) "Keyboard" else "Emoji", tint = inkC, modifier = Modifier.clickable(onClick = onEmoji).padding(8.dp))
             Box {
                 Text("\uFF0B", color = inkC, fontSize = 20.sp, modifier = Modifier.clickable { onAttachMenu(true) }.padding(8.dp))
@@ -927,7 +927,7 @@ private fun Composer(
             }
             Text(
                 "Send", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF49A9D6), Color(0xFF2F93C4))))
+                modifier = Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF45A5D5), Color(0xFF2F86B5))))
                     .clickable(enabled = !sending && hasText, onClick = onSend).padding(horizontal = 20.dp, vertical = 8.dp),
             )
         }
@@ -942,7 +942,7 @@ private fun Composer(
     if (hy && !compactBars) {
         // The toolbar under the field, as drawn: emoji, Sticker, Attach, Mic, and a gradient Send pill.
         val hasTextHy = text.isNotBlank()
-        val linkInk = if (MaterialTheme.colorScheme.background.luminance() < 0.3f) Color.White else Color(0xFF355A88)
+        val linkInk = if (MaterialTheme.colorScheme.background.luminance() < 0.3f) Color.White else Color(0xFF2C5F80)
         Row(Modifier.fillMaxWidth().then(if (bottomInset) Modifier.navigationBarsPadding() else Modifier).padding(start = 14.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Icon(if (panelOpen) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions, if (panelOpen) "Keyboard" else "Emoji", tint = linkInk, modifier = Modifier.clickable(onClick = onEmoji).padding(8.dp))
             Text("Sticker", color = linkInk, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onEmoji).padding(8.dp))
@@ -954,7 +954,7 @@ private fun Composer(
             Spacer(Modifier.weight(1f))
             Text(
                 "Send", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF49A9D6), Color(0xFF2F93C4))))
+                modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF45A5D5), Color(0xFF2F86B5))))
                     .clickable(enabled = !sending && hasTextHy, onClick = onSend).padding(horizontal = 20.dp, vertical = 8.dp),
             )
         }

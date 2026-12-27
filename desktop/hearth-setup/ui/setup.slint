@@ -11,11 +11,11 @@ component Pill inherits Rectangle {
     height: 36px;
     min-width: t.preferred-width + 52px;
     border-radius: 18px;
-    background: @linear-gradient(180deg, #4aaee0 0%, #2F93C4 100%);
+    background: @linear-gradient(180deg, #55b3df 0%, #2F86B5 100%);
     opacity: root.enabled ? (ta.pressed ? 0.85 : 1) : 0.45;
     drop-shadow-blur: 6px;
     drop-shadow-offset-y: 2px;
-    drop-shadow-color: #2F93C455;
+    drop-shadow-color: #2F86B555;
     t := Text { text: root.text; color: white; font-size: 14px; font-weight: 600; }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -55,7 +55,7 @@ export component SetupWindow inherits Window {
         clip: true;
         border-width: 1px;
         border-color: #00000022;
-        background: @linear-gradient(180deg, #5fb6e3 0%, #8FD0EE 55%, #E8F5FB 100%);
+        background: @linear-gradient(180deg, #55B3DF 0%, #D3EDF8 100%);
 
         // drag the window by its sky
         TouchArea {
@@ -99,7 +99,7 @@ export component SetupWindow inherits Window {
                 Rectangle {
                     height: 32px;
                     border-radius: 16px;
-                    background: #EAF5FB;
+                    background: #E6F5FC;
                     border-width: 1px;
                     border-color: C.line;
                     TextInput {

@@ -124,8 +124,8 @@ fun LoginScreen() {
     }
     val bg = MaterialTheme.colorScheme.background
     val dark = bg.luminance() < 0.3f
-    val skyTop = if (dark) androidx.compose.ui.graphics.Color(0xFF1B5F80) else androidx.compose.ui.graphics.Color(0xFF349CCD)
-    val skyMid = if (dark) androidx.compose.ui.graphics.Color(0xFF123D52) else androidx.compose.ui.graphics.Color(0xFF8FD0EE)
+    val skyTop = if (dark) androidx.compose.ui.graphics.Color(0xFF1B5F80) else androidx.compose.ui.graphics.Color(0xFF3B9ECD)
+    val skyMid = if (dark) androidx.compose.ui.graphics.Color(0xFF123D52) else androidx.compose.ui.graphics.Color(0xFF55B3DF)
     Box(Modifier.fillMaxSize().background(if (hybrid) androidx.compose.ui.graphics.Brush.verticalGradient(0f to skyTop, 0.22f to androidx.compose.ui.graphics.Color(0xFFA0D8F2), 0.45f to bg, 1f to bg) else androidx.compose.ui.graphics.Brush.verticalGradient(listOf(bg, bg)))) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
@@ -147,7 +147,7 @@ fun LoginScreen() {
                 }
                 Spacer(Modifier.height(20.dp))
             }
-            Text(if (hybrid) (if (joining) "Create an account" else "Sign in") else "Hearth Live Messenger", color = if (hybrid) Color(0xFF355A88) else Color.Unspecified, fontSize = if (hybrid) 26.sp else androidx.compose.ui.unit.TextUnit.Unspecified, style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge, fontWeight = if (hybrid) FontWeight.Normal else FontWeight.Bold)
+            Text(if (hybrid) (if (joining) "Create an account" else "Sign in") else "Hearth Live Messenger", color = if (hybrid) Color(0xFF2C5F80) else Color.Unspecified, fontSize = if (hybrid) 26.sp else androidx.compose.ui.unit.TextUnit.Unspecified, style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge, fontWeight = if (hybrid) FontWeight.Normal else FontWeight.Bold)
             if (!compact) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -222,7 +222,7 @@ fun LoginScreen() {
             Spacer(Modifier.height(8.dp))
             if (hybrid && !joining) {
                 Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, Color(0xFFD8E8F0), androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(12.dp)) {
-                    Text("New here? Create an account", color = Color(0xFF355A88), fontWeight = FontWeight.SemiBold)
+                    Text("New here? Create an account", color = Color(0xFF2C5F80), fontWeight = FontWeight.SemiBold)
                     Text("If this server asks for an invite code or its house key, you will be asked for it. An open server asks for nothing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { joining = true; error = null }) { Text("Create an account") }
                 }

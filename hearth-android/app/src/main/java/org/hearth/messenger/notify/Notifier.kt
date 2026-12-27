@@ -47,7 +47,7 @@ class Notifier(private val context: Context) {
         val n = NotificationCompat.Builder(context, messagesChannel)
             .setSmallIcon(R.drawable.ic_stat_hearth).setContentTitle("Hearth Live Messenger").setContentText("This is a test notification")
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setColor(0xFF2F93C4.toInt()).setContentIntent(openChat(null)).build()
+            .setColor(0xFF2F86B5.toInt()).setContentIntent(openChat(null)).build()
         manager.notify(TEST_ID, n)
     }
 
@@ -137,7 +137,7 @@ class Notifier(private val context: Context) {
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setColor(0xFF2F93C4.toInt())
+            .setColor(0xFF2F86B5.toInt())
             .build()
         manager.notify(BATTERY_ID, notification)
     }
@@ -157,7 +157,7 @@ class Notifier(private val context: Context) {
             .setAutoCancel(true)
             .setTimeoutAfter(120_000)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setColor(0xFF2F93C4.toInt())
+            .setColor(0xFF2F86B5.toInt())
             .build()
         manager.notify("nudge:$roomId", NUDGE_ID, notification)
     }
@@ -200,7 +200,7 @@ class Notifier(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(replyAction)
             .addAction(readAction)
-            .setColor(0xFF2F93C4.toInt())
+            .setColor(0xFF2F86B5.toInt())
             .build()
         manager.notify(roomId, id, notification)
         // Android drops an app's updates past about five a second, and what it drops is the newest: the group's own card is only sent when it is missing.
@@ -211,7 +211,7 @@ class Notifier(private val context: Context) {
             .setGroupSummary(true)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            .setColor(0xFF2F93C4.toInt())
+            .setColor(0xFF2F86B5.toInt())
             .build()
         manager.notify(SUMMARY_ID, summary)
     }

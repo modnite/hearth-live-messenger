@@ -136,7 +136,7 @@ val LocalAppSkin = staticCompositionLocalOf {
     AppSkin(Skin.Classic, 5.dp, null, null, saysCue = false, tiles = false, tileRing = Color(0xFF4CC04C))
 }
 
-val HybridSky = Color(0xFF2F93C4)
+val HybridSky = Color(0xFF2F86B5)
 
 object AppTheme {
     val colors: AppColors @Composable get() = LocalAppColors.current
@@ -218,14 +218,14 @@ fun AppTheme(
         chatBackground = hsl(h, 0.30f, 0.95f),
     )
     if (dark && black) colors = colors.copy(chatBackground = Color.Black, callBackground = Color.Black, bubbleTheirs = Color(0xFF1A1A1A))
-    if (hybrid && !dark) colors = colors.copy(bubbleTheirs = Color.White, chatBackground = Color(0xFFEAF5FB))
+    if (hybrid && !dark) colors = colors.copy(bubbleTheirs = Color.White, chatBackground = Color(0xFFE6F5FC))
     val accentNow = custom ?: FlameOrange
     val skinSpec = if (hybrid) AppSkin(
         skin = skin, tail = 5.dp,
         mineBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
             if (dark) listOf(accentNow.copy(alpha = 0.55f), accentNow.copy(alpha = 0.35f)) else listOf(Color(0xFFA6E0F7), Color(0xFF5DB6DF)),
         ),
-        theirsBorder = if (dark) Color(0x33FFFFFF) else Color(0xFFCFE3EF),
+        theirsBorder = if (dark) Color(0x33FFFFFF) else Color(0xFFC8E1EE),
         saysCue = saysCue ?: true, tiles = tiles ?: true, tileRing = colors.online,
     ) else AppSkin(skin, 5.dp, null, null, saysCue = saysCue ?: false, tiles = tiles ?: false, tileRing = colors.online)
     CompositionLocalProvider(LocalAppColors provides colors, LocalAppSkin provides skinSpec) {

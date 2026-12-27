@@ -180,7 +180,7 @@ fun SendScreen(start: List<Uri>, words: String, startHd: Boolean, onSend: (List<
                         }
                         item.clip?.let { c ->
                             Box(
-                                Modifier.size(42.dp).clip(CircleShape).background(if (c.mute) Color(0xFF2F93C4) else Color.Black.copy(alpha = 0.45f)).border(1.dp, GlassLine, CircleShape).clickable { item.clip = c.copy(mute = !c.mute) },
+                                Modifier.size(42.dp).clip(CircleShape).background(if (c.mute) Color(0xFF2F86B5) else Color.Black.copy(alpha = 0.45f)).border(1.dp, GlassLine, CircleShape).clickable { item.clip = c.copy(mute = !c.mute) },
                                 contentAlignment = Alignment.Center,
                             ) { Icon(if (c.mute) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (c.mute) "Sound is off" else "Sound is on", tint = Color.White, modifier = Modifier.size(21.dp)) }
                         }
@@ -301,15 +301,15 @@ private fun CaptionBar(value: String, onChange: (String) -> Unit, hd: Boolean?, 
                 },
             )
             if (hd != null) Text(
-                "HD", style = H.bold.copy(fontSize = 12.5.sp, color = if (hd) Color(0xFF0A4A6B) else Color.White),
+                "HD", style = H.bold.copy(fontSize = 12.5.sp, color = if (hd) Color(0xFF0C4766) else Color.White),
                 modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(14.dp)).background(if (hd) Color.White else Color.Transparent)
                     .border(1.dp, if (hd) Color.White else Color.White.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).clickable(onClick = onHd).padding(horizontal = 11.dp, vertical = 4.dp),
             )
         }
         Box(
-            Modifier.size(48.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFFD8F0FB), Color(0xFF6FC3E8)))).border(1.dp, Color(0xFF8FD0EE), CircleShape).clickable(onClick = onSend),
+            Modifier.size(48.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFFD8F0FB), Color(0xFF6FC3E8)))).border(1.dp, Color(0xFF55B3DF), CircleShape).clickable(onClick = onSend),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = Color(0xFF0A4A6B), modifier = Modifier.padding(start = 3.dp).size(22.dp)) }
+        ) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = Color(0xFF0C4766), modifier = Modifier.padding(start = 3.dp).size(22.dp)) }
     }
 }
 
@@ -335,7 +335,7 @@ private fun PhotoEditor(item: Outgoing, picture: Picture, tool: EditTool, oneRow
             ViewerButton(desk::redo, Modifier.alpha(if (item.canRedo) 1f else 0.4f)) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo", Modifier.size(22.dp)) }
             Spacer(Modifier.weight(1f))
             Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFF5CB8E2), Color(0xFF2F93C4)))).border(1.dp, Color(0xFF8FD0EE), CircleShape).clickable { desk.endTyping(); onDone() },
+                Modifier.size(42.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFF5CB8E2), Color(0xFF2F86B5)))).border(1.dp, Color(0xFF55B3DF), CircleShape).clickable { desk.endTyping(); onDone() },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.Check, "Done", tint = Color.White, modifier = Modifier.size(24.dp)) }
         }
@@ -364,7 +364,7 @@ private fun Tools(desk: EditDesk, slider: Modifier) {
                 for ((pen, icon) in listOf(Pen.Pen to Icons.Filled.Edit, Pen.Marker to Icons.Filled.BorderColor, Pen.Arrow to Icons.Filled.NorthEast, Pen.Box to Icons.Outlined.Rectangle, Pen.Ring to Icons.Outlined.Circle)) {
                     val name = when (pen) { Pen.Pen -> "Pen"; Pen.Marker -> "Highlighter"; Pen.Arrow -> "Arrow"; Pen.Box -> "Box"; Pen.Ring -> "Circle" }
                     Box(
-                        Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(18.dp)).background(if (desk.pen == pen) Color(0xFF2F93C4) else Color.Transparent).clickable { desk.pen = pen },
+                        Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(18.dp)).background(if (desk.pen == pen) Color(0xFF2F86B5) else Color.Transparent).clickable { desk.pen = pen },
                         contentAlignment = Alignment.Center,
                     ) { Icon(icon, name, tint = Color.White, modifier = Modifier.size(20.dp)) }
                 }
@@ -385,7 +385,7 @@ private fun SizeRow(value: Int, onChange: (Int) -> Unit, modifier: Modifier) = R
     Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White))
     HearthSlider(value, onChange, 0, 100, modifier.semantics { contentDescription = "Size" }, track = (value / 100f).let { f ->
         val rest = Color.White.copy(alpha = 0.35f)
-        Brush.horizontalGradient(0f to Color(0xFF2F93C4), f to Color(0xFF2F93C4), f to rest, 1f to rest)
+        Brush.horizontalGradient(0f to Color(0xFF2F86B5), f to Color(0xFF2F86B5), f to rest, 1f to rest)
     })
     Box(Modifier.size(15.dp).clip(CircleShape).background(Color.White))
 }
@@ -405,7 +405,7 @@ private fun Dots(desk: EditDesk) = Row(horizontalArrangement = Arrangement.space
 private fun Chips(names: List<String>, on: Int, onPick: (Int) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
     names.forEachIndexed { i, n ->
         Text(
-            n, maxLines = 1, style = H.bold.copy(color = if (i == on) Color(0xFF0A4A6B) else Color.White),
+            n, maxLines = 1, style = H.bold.copy(color = if (i == on) Color(0xFF0C4766) else Color.White),
             modifier = Modifier.clip(RoundedCornerShape(15.dp)).background(if (i == on) Color.White else Color.Transparent).clickable { onPick(i) }.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }

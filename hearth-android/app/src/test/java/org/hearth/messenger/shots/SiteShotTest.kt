@@ -84,8 +84,8 @@ import java.io.File
 class SiteShotTest {
     private val pics = System.getenv("SITE_PICS").orEmpty()
     private val accents = linkedMapOf(
-        "blue" to null, "royal" to 0x3B6FE0, "teal" to 0x15998A, "green" to 0x2E9E4A, "amber" to 0xE0A00E,
-        "red" to 0xD93636, "pink" to 0xD83A78, "violet" to 0x7A47E0, "graphite" to 0x5E707D,
+        "blue" to null, "royal" to 0x2F66E8, "teal" to 0x0FA08F, "green" to 0x22B03C, "amber" to 0xFFBE00,
+        "orange" to 0xF4600C, "red" to 0xE0352F, "pink" to 0xE0407F, "violet" to 0x7A35E8, "graphite" to 0x566B7E,
     )
 
     @Before fun pictures() {

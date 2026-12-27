@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const MODES: [&str; 3] = ["light", "dark", "black"];
-const ACCENTS: [&str; 9] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite"];
+const ACCENTS: [&str; 11] = ["blue", "royal", "teal", "green", "amber", "red", "pink", "violet", "graphite", "", "orange"];
 
 fn arg(name: &str) -> PathBuf {
     std::env::args().find_map(|a| a.strip_prefix(name).map(PathBuf::from)).unwrap_or_default()
@@ -200,7 +200,7 @@ async fn shoot() -> anyhow::Result<()> {
     let (w, c) = (main_window(false)?, conversation(false)?);
     if std::env::args().any(|a| a == "--looks") {
         for (m, mode) in MODES.iter().enumerate() {
-            for (a, accent) in ACCENTS.iter().enumerate() {
+            for (a, accent) in ACCENTS.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
                 look(&w.global::<H>(), m, a);
                 look(&c.global::<H>(), m, a);
                 wall(&c, m);

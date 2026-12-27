@@ -6,52 +6,72 @@ export global H {
     in-out property <float> sat-scale: 1;
     pure function tint(c: color) -> color {
         if (hue-turn == 0 && sat-scale == 1) { return c; }
-        if (c.to-hsv().saturation < 0.06) { return c; }
-        Colors.hsv(mod(c.to-hsv().hue + hue-turn + 360, 360), min(1, c.to-hsv().saturation * sat-scale), c.to-hsv().value, c.to-hsv().alpha)
+        // in HSL, as the other apps: the saturation is scaled there and the lightness stays
+        let v = c.to-hsv().value;
+        let l = v * (1 - c.to-hsv().saturation / 2);
+        let room = 1 - abs(2 * l - 1);
+        if (room <= 0 || v * c.to-hsv().saturation / room < 0.06) { return c; }
+        let chroma = room * min(1, v * c.to-hsv().saturation / room * sat-scale);
+        let top = l + chroma / 2;
+        as-bright(Colors.hsv(mod(c.to-hsv().hue + hue-turn + 360, 360), chroma / top, top, c.to-hsv().alpha), c)
     }
-    out property <color> text: mode == 2 ? #E4ECF2FF : mode == 1 ? #E4ECF2FF : #333333FF;
-    out property <color> text-soft: tint(mode == 2 ? #93A8B8FF : mode == 1 ? #93A8B8FF : #6B7B88FF);
-    out property <color> text-faint: mode == 2 ? #8D9BA6FF : mode == 1 ? #8D9BA6FF : #777777FF;
-    out property <color> who: tint(mode == 2 ? #9DB4C6FF : mode == 1 ? #9DB4C6FF : #556B7DFF);
-    out property <color> section: tint(mode == 2 ? #8CC6ECFF : mode == 1 ? #8CC6ECFF : #355A88FF);
-    out property <color> link: tint(mode == 2 ? #6FBAF2FF : mode == 1 ? #6FBAF2FF : #0066CCFF);
-    out property <color> typing: tint(mode == 2 ? #7FBDEAFF : mode == 1 ? #7FBDEAFF : #2F6FA6FF);
-    out property <color> caption: tint(mode == 2 ? #D2E6F4FF : mode == 1 ? #D2E6F4FF : #1B3C5AFF);
+    // a turned colour brought closer to the brightness of the blue it replaces, as asBrightAs in HearthPalette.kt
+    pure function light-of(c: color) -> float { (0.2126 * c.red * c.red + 0.7152 * c.green * c.green + 0.0722 * c.blue * c.blue) / 65025 }
+    pure function up(v: float, by: float) -> float { 255 * sqrt(clamp(v * v / 65025 + (1 - v * v / 65025) * by, 0, 1)) }
+    pure function as-bright(c: color, like: color) -> color {
+        let have = light-of(c);
+        let want = light-of(like);
+        if (have <= 0 || have >= 1) { return c; }
+        if (have < want) {
+            let by = 0.6 * (want - have) / (1 - have);
+            return rgba(up(c.red, by), up(c.green, by), up(c.blue, by), c.alpha / 255);
+        }
+        let by = pow(want / have, 1 / 6);
+        rgba(c.red * by, c.green * by, c.blue * by, c.alpha / 255)
+    }
+    out property <color> text: mode == 2 ? #E9F2F8FF : mode == 1 ? #E9F2F8FF : #1F2D3AFF;
+    out property <color> text-soft: tint(mode == 2 ? #9BB4C6FF : mode == 1 ? #9BB4C6FF : #5F7383FF);
+    out property <color> text-faint: mode == 2 ? #8FA0ADFF : mode == 1 ? #8FA0ADFF : #6F7D88FF;
+    out property <color> who: tint(mode == 2 ? #A3BDD0FF : mode == 1 ? #A3BDD0FF : #4A6A80FF);
+    out property <color> section: tint(mode == 2 ? #8ACBEAFF : mode == 1 ? #8ACBEAFF : #2C5F80FF);
+    out property <color> link: tint(mode == 2 ? #78C2ECFF : mode == 1 ? #78C2ECFF : #1A74ACFF);
+    out property <color> typing: tint(mode == 2 ? #86C5EAFF : mode == 1 ? #86C5EAFF : #2A76A3FF);
+    out property <color> caption: tint(mode == 2 ? #E3F1FAFF : mode == 1 ? #E3F1FAFF : #17364BFF);
     out property <color> danger: mode == 2 ? #FF7B70FF : mode == 1 ? #FF7B70FF : #AA3333FF;
-    out property <color> sky: tint(mode == 2 ? #2A86B8FF : mode == 1 ? #2A86B8FF : #349CCDFF);
-    out property <color> sky2: tint(mode == 2 ? #123A52FF : mode == 1 ? #1E5677FF : #8FD0EEFF);
-    out property <color> sky3: tint(mode == 2 ? #071722FF : mode == 1 ? #15303FFF : #E8F5FBFF);
-    out property <color> bar-top: tint(mode == 2 ? #3592C6FF : mode == 1 ? #3592C6FF : #49A9D6FF);
-    out property <color> bar-bottom: tint(mode == 2 ? #226F9EFF : mode == 1 ? #226F9EFF : #2F93C4FF);
-    out property <color> accent: tint(mode == 2 ? #4AAEE0FF : mode == 1 ? #4AAEE0FF : #2F93C4FF);
-    out property <color> line: tint(mode == 2 ? #1E3240FF : mode == 1 ? #2A4354FF : #CFE3EFFF);
-    out property <color> line-soft: tint(mode == 2 ? #172733FF : mode == 1 ? #213645FF : #E3EEF4FF);
-    out property <color> line-menu: tint(mode == 2 ? #14222CFF : mode == 1 ? #1D2E3AFF : #EEF3F6FF);
-    out property <color> chip-fill: tint(mode == 2 ? #13293AFF : mode == 1 ? #1E3B4EFF : #DBEEF7FF);
-    out property <color> wall: tint(mode == 2 ? #000000FF : mode == 1 ? #102029FF : #EAF5FBFF);
-    out property <color> nav-bottom: tint(mode == 2 ? #07131AFF : mode == 1 ? #132834FF : #DBEEF7FF);
-    out property <color> nav-on: tint(mode == 2 ? #1F4B65FF : mode == 1 ? #1F4B65FF : #BFE4F5FF);
-    out property <color> nav-on-text: tint(mode == 2 ? #D6EEFAFF : mode == 1 ? #D6EEFAFF : #0A4A6BFF);
-    out property <color> badge: tint(mode == 2 ? #2F93C4FF : mode == 1 ? #2F93C4FF : #2F93C4FF);
-    out property <color> switch-off: tint(mode == 2 ? #2E3C46FF : mode == 1 ? #3A4B57FF : #C9D6DEFF);
-    out property <color> field: tint(mode == 2 ? #3F6379FF : mode == 1 ? #3F6379FF : #8FB6CCFF);
+    out property <color> sky: tint(mode == 2 ? #2F86B5FF : mode == 1 ? #2F86B5FF : #3B9ECDFF);
+    out property <color> sky2: tint(mode == 2 ? #154662FF : mode == 1 ? #1D587BFF : #55B3DFFF);
+    out property <color> sky3: tint(mode == 2 ? #081722FF : mode == 1 ? #12293AFF : #D3EDF8FF);
+    out property <color> bar-top: tint(mode == 2 ? #3F9BCBFF : mode == 1 ? #3F9BCBFF : #45A5D5FF);
+    out property <color> bar-bottom: tint(mode == 2 ? #2F86B5FF : mode == 1 ? #2F86B5FF : #2F86B5FF);
+    out property <color> accent: tint(mode == 2 ? #55B3DFFF : mode == 1 ? #55B3DFFF : #2F86B5FF);
+    out property <color> line: tint(mode == 2 ? #1B3445FF : mode == 1 ? #264659FF : #C8E1EEFF);
+    out property <color> line-soft: tint(mode == 2 ? #142835FF : mode == 1 ? #1C3547FF : #DDEDF5FF);
+    out property <color> line-menu: tint(mode == 2 ? #12242FFF : mode == 1 ? #1A3242FF : #EAF3F8FF);
+    out property <color> chip-fill: tint(mode == 2 ? #112C3FFF : mode == 1 ? #1B4058FF : #D3EDF8FF);
+    out property <color> wall: tint(mode == 2 ? #000000FF : mode == 1 ? #0B1A25FF : #E6F5FCFF);
+    out property <color> nav-bottom: tint(mode == 2 ? #081722FF : mode == 1 ? #12293AFF : #D3EDF8FF);
+    out property <color> nav-on: tint(mode == 2 ? #1F5677FF : mode == 1 ? #1F5677FF : #B5DFF2FF);
+    out property <color> nav-on-text: tint(mode == 2 ? #DCF0FAFF : mode == 1 ? #DCF0FAFF : #0C4766FF);
+    out property <color> badge: tint(mode == 2 ? #2F86B5FF : mode == 1 ? #2F86B5FF : #2F86B5FF);
+    out property <color> switch-off: tint(mode == 2 ? #2A3D4BFF : mode == 1 ? #35495AFF : #C2D3DEFF);
+    out property <color> field: tint(mode == 2 ? #3F6B84FF : mode == 1 ? #3F6B84FF : #82B3CDFF);
     out property <color> field-text: mode == 2 ? #A9B6BFFF : mode == 1 ? #A9B6BFFF : #6D6D6DFF;
-    out property <color> card-line: tint(mode == 2 ? #1A2C38FF : mode == 1 ? #263E4EFF : #D8E8F0FF);
+    out property <color> card-line: tint(mode == 2 ? #18303FFF : mode == 1 ? #224053FF : #CFE8F4FF);
     out property <color> notice: mode == 2 ? #3A3416FF : mode == 1 ? #3A3416FF : #FFF8D6FF;
     out property <color> notice-line: mode == 2 ? #6B5D22FF : mode == 1 ? #6B5D22FF : #E6D98AFF;
-    out property <color> out-top: tint(mode == 2 ? #2C7397FF : mode == 1 ? #2C7397FF : #A6E0F7FF);
-    out property <color> out-bottom: tint(mode == 2 ? #1C5577FF : mode == 1 ? #1C5577FF : #5DB6DFFF);
-    out property <color> out-line: tint(mode == 2 ? #2F80A9FF : mode == 1 ? #2F80A9FF : #4DA6D0FF);
-    out property <color> out-text: tint(mode == 2 ? #EEF8FEFF : mode == 1 ? #EEF8FEFF : #06324AFF);
-    out property <color> in-line: tint(mode == 2 ? #1E3240FF : mode == 1 ? #2A4354FF : #CFE3EFFF);
-    out property <color> reply-bar: tint(mode == 2 ? #49A9D6FF : mode == 1 ? #49A9D6FF : #49A9D6FF);
-    out property <color> reply-text: tint(mode == 2 ? #A7BDCCFF : mode == 1 ? #A7BDCCFF : #52687AFF);
-    out property <color> sys-line: tint(mode == 2 ? #1E3240FF : mode == 1 ? #2A4354FF : #D3E3ECFF);
-    out property <color> sel-top: tint(mode == 2 ? #0A1D27FF : mode == 1 ? #16303FFF : #F7FCFEFF);
-    out property <color> sel-bottom: tint(mode == 2 ? #12324AFF : mode == 1 ? #1C4359FF : #D6F0FDFF);
-    out property <color> sel-line: tint(mode == 2 ? #2F80A9FF : mode == 1 ? #2F80A9FF : #9ADFFEFF);
+    out property <color> out-top: tint(mode == 2 ? #2A7BA7FF : mode == 1 ? #2A7BA7FF : #A2DAF2FF);
+    out property <color> out-bottom: tint(mode == 2 ? #1C5A80FF : mode == 1 ? #1C5A80FF : #55B3DFFF);
+    out property <color> out-line: tint(mode == 2 ? #3F93BFFF : mode == 1 ? #3F93BFFF : #3F9CCAFF);
+    out property <color> out-text: tint(mode == 2 ? #F2F8FCFF : mode == 1 ? #F2F8FCFF : #06304AFF);
+    out property <color> in-line: tint(mode == 2 ? #1B3445FF : mode == 1 ? #264659FF : #C8E1EEFF);
+    out property <color> reply-bar: tint(mode == 2 ? #55B3DFFF : mode == 1 ? #55B3DFFF : #45A5D5FF);
+    out property <color> reply-text: tint(mode == 2 ? #AFC6D6FF : mode == 1 ? #AFC6D6FF : #4C6579FF);
+    out property <color> sys-line: tint(mode == 2 ? #1B3445FF : mode == 1 ? #264659FF : #CFE1EBFF);
+    out property <color> sel-top: tint(mode == 2 ? #091F2CFF : mode == 1 ? #123247FF : #F2FAFDFF);
+    out property <color> sel-bottom: tint(mode == 2 ? #11374FFF : mode == 1 ? #1A4B68FF : #CFEBF8FF);
+    out property <color> sel-line: tint(mode == 2 ? #3687B4FF : mode == 1 ? #3687B4FF : #85CBECFF);
     out property <color> online: mode == 2 ? #4CC04CFF : mode == 1 ? #4CC04CFF : #4CC04CFF;
-    out property <color> offline: tint(mode == 2 ? #4E5C66FF : mode == 1 ? #4E5C66FF : #C5CCD2FF);
+    out property <color> offline: tint(mode == 2 ? #4B5D6BFF : mode == 1 ? #4B5D6BFF : #C0CAD2FF);
     out property <color> sq-online: mode == 2 ? #3FB53FFF : mode == 1 ? #3FB53FFF : #3FB53FFF;
     out property <color> sq-busy: mode == 2 ? #DD3333FF : mode == 1 ? #DD3333FF : #DD3333FF;
     out property <color> sq-away: mode == 2 ? #E9A31AFF : mode == 1 ? #E9A31AFF : #E9A31AFF;
@@ -60,30 +80,30 @@ export global H {
     out property <color> notice-edge: mode == 2 ? #6B5D22FF : mode == 1 ? #6B5D22FF : #E8D88AFF;
     out property <color> tag-device: mode == 2 ? #3D2E12FF : mode == 1 ? #3D2E12FF : #FFF0D6FF;
     out property <color> tag-device-text: mode == 2 ? #F0C987FF : mode == 1 ? #F0C987FF : #7A4B00FF;
-    out property <color> tag-server: tint(mode == 2 ? #1A3343FF : mode == 1 ? #1A3343FF : #E6F2F9FF);
-    out property <color> dark: mode == 2 ? #10202BFF : mode == 1 ? #10202BFF : #10202BFF;
-    out property <color> dark-text: mode == 2 ? #E8F1F7FF : mode == 1 ? #E8F1F7FF : #E8F1F7FF;
-    out property <color> call-button: mode == 2 ? #2A3A48FF : mode == 1 ? #2A3A48FF : #2A3A48FF;
+    out property <color> tag-server: tint(mode == 2 ? #15364AFF : mode == 1 ? #15364AFF : #E1F1F9FF);
+    out property <color> dark: mode == 2 ? #0E1F2CFF : mode == 1 ? #0E1F2CFF : #0E1F2CFF;
+    out property <color> dark-text: mode == 2 ? #E9F2F8FF : mode == 1 ? #E9F2F8FF : #E9F2F8FF;
+    out property <color> call-button: mode == 2 ? #273C4DFF : mode == 1 ? #273C4DFF : #273C4DFF;
     out property <color> leave: mode == 2 ? #D9443AFF : mode == 1 ? #D9443AFF : #D9443AFF;
-    out property <color> surface: tint(mode == 2 ? #000000FF : mode == 1 ? #15232DFF : #FFFFFFFF);
-    out property <color> card: tint(mode == 2 ? #0B1319FF : mode == 1 ? #182833FF : #FFFFFFFF);
-    out property <color> bubble-in: tint(mode == 2 ? #0E1A21FF : mode == 1 ? #1B2D39FF : #FFFFFFFF);
+    out property <color> surface: tint(mode == 2 ? #000000FF : mode == 1 ? #0F202DFF : #FFFFFFFF);
+    out property <color> card: tint(mode == 2 ? #0A151DFF : mode == 1 ? #142937FF : #FFFFFFFF);
+    out property <color> bubble-in: tint(mode == 2 ? #0D1D28FF : mode == 1 ? #183141FF : #FFFFFFFF);
     out property <color> on-bar: mode == 2 ? #FFFFFFFF : mode == 1 ? #FFFFFFFF : #FFFFFFFF;
-    out property <color> menu: tint(mode == 2 ? #0E1A21FF : mode == 1 ? #1B2C37FF : #FFFFFFFF);
-    out property <color> menu-line: tint(mode == 2 ? #35505FFF : mode == 1 ? #35505FFF : #9BB7C7FF);
-    out property <color> glossy-top: tint(mode == 2 ? #2E5A73FF : mode == 1 ? #2E5A73FF : #E8F7FFFF);
-    out property <color> glossy-bottom: tint(mode == 2 ? #1E3F53FF : mode == 1 ? #1E3F53FF : #9FD9F3FF);
-    out property <color> glossy-text: tint(mode == 2 ? #D6EEFAFF : mode == 1 ? #D6EEFAFF : #0A4A6BFF);
-    out property <color> plain-top: tint(mode == 2 ? #1F2A32FF : mode == 1 ? #34434EFF : #F6F6F6FF);
-    out property <color> plain-bottom: tint(mode == 2 ? #161F25FF : mode == 1 ? #27333BFF : #D8D8D8FF);
-    out property <color> plain-line: tint(mode == 2 ? #56656FFF : mode == 1 ? #56656FFF : #707070FF);
+    out property <color> menu: tint(mode == 2 ? #0D1D28FF : mode == 1 ? #172E3EFF : #FFFFFFFF);
+    out property <color> menu-line: tint(mode == 2 ? #34566AFF : mode == 1 ? #34566AFF : #93B7CAFF);
+    out property <color> glossy-top: tint(mode == 2 ? #2B6383FF : mode == 1 ? #2B6383FF : #E8F6FCFF);
+    out property <color> glossy-bottom: tint(mode == 2 ? #1A435DFF : mode == 1 ? #1A435DFF : #98D3EEFF);
+    out property <color> glossy-text: tint(mode == 2 ? #DCF0FAFF : mode == 1 ? #DCF0FAFF : #0C4766FF);
+    out property <color> plain-top: tint(mode == 2 ? #1C2B36FF : mode == 1 ? #2F4555FF : #F5F9FBFF);
+    out property <color> plain-bottom: tint(mode == 2 ? #14212AFF : mode == 1 ? #213442FF : #D3DEE5FF);
+    out property <color> plain-line: tint(mode == 2 ? #557082FF : mode == 1 ? #557082FF : #65798AFF);
     out property <color> danger-line: mode == 2 ? #7A4A44FF : mode == 1 ? #7A4A44FF : #CC9988FF;
-    out property <color> composer-top: tint(mode == 2 ? #000000FF : mode == 1 ? #15232DFF : #F9FCFEFF);
-    out property <color> composer-bottom: tint(mode == 2 ? #07131AFF : mode == 1 ? #12212BFF : #E3F2F8FF);
-    out property <color> nav-top: tint(mode == 2 ? #000000FF : mode == 1 ? #15232DFF : #FFFFFFFF);
-    out property <color> input-fill: tint(mode == 2 ? #05090CFF : mode == 1 ? #0F1B23FF : #F6FCFFFF);
-    out property <color> input-line: tint(mode == 2 ? #3B6176FF : mode == 1 ? #3B6176FF : #9CC7DCFF);
-    out property <color> hint: tint(mode == 2 ? #7F94A3FF : mode == 1 ? #7F94A3FF : #7D8D99FF);
-    out property <color> check-on: tint(mode == 2 ? #4AAEE0FF : mode == 1 ? #4AAEE0FF : #1B7AA8FF);
-    out property <color> knob: mode == 2 ? #E4ECF2FF : mode == 1 ? #E4ECF2FF : #FFFFFFFF;
+    out property <color> composer-top: tint(mode == 2 ? #000000FF : mode == 1 ? #0F202DFF : #F7FCFEFF);
+    out property <color> composer-bottom: tint(mode == 2 ? #081722FF : mode == 1 ? #0C1B27FF : #DCF0F9FF);
+    out property <color> nav-top: tint(mode == 2 ? #000000FF : mode == 1 ? #0F202DFF : #FFFFFFFF);
+    out property <color> input-fill: tint(mode == 2 ? #040A0FFF : mode == 1 ? #0A1722FF : #F4FBFEFF);
+    out property <color> input-line: tint(mode == 2 ? #3A6880FF : mode == 1 ? #3A6880FF : #90C4DDFF);
+    out property <color> hint: tint(mode == 2 ? #8299A9FF : mode == 1 ? #8299A9FF : #71838FFF);
+    out property <color> check-on: tint(mode == 2 ? #55B3DFFF : mode == 1 ? #55B3DFFF : #2378A8FF);
+    out property <color> knob: mode == 2 ? #F2F8FCFF : mode == 1 ? #F2F8FCFF : #FFFFFFFF;
 }
