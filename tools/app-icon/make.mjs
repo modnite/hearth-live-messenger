@@ -38,10 +38,19 @@ const BIG_DOTS = { purple: [[36, -45, 9.6, 1], [62, -53, 9.6, 1], [88, -45, 9.6,
 const PLACE = { x: 118, y: 133.5, turn: 20, scale: 0.9, far: [-0.86, 0.94] };
 const LAUNCHER = { x: 118, y: 136.5 };
 
+// Inside Hearth's light theme (sign-in screen, admin panel, website header) the same butterfly sits on a day sky with a
+// dark body, so it blends in (che's pick, Dec 27). Everything outside the app uses the dark one above.
+const DAY = {
+  sky: { top: '#55B3DF', low: '#D3EDF8' }, frame: { top: '#FFFFFF', low: '#CFE8F4' },
+  body: { ...BODY, top: '#4E6C88', low: '#1A2733' }, head: { ...HEAD, top: '#7C9BB8', low: '#2F4358' },
+};
+const NIGHT = { sky: SKY, frame: { top: '#C4CACE', low: '#C4CACE' }, body: BODY, head: HEAD };
+
 // ---- svg ----
 const stops = (w) => `<stop offset="0" stop-color="${w.top}"/><stop offset="1" stop-color="${w.low}"/>`;
-const gradients = `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">${stops(SKY)}</linearGradient>`
-  + Object.entries({ ...WINGS, body: BODY, head: HEAD }).map(([name, w]) => `<linearGradient id="${name}" gradientUnits="userSpaceOnUse" x1="0" y1="${w.y[0]}" x2="0" y2="${w.y[1]}">${stops(w)}</linearGradient>`).join('');
+const upright = (id, w) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">${stops(w)}</linearGradient>`;
+const gradients = (look) => upright('sky', look.sky)
+  + Object.entries({ ...WINGS, body: look.body, head: look.head }).map(([name, w]) => `<linearGradient id="${name}" gradientUnits="userSpaceOnUse" x1="0" y1="${w.y[0]}" x2="0" y2="${w.y[1]}">${stops(w)}</linearGradient>`).join('');
 function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = [0, 0], far = PLACE.far, over = '' } = {}) {
   const wing = (name) => {
     const w = WINGS[name];
@@ -55,16 +64,16 @@ function art({ dots = DOTS, body = THIN, flat = null, grow = 1, shift = [0, 0], 
       <path d="${body[0]}" fill="${flat ?? 'url(#body)'}"/><path d="${body[1]}" fill="${flat ?? 'url(#head)'}"/>
     </g>${over}`;
 }
-const svg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+const svg = (inner, look = NIGHT, more = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <!-- The Hearth butterfly. Made by tools/app-icon/make.mjs in hearth-live-messenger; change it there. -->
-  <defs>${gradients}</defs>
+  <defs>${gradients(look)}${more}</defs>
   ${inner}
 </svg>
 `;
-const rounded = (options) => svg(`<rect id="tile" x="8" y="8" width="240" height="240" rx="54" fill="url(#sky)"/>
+const rounded = (options, look) => svg(`<rect id="tile" x="8" y="8" width="240" height="240" rx="54" fill="url(#sky)"/>
   <g id="art">
     ${art(options)}
-  </g>`);
+  </g>`, look);
 // In the smallest icons each dot gets exactly one pixel, with one between them. from and unit: where the picture
 // starts and how big a pixel is (at 16 the tile fills the picture, 240 units; at 20 and 24 it has its margin, 256).
 const pixelDots = (spots, from, unit) => spots.map(([x, y]) => `<circle cx="${from + (x + 0.5) * unit}" cy="${from + (y + 0.5) * unit}" r="${0.56 * unit}" fill="#FFFFFF"/>`).join('');
@@ -75,13 +84,13 @@ const SMALL_20 = { ...SMALL, dots: {}, over: pixelDots([[3, 5], [5, 4], [7, 5]],
 const SMALL_24 = { ...SMALL, dots: {}, over: pixelDots([[4, 6], [6, 5], [8, 6]], 0, 256 / 24) };
 const full = rounded(), tiny = rounded(TINY).replace('viewBox="0 0 256 256"', 'viewBox="8 8 240 240"');
 const SMALL_SIZES = { 16: tiny, 20: rounded(SMALL_20), 24: rounded(SMALL_24), 32: rounded(SMALL) };
-const square = svg(`<rect width="256" height="256" fill="url(#sky)"/>\n  ${art()}`);
-const framed = svg(`<rect width="256" height="256" rx="24" fill="#C4CACE"/><rect x="11" y="11" width="234" height="234" rx="14" fill="url(#sky)"/>
-  <g transform="translate(128 128) scale(0.9) translate(-128 -128)">${art()}</g>`);
+const square = (look) => svg(`<rect width="256" height="256" fill="url(#sky)"/>\n  ${art()}`, look);
+const framed = (look) => svg(`<rect width="256" height="256" rx="24" fill="url(#frame)"/><rect x="11" y="11" width="234" height="234" rx="14" fill="url(#sky)"/>
+  <g transform="translate(128 128) scale(0.9) translate(-128 -128)">${art()}</g>`, look, upright('frame', look.frame));
 
 // ---- Android vectors ----
 const argb = (hex, alpha = 1) => `#${Math.round(alpha * 255).toString(16).padStart(2, '0').toUpperCase()}${hex.slice(1)}`;
-function vector(size, note, scale, { mono = false, dots = DOTS, body = THIN, place = PLACE } = {}) {
+function vector(size, note, scale, { mono = false, dots = DOTS, body = THIN, place = PLACE, look = NIGHT } = {}) {
   const at = (v) => +(size / 2 + (v - 128) * scale).toFixed(3);
   const shaded = (path, w) => `<path android:pathData="${path}">
                 <aapt:attr name="android:fillColor">
@@ -107,8 +116,8 @@ function vector(size, note, scale, { mono = false, dots = DOTS, body = THIN, pla
         <group>
             ${side(false)}
         </group>
-        ${mono ? `<path android:fillColor="#FFFFFFFF" android:pathData="${body.join(' ')}" />` : `${shaded(body[0], BODY)}
-        ${shaded(body[1], HEAD)}`}
+        ${mono ? `<path android:fillColor="#FFFFFFFF" android:pathData="${body.join(' ')}" />` : `${shaded(body[0], look.body)}
+        ${shaded(body[1], look.head)}`}
     </group>
 </vector>
 `;
@@ -128,19 +137,25 @@ put(here(`${drawables}/ic_launcher_foreground.xml`), vector(108, 'The Hearth but
 put(here(`${drawables}/ic_launcher_background.xml`), backdrop('The sky behind the butterfly.', SKY));
 put(here(`${drawables}/ic_launcher_monochrome.xml`), vector(108, 'The themed (single colour) launcher icon.', 0.3, { mono: true, place: LAUNCHER }));
 put(here(`${drawables}/hearth_mark.xml`), vector(108, 'The Hearth butterfly for the square tile on the sign-in screen.', 0.42));
+put(here(`${drawables}/hearth_mark_day.xml`), vector(108, 'The same for the light theme, with a dark body.', 0.42, { look: DAY }));
 put(here(`${drawables}/ic_stat_hearth.xml`), vector(24, 'The Hearth butterfly for the status bar.', 0.126, { mono: true, place: { x: 112, y: 133.5 }, dots: BIG_DOTS, body: THICK }));
 put(here('desktop/hearth-app/ui/icons/hearth.svg'), full);
 put(here('site/assets/hearth.svg'), full);
+put(here('site/assets/hearth-day.svg'), rounded({}, DAY));
 put(here('site/assets/favicon.svg'), tiny);
 
 const web = option('web') && resolve(option('web')), server = option('server') && resolve(option('server'));
 if (web) {
   put(join(web, 'public/icon.svg'), full);
   put(join(web, 'public/favicon.svg'), tiny);
-  put(join(web, 'public/icons/tile.svg'), framed);
+  put(join(web, 'public/icons/tile.svg'), framed(NIGHT));
+  put(join(web, 'public/icons/tile-day.svg'), framed(DAY));
 }
 if (server) {
   put(join(server, 'server/src/admin/hearth.svg'), full);
+  put(join(server, 'server/src/admin/hearth-day.svg'), rounded({}, DAY));
+  put(join(server, 'server/src/admin/tile.svg'), framed(NIGHT));
+  put(join(server, 'server/src/admin/tile-day.svg'), framed(DAY));
   put(join(server, 'server/src/admin/favicon.svg'), tiny);
 }
 
@@ -197,7 +212,8 @@ for (const app of ['hearth-app/ui/icons', 'hearth-launch/ui', 'hearth-setup/ui']
 }
 const mine = 'desktop/hearth-app/ui/icons';
 put(here(`${mine}/hearth.png`), await png(full, 64));
-put(here(`${mine}/hearth-tile.png`), await png(square, 256));
+put(here(`${mine}/hearth-tile.png`), await png(square(NIGHT), 256));
+put(here(`${mine}/hearth-tile-day.png`), await png(square(DAY), 256));
 // the installer and splash: the butterfly before and after its colours come in (hearth.slint adds the dots)
 put(here('desktop/hearth-setup/ui/butterfly.png'), await png(svg(art({ dots: {} })), 256));
 put(here('desktop/hearth-setup/ui/butterfly-empty.png'), await png(svg(art({ dots: {}, flat: '#4C7C98' })), 256));

@@ -23,6 +23,7 @@ p{margin:0}
 .sky{background:linear-gradient(var(--sky),var(--sky3));border-bottom:1px solid var(--line)}
 .nav{display:flex;align-items:center;justify-content:space-between;padding:16px 0}
 .nav a{text-decoration:none;color:var(--caption)}
+[data-theme=light] .night,[data-theme=dark] .day,[data-theme=black] .day{display:none}
 .brand{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:600}
 nav{display:flex;align-items:center;gap:26px}
 nav a:not(.pill):hover{text-decoration:underline;text-underline-offset:4px}

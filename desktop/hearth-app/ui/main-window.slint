@@ -138,7 +138,8 @@ component SignInView inherits Rectangle {
                         letter: "";
                         fill: MainState.me.fill;
                         // your picture once known, otherwise the Hearth mark (as on Android)
-                        picture: MainState.me.has-picture ? MainState.me.picture : @image-url("icons/hearth-tile.png");
+                        picture: MainState.me.has-picture ? MainState.me.picture : H.mode == 0 ? @image-url("icons/hearth-tile-day.png") : @image-url("icons/hearth-tile.png");
+                        day-mark: !MainState.me.has-picture && H.mode == 0;
                         has-picture: true;
                         status: "offline";
                     }

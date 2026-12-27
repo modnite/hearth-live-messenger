@@ -4,6 +4,7 @@ One entry per release. All dates are 2026.
 
 ## Unreleased
 - The icon is the dark one everywhere, in light mode too, and the butterfly sits in the middle of it.
+- In the light theme the Hearth picture on the sign-in screen has a day sky, so it blends in.
 
 ## 1.26.0 (26 Dec)
 - Calls have their own encryption key, in chats without encryption too. It starts once the server and everyone's app are up to date.

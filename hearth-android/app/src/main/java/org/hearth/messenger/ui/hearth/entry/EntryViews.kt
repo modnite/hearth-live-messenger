@@ -111,7 +111,7 @@ fun SignInView(
     // A phone on its side: the mark on the left and the form on the right, so Sign in stays on screen.
     val side = maxWidth > maxHeight && maxHeight < 480.dp
     val brand: @Composable () -> Unit = {
-            FramedTile(104.dp, online = false) { if (state.logo.url != null) PictureFill(state.logo) else AppMark() }
+            FramedTile(104.dp, online = false, frame = if (state.logo.url == null) appMarkFrame() else null) { if (state.logo.url != null) PictureFill(state.logo) else AppMark() }
             Text(if (state.creating) "Create an account" else "Sign in", style = H.body.copy(fontSize = 26.sp, lineHeight = 35.sp, color = H.Section), modifier = Modifier.padding(top = 12.dp))
     }
     val form: @Composable ColumnScope.() -> Unit = {
@@ -181,14 +181,21 @@ fun SignInView(
     }
 }
 
-/** The Hearth app mark: the butterfly on Hearth's night sky, the same in every theme. */
+/** The Hearth app mark: the butterfly on a night sky, or on a day sky with a dark body in the light theme.
+ *  The colours are those of tools/app-icon/make.mjs (NIGHT and DAY). */
 @Composable
 fun AppMark(modifier: Modifier = Modifier) {
-    val sky = org.hearth.messenger.ui.hearth.Palette.Dark
-    Box(modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sky.Sky2, sky.Sky3))), contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(org.hearth.messenger.R.drawable.hearth_mark), null, Modifier.fillMaxSize())
+    val dark = org.hearth.messenger.ui.hearth.HearthLook.dark
+    val sky = if (dark) listOf(Color(0xFF1E5677), Color(0xFF15303F)) else listOf(Color(0xFF55B3DF), Color(0xFFD3EDF8))
+    val butterfly = if (dark) org.hearth.messenger.R.drawable.hearth_mark else org.hearth.messenger.R.drawable.hearth_mark_day
+    Box(modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(sky)), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(butterfly), null, Modifier.fillMaxSize())
     }
 }
+
+/** The frame around the mark in the light theme; null in the dark one, which has the usual grey frame. */
+private fun appMarkFrame() = if (org.hearth.messenger.ui.hearth.HearthLook.dark) null
+    else androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.White, Color(0xFFCFE8F4)))
 
 @Immutable
 data class FirstLookState(
