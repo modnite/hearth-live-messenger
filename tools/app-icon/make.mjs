@@ -12,7 +12,7 @@ const option = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.s
 // ---- the drawing, in the butterfly's own space: body upright at x = 0, right wing drawn, left one mirrored ----
 // Behind it: Hearth's night sky, the two colours of the header in the dark theme (HearthPalette.kt, Sky2 and Sky3).
 // It is the same in light and dark mode (che, Dec 27).
-const SKY = { top: '#1E5677', low: '#15303F' };
+const SKY = { top: '#2F86B5', low: '#12293A' };
 const BODY = { top: '#F2F8FC', low: '#A9C6DA', y: [-35, 60] }, HEAD = { top: '#FFFFFF', low: '#BCD4E4', y: [-60, -36] };
 const UPPER = 'M13,2 C17,-12 19,-30 19,-47 A45,45 0 1 1 64,-2 C46,-2 30,3 13,2Z';
 const LOWER = 'M13,12 C28,13 42,9 54,9 A33,33 0 1 1 21,42 C21,30 19,20 13,12Z';
@@ -44,7 +44,7 @@ const DAY = {
   sky: { top: '#55B3DF', low: '#D3EDF8' }, frame: { top: '#FFFFFF', low: '#CFE8F4' },
   body: { ...BODY, top: '#4E6C88', low: '#1A2733' }, head: { ...HEAD, top: '#7C9BB8', low: '#2F4358' },
 };
-const NIGHT = { sky: SKY, frame: { top: '#C4CACE', low: '#C4CACE' }, body: BODY, head: HEAD };
+const NIGHT = { sky: SKY, frame: { top: '#7FB2CC', low: '#3A6880' }, body: BODY, head: HEAD };
 
 // ---- svg ----
 const stops = (w) => `<stop offset="0" stop-color="${w.top}"/><stop offset="1" stop-color="${w.low}"/>`;
@@ -216,5 +216,5 @@ put(here(`${mine}/hearth-tile.png`), await png(square(NIGHT), 256));
 put(here(`${mine}/hearth-tile-day.png`), await png(square(DAY), 256));
 // the installer and splash: the butterfly before and after its colours come in (hearth.slint adds the dots)
 put(here('desktop/hearth-setup/ui/butterfly.png'), await png(svg(art({ dots: {} })), 256));
-put(here('desktop/hearth-setup/ui/butterfly-empty.png'), await png(svg(art({ dots: {}, flat: '#4C7C98' })), 256));
+put(here('desktop/hearth-setup/ui/butterfly-empty.png'), await png(svg(art({ dots: {}, flat: '#7FB2CC' })), 256));
 await browser.close();
