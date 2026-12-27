@@ -2,9 +2,11 @@
 
 One entry per release. All dates are 2026.
 
-## Unreleased
+## 1.27.0 (27 Dec)
 - The icon is the dark one everywhere, in light mode too, and the butterfly sits in the middle of it.
 - In the light theme the Hearth picture on the sign-in screen has a day sky, so it blends in.
+- The light, dark and black themes have the colours of the new icon. The accents match its wings, and orange is new.
+- A photo or video you take in a chat is saved to the phone's gallery before it is sent.
 
 ## 1.26.0 (26 Dec)
 - Calls have their own encryption key, in chats without encryption too. It starts once the server and everyone's app are up to date.
