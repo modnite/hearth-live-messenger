@@ -48,7 +48,7 @@ class BackupNowShotTest {
     private fun Home(connected: Boolean, sync: BackupSync.Now) = HearthTheme {
         Column(Modifier.fillMaxSize().background(H.Surface)) {
             SkyHeader(
-                MeHeader("b", Presence.Online, "Available", "Writing the new skin spec", Picture(fallback = Color(0xFFFFA94D))), "", {}, "Search chats and messages", {}, {}, {},
+                MeHeader("b", Presence.Online, "Available", "Writing the new skin spec", Picture(fallback = Color(0xFFFFA94D))), "", {}, "Search chats", {}, {}, {},
                 tabs = { HeaderTabs(listOf("Chats", "Contacts", "Settings"), 0, {}) },
             )
             ChatsList(SampleChats, archived = 2, onOpen = {}, onMenu = {}, onArchived = {}, onNewChat = {}, modifier = Modifier.weight(1f))

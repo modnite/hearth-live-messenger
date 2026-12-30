@@ -1,7 +1,7 @@
 // Options: page list on the left (Hearth Live Messenger for Android's page names), one card of rows on the right.
 import { H, T } from "theme.slint";
 import { G, Glyph, PillButton, PillKind, WordButton, Row, SearchPill, HearthField, HearthSwitch, FramedTile, HScroll,
-         HearthSpinner, HearthProgress, HearthSlider, DialogCard, ScaleRepaint } from "parts.slint";
+         HearthSpinner, HearthProgress, HearthSlider, DialogCard, ScaleRepaint , CapsTitle } from "parts.slint";
 import { PacksCard } from "packs.slint";
 
 export struct SettingItem {
@@ -128,12 +128,10 @@ export component OptionsWindow inherits Window {
                                 for it[i] in root.items: Rectangle {
                                     min-height: it.kind == "title" ? 34px : (it.working || it.note != "") ? 58px : it.kind == "line" ? 1px : it.kind == "picture" ? 84px : (it.kind == "field" || it.kind == "password") ? 64px : 46px;
                                     if i != root.items.length - 1 && it.kind != "title" && it.kind != "line": Rectangle { y: parent.height - 1px; height: 1px; background: H.line-soft; }
-                                    if it.kind == "title": Text {
+                                    if it.kind == "title": CapsTitle {
                                         x: 0;
                                         y: parent.height - self.height - 4px;
-                                        text: it.label;
-                                        font-size: T.section;
-                                        color: H.section;
+                                        text: it.label.to-uppercase();
                                     }
                                     if it.kind == "switch": HorizontalLayout {
                                         spacing: 12px;

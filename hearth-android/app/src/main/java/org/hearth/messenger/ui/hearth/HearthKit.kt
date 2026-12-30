@@ -187,15 +187,15 @@ fun PillTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
     }
 }
 
-/** The rounded search field on the sky ("Search chats and messages"). */
+/** The rounded search field on the sky ("Search chats"). */
 @Composable
 fun SearchPill(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     BasicTextField(
         value, onChange, singleLine = true, textStyle = H.body.copy(fontSize = 13.sp), cursorBrush = SolidColor(H.Accent),
         modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(H.Surface).border(1.dp, H.Field, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                if (value.isEmpty()) Text(hint, style = H.body.copy(fontSize = 13.sp, color = H.FieldText))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(H.InputFill).border(1.dp, H.InputLine, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                if (value.isEmpty()) Text(hint, style = H.body.copy(fontSize = 13.sp, color = H.Hint))
                 inner()
             }
         },
@@ -210,8 +210,8 @@ fun HearthField(value: String, onChange: (String) -> Unit, hint: String, modifie
         visualTransformation = visual, keyboardOptions = keyboard, keyboardActions = keyboardActions,
         modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->
-            Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).clip(RoundedCornerShape(5.dp)).background(H.Surface).border(1.dp, H.Field, RoundedCornerShape(5.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
-                if (value.isEmpty()) Text(hint, style = H.body.copy(color = H.FieldText))
+            Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).clip(RoundedCornerShape(5.dp)).background(H.InputFill).border(1.dp, H.Field, RoundedCornerShape(5.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                if (value.isEmpty()) Text(hint, style = H.body.copy(color = H.Hint))
                 inner()
             }
         },
@@ -257,10 +257,19 @@ fun HearthSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier
     }
 }
 
-/** .cb: the square check box. */
+/** .cb: the check box: a white tick on the accent, as on the desktop app and the web. */
 @Composable
 fun HearthCheck(on: Boolean, modifier: Modifier = Modifier) {
-    Box(modifier.size(15.dp).background(if (on) H.Sky else H.Surface).border(1.dp, if (on) H.CheckOn else H.PlainLine))
+    val shape = RoundedCornerShape(3.dp)
+    Box(
+        modifier.size(17.dp).clip(shape).background(if (on) H.CheckOn else H.InputFill).border(1.dp, if (on) H.CheckOn else H.Field, shape).drawBehind {
+            if (!on) return@drawBehind
+            // Drawn on an 11 x 9 grid in the middle of the box.
+            val u = size.width / 17f; val x = 3f * u; val y = 4f * u
+            val tick = androidx.compose.ui.graphics.Path().apply { moveTo(x + u, y + 4.5f * u); lineTo(x + 4f * u, y + 7.5f * u); lineTo(x + 10f * u, y + u) }
+            drawPath(tick, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(1.8f * u))
+        },
+    )
 }
 
 /** .tg: a small tag at the end of a row ("this device", "server feature"). */

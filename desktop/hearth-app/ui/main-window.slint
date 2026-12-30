@@ -437,29 +437,46 @@ component ContactRow inherits Row {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if data.kind == "request": WordButton {
-            text: "Accept";
-            link: true;
-            font-size: T.small;
-            clicked => { MainState.row-menu(root.index, "accept"); }
+        if data.kind == "request": VerticalLayout {
+            alignment: center;
+            PillButton {
+                text: "Accept";
+                kind: PillKind.primary;
+                min-height: 24px;
+                border-radius: 12px;
+                min-width: self.label-width + 22px;
+                clicked => { MainState.row-menu(root.index, "accept"); }
+            }
         }
-        if data.kind == "request": WordButton {
-            text: "Ignore";
-            link: true;
-            font-size: T.small;
-            clicked => { MainState.row-menu(root.index, "ignore"); }
+        if data.kind == "request": VerticalLayout {
+            alignment: center;
+            PillButton {
+                text: "Ignore";
+                min-height: 24px;
+                border-radius: 12px;
+                min-width: self.label-width + 22px;
+                clicked => { MainState.row-menu(root.index, "ignore"); }
+            }
         }
-        if data.kind == "blocked": WordButton {
-            text: "Unblock";
-            link: true;
-            font-size: T.small;
-            clicked => { MainState.row-menu(root.index, "unblock"); }
+        if data.kind == "blocked": VerticalLayout {
+            alignment: center;
+            PillButton {
+                text: "Unblock";
+                min-height: 24px;
+                border-radius: 12px;
+                min-width: self.label-width + 22px;
+                clicked => { MainState.row-menu(root.index, "unblock"); }
+            }
         }
-        if data.kind == "sent": WordButton {
-            text: "Cancel";
-            link: true;
-            font-size: T.small;
-            clicked => { MainState.row-menu(root.index, "cancel"); }
+        if data.kind == "sent": VerticalLayout {
+            alignment: center;
+            PillButton {
+                text: "Cancel";
+                min-height: 24px;
+                border-radius: 12px;
+                min-width: self.label-width + 22px;
+                clicked => { MainState.row-menu(root.index, "cancel"); }
+            }
         }
         if data.count != "" && data.kind == "group": Text {
             text: data.count;
@@ -613,7 +630,7 @@ export component MainWindow inherits Window {
                     }
                     Rectangle { width: 4px; }
                     IconButton { glyph: G.add-person; tip: "Add a contact"; clicked => { MainState.add-contact(); } }
-                    IconButton { glyph: G.group; tip: "New group"; clicked => { MainState.new-group(); } }
+                    IconButton { glyph: G.add-group; size: 19px; tip: "New group"; clicked => { MainState.new-group(); } }
                     IconButton { glyph: G.menu; size: 16px; tip: "Menu"; clicked => { root.main-menu-open = true; } }
                 }
                 // Chats | Contacts inside the header, under the search bar (che, Dec 20)

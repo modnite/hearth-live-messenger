@@ -57,7 +57,7 @@ class HearthScreensShotTest {
     @Test fun chatsTab() = shot("a1-chats", 390, 844) {
         HearthTheme {
             Column(Modifier.fillMaxSize().background(Color.White)) {
-                SkyHeader(me, "", {}, "Search chats and messages", {}, {}, {})
+                SkyHeader(me, "", {}, "Search chats", {}, {}, {})
                 ChatsList(SampleChats, archived = 2, onOpen = {}, onMenu = {}, onArchived = {}, onNewChat = {}, modifier = Modifier.weight(1f))
                 PillTabs(listOf("Chats", "Contacts", "Settings"), 0, {})
             }
@@ -91,7 +91,7 @@ class HearthScreensShotTest {
     @Test fun chatsTabsOnTop() = shot("h1-chats-tabs-top", 390, 844) {
         HearthTheme {
             Column(Modifier.fillMaxSize().background(Color.White)) {
-                SkyHeader(me, "", {}, "Search chats and messages", {}, {}, {}, tabs = { org.hearth.messenger.ui.hearth.HeaderTabs(listOf("Chats", "Contacts", "Settings"), 0, {}) }, actions = {
+                SkyHeader(me, "", {}, "Search chats", {}, {}, {}, tabs = { org.hearth.messenger.ui.hearth.HeaderTabs(listOf("Chats", "Contacts", "Settings"), 0, {}) }, actions = {
                     org.hearth.messenger.ui.hearth.HearthIconButton({}) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.PersonAdd, null, tint = H.Section, modifier = Modifier.size(22.dp)) }
                     org.hearth.messenger.ui.hearth.HearthIconButton({}) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.GroupAdd, null, tint = H.Section, modifier = Modifier.size(22.dp)) }
                     org.hearth.messenger.ui.hearth.HearthIconButton({}) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Menu, null, tint = H.Section, modifier = Modifier.size(20.dp)) }

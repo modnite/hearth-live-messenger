@@ -42,7 +42,7 @@ data class GroupInfo(
 fun GroupDetailsView(
     g: GroupInfo, onBack: (() -> Unit)?, onEdit: () -> Unit, onChangePicture: () -> Unit, onMakeMaker: (GroupMember) -> Unit,
     onRemove: (GroupMember) -> Unit, onAddPeople: () -> Unit, onMedia: () -> Unit, onMute: () -> Unit, onNotify: () -> Unit,
-    onInvite: () -> Unit, onEncryption: () -> Unit, onArchive: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier,
+    onInvite: () -> Unit, onArchive: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier,
     onBlock: (() -> Unit)? = null, showInvite: Boolean = true, error: String? = null,
 ) {
     Column(modifier.fillMaxSize().background(H.Surface)) {
@@ -52,7 +52,7 @@ fun GroupDetailsView(
         if (!pane) TitleBar(g.name, onBack) { if (!g.dm) BarWord("Edit", onEdit) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Row(
-                Modifier.fillMaxWidth().then(if (pane) Modifier.sky().heightIn(min = 117.dp) else Modifier.background(H.TagServer)).padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().sky().heightIn(min = if (pane) 117.dp else 0.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 FramedTile(72.dp, true) { PictureFill(g.picture) }
@@ -85,7 +85,7 @@ fun GroupDetailsView(
                 if (!folded) offline.forEach { member(it) }
             }
             Text(
-                "＋ Add people (your contacts)", style = H.bold.copy(color = H.Accent),
+                "+ Add people", style = H.bold.copy(color = H.Accent),
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onAddPeople).padding(horizontal = 16.dp, vertical = 8.dp),
             )
             }
@@ -93,7 +93,7 @@ fun GroupDetailsView(
             SettingRow("Mute this chat", g.muteValue, onClick = onMute)
             SettingRow("Notify me", g.notifyValue, onClick = onNotify)
             if (showInvite && !g.dm) SettingRow("Invite someone by link", onClick = onInvite)
-            if (g.encrypted) SettingRow("End-to-end encrypted", onClick = onEncryption)
+            if (g.encrypted) SettingRow("End-to-end encrypted", "On")
             SettingRow(if (g.archived) "Move out of the archive" else "Archive this chat", onClick = onArchive)
             if (g.dm) { if (onBlock != null) SettingRow(if (g.blocked) "Unblock" else "Block", danger = !g.blocked, onClick = onBlock) }
             else SettingRow("Leave group", danger = true, onClick = onLeave)

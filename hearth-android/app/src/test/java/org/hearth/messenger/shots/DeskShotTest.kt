@@ -48,7 +48,7 @@ class DeskShotTest {
         HearthTheme {
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.width(listWidth.dp).fillMaxHeight().background(Color.White)) {
-                    SkyHeader(me, "", {}, "Search chats and messages", {}, {}, {})
+                    SkyHeader(me, "", {}, "Search chats", {}, {}, {})
                     ChatsList(SampleChats, 2, {}, {}, {}, {}, Modifier.weight(1f), selected = "2")
                     PillTabs(listOf("Chats", "Contacts", "Settings"), 0, {})
                 }
@@ -64,7 +64,7 @@ class DeskShotTest {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(H.Line))
                     GroupDetailsView(
                         GroupInfo("mira", "Writing the new skin spec", mira, emptyList(), "24 items", "Off", "All", true, dm = true),
-                        null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, Modifier.width(340.dp), onBlock = {}, showInvite = false,
+                        null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, Modifier.width(340.dp), onBlock = {}, showInvite = false,
                     )
                 }
             }

@@ -55,7 +55,6 @@ fun HearthRoomDetails(nav: NavHostController, roomId: String, embedded: Boolean 
     var muting by remember { mutableStateOf(false) }
     var notifying by remember { mutableStateOf(false) }
     var pictureMenu by remember { mutableStateOf(false) }
-    var encryption by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(room?.isDm) { if (room?.isDm == true) runCatching { app.repo.refreshBlocked() } }
@@ -112,7 +111,7 @@ fun HearthRoomDetails(nav: NavHostController, roomId: String, embedded: Boolean 
                 if (mutedUntil != null) scope.launch { runCatching { app.repo.setMuted(roomId, null) }.onFailure { error = it.message } }
                 else muting = true
             },
-            onNotify = { notifying = true }, onInvite = {}, onEncryption = { encryption = true },
+            onNotify = { notifying = true }, onInvite = {},
             onArchive = { scope.launch { runCatching { app.repo.archive(roomId, !room.archived) }.onFailure { error = it.message } } },
             onLeave = { leaving = true },
             modifier = Modifier.padding(start = startEdge, end = endEdge),
@@ -165,7 +164,6 @@ fun HearthRoomDetails(nav: NavHostController, roomId: String, embedded: Boolean 
             },
             onDismiss = { notifying = false },
         )
-        if (encryption) HearthDialog("End-to-end encrypted", "OK", onConfirm = {}, onDismiss = { encryption = false })
         if (addingPeople) {
             val chosen = remember { mutableStateListOf<String>() }
             val inGroup = room.members.map { it.id }.toSet()

@@ -71,7 +71,7 @@ class ChatSheetsShotTest {
                     ),
                     "24 items", "Off · 1 hour · 8 hours · a week · until I turn it off", "All · only when someone names me · nothing", true,
                 ),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
             )
         }
     }

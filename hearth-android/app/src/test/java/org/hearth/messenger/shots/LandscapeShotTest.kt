@@ -64,7 +64,7 @@ class LandscapeShotTest {
     @Test fun chatsLandscape() = shot("l1-chats", 780, 360) {
         S23 {
             Column(Modifier.fillMaxSize().background(Color.White)) {
-                ShortHomeHeader(me, "", {}, "Search chats and messages", listOf("Chats", "Contacts", "Settings"), 0, {}, {}, {}, onNewChat = {})
+                ShortHomeHeader(me, "", {}, "Search chats", listOf("Chats", "Contacts", "Settings"), 0, {}, {}, {}, onNewChat = {})
                 ChatsList(SampleChats, 2, {}, {}, {}, {}, Modifier.weight(1f), showNewChat = false)
             }
         }
@@ -112,7 +112,7 @@ class LandscapeShotTest {
     @Test fun chatsLandscapeRight() = shot("l1r-chats", 780, 360) {
         S23(right = true) {
             Column(Modifier.fillMaxSize().background(Color.White)) {
-                ShortHomeHeader(me, "", {}, "Search chats and messages", listOf("Chats", "Contacts", "Settings"), 0, {}, {}, {}, onNewChat = {})
+                ShortHomeHeader(me, "", {}, "Search chats", listOf("Chats", "Contacts", "Settings"), 0, {}, {}, {}, onNewChat = {})
                 ChatsList(SampleChats, 2, {}, {}, {}, {}, Modifier.weight(1f), showNewChat = false)
             }
         }
