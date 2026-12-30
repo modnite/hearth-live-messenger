@@ -97,7 +97,7 @@ class ChatSheetsShotTest {
                     {}, {}, {}, Modifier.weight(1f),
                 )
                 EmojiPanel(
-                    listOf("Emoji", "Stickers", "GIFs"), 0, {}, "", {},
+                    listOf("Emoji", "GIFs", "Stickers"), 0, {}, "", {},
                     listOf("😀", "😂", "😍", "😉", "😎", "🥳", "😴", "🤔", "👍", "🙏", "🔥", "🎉", "❤️", "😢", "😮", "🙌"), {},
                     Modifier.height(270.dp),
                 )

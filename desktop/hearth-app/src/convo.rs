@@ -542,7 +542,7 @@ impl Conv {
                         fill: name_colour(live.name(), live.avatar_color.as_deref()),
                         has_picture: pic.is_some(),
                         picture: pic.map(|p| p.0).unwrap_or_default(),
-                        role: if id == owner { "owner".into() } else { SharedString::new() },
+                        role: if id == owner { "maker".into() } else { SharedString::new() },
                     }
                 })
                 .collect();
