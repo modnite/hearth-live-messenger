@@ -168,7 +168,7 @@ component SignInView inherits Rectangle {
                         if MainState.server-info != "": Text {
                             text: MainState.server-info;
                             font-size: T.tiny;
-                            color: H.sq-online;
+                            color: H.green-text;
                             overflow: elide;
                         }
                         user := HearthField {
@@ -331,7 +331,7 @@ component ChatRow inherits Row {
                     text: data.preview;
                     font-family: T.font;
                     font-size: T.small;
-                    color: data.preview-kind == "typing" ? H.typing : data.preview-kind == "call" ? H.sq-online : H.text-soft;
+                    color: data.preview-kind == "typing" ? H.typing : data.preview-kind == "call" ? H.green-text : H.text-soft;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
@@ -357,7 +357,7 @@ component ChatRow inherits Row {
                     HorizontalLayout {
                         padding-left: 5px;
                         padding-right: 5px;
-                        Text { text: data.unread; font-family: T.font; font-size: 10.5px; font-weight: 600; color: white; vertical-alignment: center; horizontal-alignment: center; }
+                        Text { text: data.unread; font-family: T.font; font-size: 10.5px; font-weight: 600; color: H.on-bar; vertical-alignment: center; horizontal-alignment: center; }
                     }
                 }
             }
@@ -483,7 +483,7 @@ component ContactRow inherits Row {
                         font-family: T.font;
                         font-size: 10.5px;
                         font-weight: 600;
-                        color: white;
+                        color: H.on-bar;
                         vertical-alignment: center;
                         horizontal-alignment: center;
                     }
@@ -697,7 +697,7 @@ export component MainWindow inherits Window {
                 drop-shadow-blur: 6px;
                 drop-shadow-offset-y: 2px;
                 drop-shadow-color: #00000050;
-                Text { text: "+"; font-size: 26px; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: "+"; font-size: 26px; color: H.on-bar; horizontal-alignment: center; vertical-alignment: center; }
                 nc := TouchArea { mouse-cursor: pointer; clicked => { MainState.new-chat(); } }
             }
         }

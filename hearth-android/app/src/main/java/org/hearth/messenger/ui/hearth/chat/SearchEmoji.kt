@@ -59,7 +59,7 @@ fun SearchResultsView(
             Modifier.fillMaxWidth().background(H.bar).statusBarsPadding().padding(start = 16.dp + sideEdges().first, end = 16.dp + sideEdges().second, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("‹", style = H.body.copy(fontSize = 22.sp, color = Color.White), modifier = Modifier.clickable(onClick = onBack))
+            Text("‹", style = H.body.copy(fontSize = 22.sp, color = H.OnBar), modifier = Modifier.clickable(onClick = onBack))
             BasicTextField(
                 query, onQuery, singleLine = true, textStyle = H.body.copy(fontSize = 13.sp, color = H.FieldText), cursorBrush = SolidColor(H.Accent),
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(H.InputFill).padding(horizontal = 12.dp, vertical = 6.dp),

@@ -120,7 +120,7 @@ fun SignInView(
                     HearthField(state.server, onServer, "Server", keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
                     // The line's room is reserved from the start, so nothing moves when the server answers.
                     Box(Modifier.fillMaxWidth().height(16.dp)) {
-                        if (state.serverInfo != null) Text(state.serverInfo, maxLines = 1, style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp, color = if (org.hearth.messenger.ui.hearth.HearthLook.dark) H.SqOnline else Color(0xFF2E7D32)))
+                        if (state.serverInfo != null) Text(state.serverInfo, maxLines = 1, style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp, color = H.GreenText))
                     }
                     if (state.creating && state.inviteRequired) HearthField(state.invite, onInvite, "Invite code or house key", keyboard = KeyboardOptions(imeAction = ImeAction.Next))
                     if (state.creating) HearthField(state.displayName, onDisplayName, "Your name", keyboard = KeyboardOptions(imeAction = ImeAction.Next))

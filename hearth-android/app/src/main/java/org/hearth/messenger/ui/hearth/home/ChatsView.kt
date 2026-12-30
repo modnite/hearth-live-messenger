@@ -113,7 +113,7 @@ fun ChatRow(item: ChatItem, onClick: () -> Unit, onLongClick: () -> Unit, select
         FramedTile(if (compact) 36.dp else 48.dp, item.online) { PictureFill(item.picture) }
         Column(Modifier.weight(1f)) {
             Text(item.title, style = H.bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val color = when (item.kind) { PreviewKind.Typing -> H.Typing; PreviewKind.InCall -> if (org.hearth.messenger.ui.hearth.HearthLook.dark) H.SqOnline else Color(0xFF2E9E4F); else -> H.TextSoft }
+            val color = when (item.kind) { PreviewKind.Typing -> H.Typing; PreviewKind.InCall -> H.GreenText; else -> H.TextSoft }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.kind == PreviewKind.Locked) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, null, tint = H.TextSoft, modifier = Modifier.size(12.dp).padding(end = 3.dp))
                 Text(item.preview, style = H.small.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -137,7 +137,7 @@ fun BoxScope.NewChatButton(onClick: () -> Unit) {
         Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 18.dp).size(56.dp).shadow(6.dp, shape).clip(shape)
             .background(H.bar).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text("+", style = H.body.copy(fontSize = 28.sp, lineHeight = 30.sp, color = Color.White)) }
+    ) { Text("+", style = H.body.copy(fontSize = 28.sp, lineHeight = 30.sp, color = H.OnBar)) }
 }
 
 /** The Chats tab under the header: the list, the Archived link, and the New chat button over it. */

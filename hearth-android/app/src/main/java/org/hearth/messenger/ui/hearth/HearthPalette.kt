@@ -53,6 +53,7 @@ data class Palette(
     val Online: Color,
     val Offline: Color,
     val SqOnline: Color,
+    val GreenText: Color,
     val SqBusy: Color,
     val SqAway: Color,
     val SqOffline: Color,
@@ -144,6 +145,7 @@ data class Palette(
         InputLine = InputLine.retint(hue, saturation),
         Hint = Hint.retint(hue, saturation),
         CheckOn = CheckOn.retint(hue, saturation),
+        OnBar = wordsOn(BarBottom.retint(hue, saturation), hue, saturation),
     )
 
     companion object {
@@ -192,6 +194,7 @@ data class Palette(
         Online = Color(0xFF4CC04C),
         Offline = Color(0xFFC0CAD2),
         SqOnline = Color(0xFF3FB53F),
+        GreenText = Color(0xFF256B25),
         SqBusy = Color(0xFFDD3333),
         SqAway = Color(0xFFE9A31A),
         SqOffline = Color(0xFFAAAAAA),
@@ -271,6 +274,7 @@ data class Palette(
         Online = Color(0xFF4CC04C),
         Offline = Color(0xFF4B5D6B),
         SqOnline = Color(0xFF3FB53F),
+        GreenText = Color(0xFF8BE08B),
         SqBusy = Color(0xFFDD3333),
         SqAway = Color(0xFFE9A31A),
         SqOffline = Color(0xFF6E7B85),
@@ -350,6 +354,7 @@ data class Palette(
         Online = Color(0xFF4CC04C),
         Offline = Color(0xFF4B5D6B),
         SqOnline = Color(0xFF3FB53F),
+        GreenText = Color(0xFF8BE08B),
         SqBusy = Color(0xFFDD3333),
         SqAway = Color(0xFFE9A31A),
         SqOffline = Color(0xFF6E7B85),
@@ -399,15 +404,20 @@ internal fun Color.retint(hue: Float, saturation: Float): Color {
     return Color(ColorUtils.HSLToColor(hsl)).asBrightAs(this).copy(alpha = alpha)
 }
 
+/** Words and icons on the bar, badges and buttons: white, or a near-black of the same hue on the bright ones (yellow, teal, green), where white is too faint. */
+fun wordsOn(back: Color, hue: Float, saturation: Float): Color =
+    if (brightness(back) > 0.26f) Color(0xFF041B29).retint(hue, saturation) else Color.White
+
+private fun brightness(c: Color) = 0.2126f * c.red * c.red + 0.7152f * c.green * c.green + 0.0722f * c.blue * c.blue
+
 /**
  * A turned colour brought closer to the brightness the eye sees in the blue it replaces, so words stay readable on it: purple, blue and red get
  * lighter, yellow and green a little darker. Not all of the way, which turns red to salmon and yellow to brown. Squares stand in for the exact
  * sRGB curve, so every Hearth app works out the same colour.
  */
 private fun Color.asBrightAs(like: Color): Color {
-    fun y(c: Color) = 0.2126f * c.red * c.red + 0.7152f * c.green * c.green + 0.0722f * c.blue * c.blue
-    val have = y(this)
-    val want = y(like)
+    val have = brightness(this)
+    val want = brightness(like)
     if (have <= 0f || have >= 1f) return this
     val up = 0.6f * (want - have) / (1f - have)
     val down = Math.cbrt((want / have).toDouble()).toFloat()
