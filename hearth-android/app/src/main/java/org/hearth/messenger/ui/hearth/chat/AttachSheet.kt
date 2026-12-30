@@ -37,7 +37,8 @@ enum class AttachKind(val label: String, val icon: ImageVector) {
     Gifs("GIFs", Icons.Filled.Gif), Stickers("Stickers", Icons.Filled.EmojiEmotions);
 
     companion object {
-        /** What the attach drawer offers: GIFs and stickers live behind the emoji button with emoji (che, Dec 20). */
+        /** What the attach drawer offers: GIFs and stickers live behind the emoji button with emoji (che, Dec 20). The nudge is
+         *  here only for who took it out of the message box, never in both (che, Dec 30). */
         val shown = listOf(Photos, Camera, Video, File, Voice, Nudge)
     }
 }
@@ -54,7 +55,7 @@ fun AttachDrawer(
     preview: SendPreview, onPick: (AttachKind) -> Unit, onQuality: (Boolean) -> Unit, onCaption: (String) -> Unit, onDismiss: () -> Unit,
     modifier: Modifier = Modifier, maxHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Infinity,
     // The drawer follows the finger: drag it down to close it, let go early and it springs back.
-    drag: SheetDrag = rememberSheetDrag(onDismiss), voiceNotes: Boolean = true,
+    drag: SheetDrag = rememberSheetDrag(onDismiss), voiceNotes: Boolean = true, nudge: Boolean = false,
 ) {
     Box(modifier.fillMaxWidth().clipToBounds()) {
         Column(
@@ -73,7 +74,7 @@ fun AttachDrawer(
             // In landscape the drawer can be shorter than its buttons: the part under the title scrolls.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    AttachKind.shown.filter { voiceNotes || it != AttachKind.Voice }.chunked(3).forEach { rowKinds ->
+                    AttachKind.shown.filter { (voiceNotes || it != AttachKind.Voice) && (nudge || it != AttachKind.Nudge) }.chunked(3).forEach { rowKinds ->
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             rowKinds.forEach { k ->
                                 Column(Modifier.weight(1f).clickable { onPick(k) }, horizontalAlignment = Alignment.CenterHorizontally) {

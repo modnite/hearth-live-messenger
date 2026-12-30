@@ -772,7 +772,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                                   AttachKind.Stickers -> openPanelOn(2)
                               }
                           },
-                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag, voiceNotes = voiceNotes,
+                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag, voiceNotes = voiceNotes, nudge = !nudgeInBar,
                           )
                     }
                 }
