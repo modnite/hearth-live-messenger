@@ -1313,13 +1313,9 @@ export component ConversationWindow inherits Window {
                     spacing: 14px;
                     padding-left: 8px;
                     alignment: start;
-                    for k in root.voice-notes-off ? [
+                    for k in [
                         { label: "Photos and videos", glyph: G.photos, what: 0 },
                         { label: "File", glyph: G.file, what: 1 },
-                    ] : [
-                        { label: "Photos and videos", glyph: G.photos, what: 0 },
-                        { label: "File", glyph: G.file, what: 1 },
-                        { label: "Voice note", glyph: G.mic, what: 2 },
                     ]: Rectangle {
                         width: 84px;
                         height: kv.preferred-height;
@@ -1342,8 +1338,7 @@ export component ConversationWindow inherits Window {
                             clicked => {
                                 root.drawer = 0;
                                 if (k.what == 0) { root.attach-photos(); }
-                                else if (k.what == 1) { root.attach(); }
-                                else { root.mic-start(); }
+                                else { root.attach(); }
                             }
                         }
                     }

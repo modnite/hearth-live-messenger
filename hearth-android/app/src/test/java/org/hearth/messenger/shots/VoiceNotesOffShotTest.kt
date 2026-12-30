@@ -24,7 +24,7 @@ class VoiceNotesOffShotTest {
                         listOf(Line.Msg("1", false, "mira says:", "beach on Saturday?", "9:30"), Line.Msg("2", true, "You say:", "yes! 10:30 at the station", "9:31"), Line.System("3", last)),
                         null, modifier = Modifier.fillMaxSize(),
                     )
-                    if (drawer) DrawerPlace(1, {}) { _, _ -> AttachDrawer(SendPreview(true, ""), {}, {}, {}, {}, maxHeight = AttachDrawerHeight, voiceNotes = !off) }
+                    if (drawer) DrawerPlace(1, {}) { _, _ -> AttachDrawer(SendPreview(true, ""), {}, {}, {}, {}, maxHeight = AttachDrawerHeight) }
                 }
                 Composer("", {}, {}, {}, {}, {}, {}, onNudge = {}, voiceNotes = !off)
             }
