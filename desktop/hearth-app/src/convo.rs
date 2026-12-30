@@ -403,6 +403,7 @@ impl Conv {
         });
         on!(on_composer_edited, |c, app, text, caret| c.composer_edited(&app, &text, caret.max(0) as usize));
         on!(on_mention_picked, |c, app, i| c.mention_picked(&app, i));
+        on!(on_preview_pick, |c, app, key| crate::emoji::preview(&app, &c, &key));
         on!(on_pick_sticker, |c, app, key| c.send_sticker(&app, &key));
         on!(on_pick_gif, |c, app, key| c.send_gif(&app, &key));
         wire_paste(&self.win, &self.room_id);

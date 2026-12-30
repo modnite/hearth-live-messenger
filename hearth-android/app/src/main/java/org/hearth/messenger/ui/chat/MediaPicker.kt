@@ -65,7 +65,7 @@ private sealed interface Results {
 
 /**
  * GIFs (and stickers on a server without its own): the ones you keep, and KLIPY search through the Hearth server (no key on the phone).
- * A tap sends, a long press keeps a result among your favourites.
+ * A tap picks (the drawer shows it large, with Send), a long press keeps a result among your favourites.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
