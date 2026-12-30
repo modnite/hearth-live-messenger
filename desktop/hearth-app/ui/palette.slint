@@ -29,6 +29,8 @@ export global H {
         let by = pow(want / have, 1 / 6);
         rgba(c.red * by, c.green * by, c.blue * by, c.alpha / 255)
     }
+    // words on the bar, badges and buttons, as wordsOn in HearthPalette.kt: a near-black of the same hue where white is too faint
+    pure function words-on(back: color) -> color { light-of(back) > 0.26 ? tint(#041b29) : #ffffff }
     out property <color> text: mode == 2 ? #E9F2F8FF : mode == 1 ? #E9F2F8FF : #1F2D3AFF;
     out property <color> text-soft: tint(mode == 2 ? #9BB4C6FF : mode == 1 ? #9BB4C6FF : #5F7383FF);
     out property <color> text-faint: mode == 2 ? #8FA0ADFF : mode == 1 ? #8FA0ADFF : #6F7D88FF;
@@ -73,6 +75,7 @@ export global H {
     out property <color> online: mode == 2 ? #4CC04CFF : mode == 1 ? #4CC04CFF : #4CC04CFF;
     out property <color> offline: tint(mode == 2 ? #4B5D6BFF : mode == 1 ? #4B5D6BFF : #C0CAD2FF);
     out property <color> sq-online: mode == 2 ? #3FB53FFF : mode == 1 ? #3FB53FFF : #3FB53FFF;
+    out property <color> green-text: mode == 2 ? #8BE08BFF : mode == 1 ? #8BE08BFF : #256B25FF;
     out property <color> sq-busy: mode == 2 ? #DD3333FF : mode == 1 ? #DD3333FF : #DD3333FF;
     out property <color> sq-away: mode == 2 ? #E9A31AFF : mode == 1 ? #E9A31AFF : #E9A31AFF;
     out property <color> sq-offline: mode == 2 ? #6E7B85FF : mode == 1 ? #6E7B85FF : #AAAAAAFF;
@@ -88,7 +91,7 @@ export global H {
     out property <color> surface: tint(mode == 2 ? #000000FF : mode == 1 ? #0F202DFF : #FFFFFFFF);
     out property <color> card: tint(mode == 2 ? #0A151DFF : mode == 1 ? #142937FF : #FFFFFFFF);
     out property <color> bubble-in: tint(mode == 2 ? #0D1D28FF : mode == 1 ? #183141FF : #FFFFFFFF);
-    out property <color> on-bar: mode == 2 ? #FFFFFFFF : mode == 1 ? #FFFFFFFF : #FFFFFFFF;
+    out property <color> on-bar: words-on(bar-bottom);
     out property <color> menu: tint(mode == 2 ? #0D1D28FF : mode == 1 ? #172E3EFF : #FFFFFFFF);
     out property <color> menu-line: tint(mode == 2 ? #34566AFF : mode == 1 ? #34566AFF : #93B7CAFF);
     out property <color> glossy-top: tint(mode == 2 ? #2B6383FF : mode == 1 ? #2B6383FF : #E8F6FCFF);

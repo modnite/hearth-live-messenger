@@ -108,7 +108,7 @@ fun YourColourCard(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.75f)))
-                Text("Sam", style = H.bold.copy(color = Color.White))
+                Text("Sam", style = H.bold.copy(color = H.OnBar))
             }
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val b = RoundedCornerShape(12.dp)

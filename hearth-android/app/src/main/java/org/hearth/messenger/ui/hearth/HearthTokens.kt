@@ -66,6 +66,7 @@ object H {
     val Online: Color get() = HearthLook.palette.Online
     val Offline: Color get() = HearthLook.palette.Offline
     val SqOnline: Color get() = HearthLook.palette.SqOnline
+    val GreenText: Color get() = HearthLook.palette.GreenText
     val SqBusy: Color get() = HearthLook.palette.SqBusy
     val SqAway: Color get() = HearthLook.palette.SqAway
     val SqOffline: Color get() = HearthLook.palette.SqOffline

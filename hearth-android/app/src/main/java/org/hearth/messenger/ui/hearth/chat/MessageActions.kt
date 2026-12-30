@@ -44,11 +44,11 @@ fun MessageActionsView(
             Modifier.fillMaxWidth().background(H.bar).statusBarsPadding().padding(start = 16.dp + s0, end = 16.dp + s1, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("✕", style = H.body.copy(color = Color.White), modifier = Modifier.clickable(onClick = onClose))
+            Text("✕", style = H.body.copy(color = H.OnBar), modifier = Modifier.clickable(onClick = onClose))
             Text("$selectedCount selected", style = H.title.copy(fontSize = 17.sp), modifier = Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 barWords.forEachIndexed { i, w ->
-                    if (i > 0) Text("·", style = H.body.copy(fontSize = 13.sp, color = Color.White))
+                    if (i > 0) Text("·", style = H.body.copy(fontSize = 13.sp, color = H.OnBar))
                     BarWord(w) { onBarWord(w) }
                 }
             }

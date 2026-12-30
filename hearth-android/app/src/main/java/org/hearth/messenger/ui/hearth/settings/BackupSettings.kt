@@ -127,7 +127,7 @@ fun BackupSettingsView(
 @Composable
 fun BackupStatusBlock(status: org.hearth.messenger.ui.settings.BackupStatus, onAllowExact: () -> Unit, progress: Float? = null, onCancel: (() -> Unit)? = null) {
     val (mark, ink, fill) = when (status.kind) {
-        K.Ok -> Triple(H.SqOnline, if (org.hearth.messenger.ui.hearth.HearthLook.dark) H.SqOnline else Color(0xFF256B25), H.SqOnline.copy(alpha = 0.12f))
+        K.Ok -> Triple(H.SqOnline, H.GreenText, H.SqOnline.copy(alpha = 0.12f))
         K.Failed -> Triple(H.SqBusy, H.Danger, H.SqBusy.copy(alpha = 0.1f))
         K.Running -> Triple(H.Accent, H.Section, H.TagServer)
         K.None -> Triple(H.SqOffline, H.Text, H.LineSoft)

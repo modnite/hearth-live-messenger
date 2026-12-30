@@ -16,11 +16,25 @@ import org.robolectric.annotation.Config
 class AccentTest {
     private fun hex(argb: Int) = "%06x".format(argb and 0xFFFFFF)
 
-    /** The web client's theme.test.ts expects the same two colours. */
+    /** The web client's theme.test.ts expects the same colours. */
     @Test
     fun theColoursAreTheWebClientsToo() {
         assertEquals("7d57c9", hex(HearthLook.paletteFor(dark = false, black = false, accent = 0xFF7A35E8.toInt()).Accent.toArgb()))
         assertEquals("776412", hex(HearthLook.paletteFor(dark = true, black = false, accent = 0xFFFFBE00.toInt()).Sky2.toArgb()))
+        assertEquals("282000", hex(HearthLook.paletteFor(dark = true, black = false, accent = 0xFFFFBE00.toInt()).OnBar.toArgb()))
+        assertEquals("ffffff", hex(HearthLook.paletteFor(dark = false, black = false, accent = 0xFFF4600C.toInt()).OnBar.toArgb()))
+    }
+
+    /** The words on the bars and badges, and the green "In a call", in every theme and accent. */
+    @Test
+    fun barWordsAndGreenTextAreReadable() {
+        for ((name, accent) in Accents) for ((dark, black) in listOf(false to false, true to false, true to true)) {
+            val p = HearthLook.paletteFor(dark, black, accent)
+            for ((words, back) in listOf(p.OnBar to p.BarBottom, p.OnBar to p.Badge, p.GreenText to p.Surface, p.GreenText to p.SelBottom)) {
+                val ratio = androidx.core.graphics.ColorUtils.calculateContrast(words.toArgb(), back.toArgb())
+                assertTrue("$name dark=$dark black=$black: $ratio", ratio >= 4.0)
+            }
+        }
     }
 
     @Test

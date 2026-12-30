@@ -113,7 +113,7 @@ fun TitleBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (onBack != null) Icon(
-            Icons.AutoMirrored.Filled.ArrowBackIos, "Back", tint = Color.White,
+            Icons.AutoMirrored.Filled.ArrowBackIos, "Back", tint = H.OnBar,
             modifier = Modifier.size(16.dp).clickable(onClick = onBack),
         )
         Text(title, style = H.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -124,7 +124,7 @@ fun TitleBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier
 /** A word in a title bar ("Edit", "Reply · Forward · Delete"). */
 @Composable
 fun BarWord(text: String, onClick: () -> Unit) {
-    Text(text, style = H.body.copy(fontSize = 13.sp, color = Color.White), modifier = Modifier.clickable(onClick = onClick))
+    Text(text, style = H.body.copy(fontSize = 13.sp, color = H.OnBar), modifier = Modifier.clickable(onClick = onClick))
 }
 
 /** .sec: a presence or list section title, 16 sp blue with a grey count. */
@@ -304,7 +304,7 @@ fun SettingRow(
 @Composable
 fun CountBadge(n: Int) {
     Box(Modifier.heightIn(min = 18.dp).widthIn(min = 18.dp).clip(RoundedCornerShape(10.dp)).background(H.Badge).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
-        Text(if (n > 99) "99+" else n.toString(), style = H.body.copy(fontSize = 11.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White))
+        Text(if (n > 99) "99+" else n.toString(), style = H.body.copy(fontSize = 11.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = H.OnBar))
     }
 }
 

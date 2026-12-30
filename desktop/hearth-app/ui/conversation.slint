@@ -661,8 +661,8 @@ export component ConversationWindow inherits Window {
                 padding-right: 5px;
                 spacing: 6px;
                 alignment: start;
-                VerticalLayout { alignment: center; IconButton { width: 24px; height: 24px; glyph: G.close; size: 10px; colour: white; clicked => { root.clear-picks(); root.menu-index = -1; } } }
-                Text { text: root.picked-count + " selected"; color: white; font-weight: 600; vertical-alignment: center; }
+                VerticalLayout { alignment: center; IconButton { width: 24px; height: 24px; glyph: G.close; size: 10px; colour: H.on-bar; clicked => { root.clear-picks(); root.menu-index = -1; } } }
+                Text { text: root.picked-count + " selected"; color: H.on-bar; font-weight: 600; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 if root.picked-count == 1: VerticalLayout { alignment: center; BarWord { text: "Reply"; clicked => { root.picked-action("reply"); composer.focus(); } } }
                 VerticalLayout { alignment: center; BarWord { text: "Copy"; clicked => { root.picked-action("copy"); } } }
