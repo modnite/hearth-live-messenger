@@ -1348,14 +1348,28 @@ private fun DrawerPanel(
     }
     val tabs = if (reacting) listOf("Emoji") else listOf("Emoji", "GIFs", "Stickers")
     val current = if (reacting) 0 else tab
+    // A tap on a sticker or GIF shows it large first; Send there sends it.
+    var picked by remember { mutableStateOf<Picked?>(null) }
+    val focus = LocalFocusManager.current
+    val look: (Picked) -> Unit = { focus.clearFocus(); picked = it }
+    BackHandler(picked != null) { picked = null }
+    val online: (MediaKind) -> (org.hearth.messenger.data.OnlineItem) -> Unit = { kind ->
+        { item -> look(pickedOnline(item, kind, { context.hearth.online.download(it) }, onBytes, onOnline)) }
+    }
+    val bytes: (ByteArray, String, String) -> Unit = { b, name, mime -> look(Picked({ m -> PickedPicture(null, remember(b) { java.nio.ByteBuffer.wrap(b) }, m) }) { onBytes(b, name, mime) }) }
+    val kept: ((File) -> Unit) -> (File) -> Unit = { send -> { f -> look(Picked({ m -> PickedPicture(null, f, m) }) { send(f) }) } }
+    val server: (org.hearth.messenger.data.Sticker) -> Unit = { s ->
+        val api = context.hearth.repo.api
+        look(Picked({ m -> PickedPicture(api.url(s.thumb), api.url(s.url.ifBlank { s.thumb }), m) }) { onServerSticker(s) })
+    }
     Box(Modifier.fillMaxWidth().clipToBounds()) {
         EmojiPanel(
-            tabs, current, onTab, query, { query = it }, items, pick, modifier = Modifier.sheetOffset(drag).height(height), sections = sections,
+            tabs, current, { picked = null; onTab(it) }, query, { query = it }, items, pick, modifier = Modifier.sheetOffset(drag).height(height), sections = sections,
             handle = Modifier.sheetHandle(drag),
             bodyFor = { t ->
                 when (if (reacting) 0 else t) {
-                    1 -> ({ MediaPicker(MediaKind.Gif, onGif, { onOnline(it, MediaKind.Gif) }, onBytes, onSettings, height - 60.dp) })
-                    2 -> ({ org.hearth.messenger.ui.chat.StickerPicker(onServerSticker, { onOnline(it, MediaKind.Sticker) }, onBytes, onSticker, onSettings, height - 60.dp) })
+                    1 -> ({ PickPreview(picked, { picked = null }) { MediaPicker(MediaKind.Gif, kept(onGif), online(MediaKind.Gif), bytes, onSettings, height - 60.dp) } })
+                    2 -> ({ PickPreview(picked, { picked = null }) { org.hearth.messenger.ui.chat.StickerPicker(server, online(MediaKind.Sticker), bytes, kept(onSticker), onSettings, height - 60.dp) } })
                     else -> null
                 }
             },

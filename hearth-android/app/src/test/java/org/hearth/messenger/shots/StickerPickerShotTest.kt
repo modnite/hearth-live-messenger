@@ -103,6 +103,12 @@ class StickerPickerShotTest {
     @Test fun favourites() = shot("stickers-3-favourites", 390, 780) { Phone(2, shelves(Shelf.Favourites)) }
     @Test fun search() = shot("stickers-4-search", 390, 780) { Phone(2, shelves(Shelf.Recent, "😂")) }
 
+    @Test fun picked() = shot("stickers-7-picked", 390, 780) {
+        Phone(2) {
+            org.hearth.messenger.ui.hearth.chat.PickPreview(org.hearth.messenger.ui.hearth.chat.Picked({ m -> picture("neofox/2", null, m) }) {}, {}) { shelves(Shelf.Recent)() }
+        }
+    }
+
     @Test fun store() = shot("stickers-5-packs", 390, 780) {
         CompositionLocalProvider(LocalStickerPicture provides picture) {
             HearthTheme {
