@@ -2,6 +2,9 @@
 
 One entry per release. All dates are 2026.
 
+## 1.28.1 (30 Dec)
+- The nudge is no longer in the attach drawer while its button is in the message box. If you turned that button off, the nudge stays in the drawer.
+
 ## 1.28.0 (30 Dec)
 - A sticker or GIF you pick shows large first. Send sends it, Back returns to the list where you were.
 - The green "In a call" in the chat list is easier to read.
