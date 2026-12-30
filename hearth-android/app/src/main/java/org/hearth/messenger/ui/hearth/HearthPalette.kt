@@ -145,7 +145,6 @@ data class Palette(
         InputLine = InputLine.retint(hue, saturation),
         Hint = Hint.retint(hue, saturation),
         CheckOn = CheckOn.retint(hue, saturation),
-        OnBar = wordsOn(BarBottom.retint(hue, saturation), hue, saturation),
     )
 
     companion object {
@@ -403,10 +402,6 @@ internal fun Color.retint(hue: Float, saturation: Float): Color {
     hsl[1] = (hsl[1] * saturation).coerceIn(0f, 1f)
     return Color(ColorUtils.HSLToColor(hsl)).asBrightAs(this).copy(alpha = alpha)
 }
-
-/** Words and icons on the bar, badges and buttons: white, or a near-black of the same hue on the bright ones (yellow, teal, green), where white is too faint. */
-fun wordsOn(back: Color, hue: Float, saturation: Float): Color =
-    if (brightness(back) > 0.26f) Color(0xFF041B29).retint(hue, saturation) else Color.White
 
 private fun brightness(c: Color) = 0.2126f * c.red * c.red + 0.7152f * c.green * c.green + 0.0722f * c.blue * c.blue
 

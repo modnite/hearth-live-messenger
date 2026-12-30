@@ -21,16 +21,14 @@ class AccentTest {
     fun theColoursAreTheWebClientsToo() {
         assertEquals("7d57c9", hex(HearthLook.paletteFor(dark = false, black = false, accent = 0xFF7A35E8.toInt()).Accent.toArgb()))
         assertEquals("776412", hex(HearthLook.paletteFor(dark = true, black = false, accent = 0xFFFFBE00.toInt()).Sky2.toArgb()))
-        assertEquals("282000", hex(HearthLook.paletteFor(dark = true, black = false, accent = 0xFFFFBE00.toInt()).OnBar.toArgb()))
-        assertEquals("ffffff", hex(HearthLook.paletteFor(dark = false, black = false, accent = 0xFFF4600C.toInt()).OnBar.toArgb()))
     }
 
-    /** The words on the bars and badges, and the green "In a call", in every theme and accent. */
+    /** The green "In a call" in every theme and accent. The words on the bars stay white, by choice. */
     @Test
-    fun barWordsAndGreenTextAreReadable() {
+    fun greenTextIsReadable() {
         for ((name, accent) in Accents) for ((dark, black) in listOf(false to false, true to false, true to true)) {
             val p = HearthLook.paletteFor(dark, black, accent)
-            for ((words, back) in listOf(p.OnBar to p.BarBottom, p.OnBar to p.Badge, p.GreenText to p.Surface, p.GreenText to p.SelBottom)) {
+            for ((words, back) in listOf(p.GreenText to p.Surface, p.GreenText to p.SelBottom)) {
                 val ratio = androidx.core.graphics.ColorUtils.calculateContrast(words.toArgb(), back.toArgb())
                 assertTrue("$name dark=$dark black=$black: $ratio", ratio >= 4.0)
             }
