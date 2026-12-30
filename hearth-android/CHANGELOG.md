@@ -2,6 +2,11 @@
 
 One entry per release. All dates are 2026.
 
+## 1.28.0 (30 Dec)
+- A sticker or GIF you pick shows large first. Send sends it, Back returns to the list where you were.
+- The green "In a call" in the chat list is easier to read.
+- A tidy-up so every screen matches the Windows, Linux and web apps: search fields, check boxes, tabs, headings, call tiles, and file and voice bubbles.
+
 ## 1.27.0 (27 Dec)
 - The icon is the dark one everywhere, in light mode too, and the butterfly sits in the middle of it.
 - In the light theme the Hearth picture on the sign-in screen has a day sky, so it blends in.
