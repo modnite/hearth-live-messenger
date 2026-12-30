@@ -33,13 +33,14 @@ import org.hearth.messenger.ui.hearth.*
 enum class AttachKind(val label: String, val icon: ImageVector) {
     Photos("Photos and videos", Icons.Filled.PhotoLibrary), Camera("Take a photo", Icons.Filled.PhotoCamera),
     Video("Record a video", Icons.Filled.Videocam), File("File", Icons.Filled.InsertDriveFile),
-    Voice("Voice note", Icons.Filled.Mic), Nudge("Nudge", NudgeIcon),
+    Nudge("Nudge", NudgeIcon),
     Gifs("GIFs", Icons.Filled.Gif), Stickers("Stickers", Icons.Filled.EmojiEmotions);
 
     companion object {
-        /** What the attach drawer offers: GIFs and stickers live behind the emoji button with emoji (che, Dec 20). The nudge is
+        /** What the attach drawer offers: GIFs and stickers live behind the emoji button with emoji (che, Dec 20), and a voice
+         *  note is the round button in the message box. The nudge is
          *  here only for who took it out of the message box, never in both (che, Dec 30). */
-        val shown = listOf(Photos, Camera, Video, File, Voice, Nudge)
+        val shown = listOf(Photos, Camera, Video, File, Nudge)
     }
 }
 
@@ -55,7 +56,7 @@ fun AttachDrawer(
     preview: SendPreview, onPick: (AttachKind) -> Unit, onQuality: (Boolean) -> Unit, onCaption: (String) -> Unit, onDismiss: () -> Unit,
     modifier: Modifier = Modifier, maxHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Infinity,
     // The drawer follows the finger: drag it down to close it, let go early and it springs back.
-    drag: SheetDrag = rememberSheetDrag(onDismiss), voiceNotes: Boolean = true, nudge: Boolean = false,
+    drag: SheetDrag = rememberSheetDrag(onDismiss), nudge: Boolean = false,
 ) {
     Box(modifier.fillMaxWidth().clipToBounds()) {
         Column(
@@ -74,8 +75,10 @@ fun AttachDrawer(
             // In landscape the drawer can be shorter than its buttons: the part under the title scrolls.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    AttachKind.shown.filter { (voiceNotes || it != AttachKind.Voice) && (nudge || it != AttachKind.Nudge) }.chunked(3).forEach { rowKinds ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val kinds = AttachKind.shown.filter { nudge || it != AttachKind.Nudge }
+                    val across = if (kinds.size == 4) 4 else 3   // four in one row, so that none stands alone
+                    kinds.chunked(across).forEach { rowKinds ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(if (across == 4) 8.dp else 14.dp)) {
                             rowKinds.forEach { k ->
                                 Column(Modifier.weight(1f).clickable { onPick(k) }, horizontalAlignment = Alignment.CenterHorizontally) {
                                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(H.ChipFill), contentAlignment = Alignment.Center) {
@@ -84,7 +87,7 @@ fun AttachDrawer(
                                     Text(k.label, style = H.body.copy(fontSize = 12.sp, lineHeight = 16.sp), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                                 }
                             }
-                            repeat(3 - rowKinds.size) { Spacer(Modifier.weight(1f)) }
+                            repeat(across - rowKinds.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }

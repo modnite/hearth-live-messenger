@@ -766,13 +766,12 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                                   AttachKind.Camera -> capture(false)
                                   AttachKind.Video -> capture(true)
                                   AttachKind.File -> pickFile.launch(arrayOf("*/*"))
-                                  AttachKind.Voice -> record()
                                   AttachKind.Nudge -> sendNudge()
                                   AttachKind.Gifs -> openPanelOn(1)
                                   AttachKind.Stickers -> openPanelOn(2)
                               }
                           },
-                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag, voiceNotes = voiceNotes, nudge = !nudgeInBar,
+                          onQuality = { attachHd = it }, onCaption = { attachCaption = it }, onDismiss = { attachOpen = false }, maxHeight = panelHeight, drag = drag, nudge = !nudgeInBar,
                           )
                     }
                 }
