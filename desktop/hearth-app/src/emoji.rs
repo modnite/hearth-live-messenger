@@ -59,8 +59,11 @@ fn icon_of(group: &str, first: &str) -> String {
 const HEAD: f32 = 22.0;
 /// Drawer tiles are at most 92 px; pictures are decoded for up to 1.5x screens.
 const TILE_SIDE: u32 = 140;
+/// The picture looked at before it is sent is about 210 px high.
+const PREVIEW_SIDE: u32 = 420;
 const GIF_PAGE_FOR: Duration = Duration::from_secs(600);
 
+#[derive(Clone)]
 enum Pick {
     Emoji(&'static str),
     Sticker(Box<Sticker>),
@@ -86,6 +89,17 @@ impl Pick {
             Pick::Gif(g) => gif_url(g).map(|u| (format!("gif:{u}"), u)),
             _ => None,
         }
+    }
+
+    /// The same for the picture that is sent, shown large before it goes. Send then finds it already fetched.
+    fn full(&self) -> Option<(String, String)> {
+        match self {
+            Pick::Sticker(s) => s.url.clone().or(s.thumb.clone()),
+            Pick::Gif(g) => g.full.as_ref().and_then(|f| f.url.clone()),
+            _ => None,
+        }
+        .filter(|u| !u.is_empty())
+        .map(|u| (format!("full:{u}"), u))
     }
 }
 
@@ -118,6 +132,8 @@ pub struct Grid {
     wanted: Wanted,
     /// wanted whatever is in view: pack covers, and what is loaded ahead
     also: HashSet<String>,
+    /// looked at large before it is sent
+    preview: Option<Pick>,
     /// counts searches, so a late answer to an older one is dropped
     search: Arc<AtomicU64>,
 }
@@ -137,6 +153,7 @@ impl Default for Grid {
             slots: vec![],
             wanted: Wanted::default(),
             also: HashSet::new(),
+            preview: None,
             search: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -210,7 +227,7 @@ impl Grid {
                 self.pool.extend(std::iter::repeat_n(PickItem::default(), more));
                 win.global::<ConvState>().set_grid_cells(ModelRc::from(self.pool.clone()));
             }
-            self.wanted.set(self.items[lo..hi].iter().filter_map(|i| i.picture()).map(|p| p.0).chain(self.also.iter().cloned()).collect());
+            self.wanted.set(self.items[lo..hi].iter().filter_map(|i| i.picture()).map(|p| p.0).chain(self.also.iter().cloned()).chain(self.preview.as_ref().and_then(|p| p.full()).map(|p| p.0)).collect());
             let mut dead = vec![];
             for i in lo..hi {
                 let slot = i % self.slots.len();
@@ -231,7 +248,7 @@ impl Grid {
                         dead.push(i);
                         continue;
                     }
-                    if let Some(p) = picture(app, &key, &url, &self.wanted) {
+                    if let Some(p) = picture(app, &key, &url, TILE_SIDE, &self.wanted) {
                         pic = true;
                         cell.has_picture = true;
                         cell.picture = p.0;
@@ -264,10 +281,10 @@ impl Grid {
     }
 }
 
-fn picture(app: &App, key: &str, url: &str, wanted: &Wanted) -> Option<(slint::Image, f32)> {
+fn picture(app: &App, key: &str, url: &str, side: u32, wanted: &Wanted) -> Option<(slint::Image, f32)> {
     let svc = app.session()?.stickers().clone();
     let url = url.to_string();
-    app.pictures.get_drawer(key, TILE_SIDE, wanted, move || async move {
+    app.pictures.get_drawer(key, side, wanted, move || async move {
         // one more try after a moment: web GIF hosts often drop a request when many are asked for at once
         for again in [true, false] {
             match svc.picture(&url).await {
@@ -278,6 +295,35 @@ fn picture(app: &App, key: &str, url: &str, wanted: &Wanted) -> Option<(slint::I
         }
         None
     })
+}
+
+/// A sticker or GIF was clicked: it shows large, with Back and Send. An empty key goes back to the grid.
+pub fn preview(app: &App, conv: &Conv, key: &str) {
+    let mut g = conv.grid.borrow_mut();
+    g.preview = g.items.iter().find(|i| !key.is_empty() && i.key() == key).cloned();
+    if g.preview.is_none() {
+        conv.win.global::<ConvState>().set_preview(PickItem::default());
+        return;
+    }
+    // what the picture cache lets through is set here
+    g.show(Some(app), &conv.win);
+    show_preview(app, &conv.win, &g);
+}
+
+/// The tile's own picture until the full one is in.
+fn show_preview(app: &App, win: &ConversationWindow, g: &Grid) {
+    let Some(p) = &g.preview else { return };
+    let mut cell = PickItem { key: p.key().into(), shown: true, ..Default::default() };
+    for (at, side) in [(p.full(), PREVIEW_SIDE), (p.picture(), TILE_SIDE)] {
+        let Some((key, url)) = at else { continue };
+        if let Some(pic) = picture(app, &key, &url, side, &g.wanted) {
+            cell.has_picture = true;
+            cell.picture = pic.0;
+            (cell.frames, cell.frame_ms) = app.pictures.frames(&key);
+            break;
+        }
+    }
+    win.global::<ConvState>().set_preview(cell);
 }
 
 fn emoji(win: &ConversationWindow, g: &mut Grid) {
@@ -310,6 +356,8 @@ pub fn opened(app: &App, conv: &Rc<Conv>, kind: i32) {
                 if !(1..=3).contains(&c.win.get_drawer()) {
                     let mut g = c.grid.borrow_mut();
                     g.kind = 0;
+                    g.preview = None;
+                    c.win.global::<ConvState>().set_preview(PickItem::default());
                     g.fill_flat(&c.win, vec![]);
                     drop(g);
                     ui(|app| {
@@ -326,6 +374,8 @@ pub fn opened(app: &App, conv: &Rc<Conv>, kind: i32) {
         let mut g = conv.grid.borrow_mut();
         g.kind = kind;
         g.query.clear();
+        g.preview = None;
+        conv.win.global::<ConvState>().set_preview(PickItem::default());
         g.top = 0.0;
         g.search.fetch_add(1, Relaxed);
     }
@@ -387,6 +437,7 @@ pub fn moved(app: &App, conv: &Conv, width: f32, top: f32, height: f32) {
 pub fn pictures_arrived(app: &App, conv: &Conv) {
     let mut g = conv.grid.borrow_mut();
     g.show(Some(app), &conv.win);
+    show_preview(app, &conv.win, &g);
     if g.kind == 3 && g.items.is_empty() {
         note(&conv.win, "Nothing found");
     }
@@ -424,7 +475,7 @@ fn preload(app: &App, conv: &Rc<Conv>) {
                     g.also.extend(first.iter().map(|u| format!("gif:{u}")));
                     g.show(Some(app), &c.win);
                     for u in first {
-                        picture(app, &format!("gif:{u}"), &u, &g.wanted);
+                        picture(app, &format!("gif:{u}"), &u, TILE_SIDE, &g.wanted);
                     }
                 }
             }
@@ -461,7 +512,7 @@ fn shelves(app: &App, conv: &Conv, g: &mut Grid, installed: &[&StickerPack]) {
     g.also.extend(installed.iter().filter_map(|p| cover(p)).map(|u| format!("sticker:{u}")));
     g.show(Some(app), &conv.win);
     for p in installed {
-        let pic = cover(p).and_then(|u| picture(app, &format!("sticker:{u}"), &u, &g.wanted));
+        let pic = cover(p).and_then(|u| picture(app, &format!("sticker:{u}"), &u, TILE_SIDE, &g.wanted));
         list.push(PickItem {
             key: format!("pack:{}", p.id.clone().unwrap_or_default()).into(),
             label: p.title.as_deref().and_then(|t| t.chars().next()).map(|c| c.to_string()).unwrap_or_default().into(),
@@ -612,7 +663,7 @@ fn gifs(app: &App, conv: &Conv) {
 }
 
 pub fn send_sticker(app: &App, conv: &Conv, key: &str) {
-    let Some(st) = conv.grid.borrow().items.iter().find_map(|i| match i { Pick::Sticker(s) if s.id.as_deref() == Some(key) => Some(s.clone()), _ => None }) else { return };
+    let Some(st) = conv.grid.borrow().preview.iter().find_map(|i| match i { Pick::Sticker(s) if s.id.as_deref() == Some(key) => Some(s.clone()), _ => None }) else { return };
     let Some(s) = app.session() else { return };
     let room = conv.room_id.clone();
     tokio::spawn(async move {
@@ -644,7 +695,7 @@ pub fn send_sticker(app: &App, conv: &Conv, key: &str) {
 }
 
 pub fn send_gif(app: &App, conv: &Conv, key: &str) {
-    let Some(g) = conv.grid.borrow().items.iter().find_map(|i| match i { Pick::Gif(g) if g.id.as_deref() == Some(key) => Some(g.clone()), _ => None }) else { return };
+    let Some(g) = conv.grid.borrow().preview.iter().find_map(|i| match i { Pick::Gif(g) if g.id.as_deref() == Some(key) => Some(g.clone()), _ => None }) else { return };
     let Some(s) = app.session() else { return };
     let room = conv.room_id.clone();
     tokio::spawn(async move {

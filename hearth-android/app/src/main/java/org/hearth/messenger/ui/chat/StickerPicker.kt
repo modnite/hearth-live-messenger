@@ -87,7 +87,7 @@ sealed interface Shelf {
 
 /**
  * Stickers kept on the Hearth server, the same on every device of the account: recent, favourites, the installed packs, Signal packs the
- * account follows, and KLIPY search through the server. A tap sends; press and hold adds to (or takes from) favourites. The + opens the
+ * account follows, and KLIPY search through the server. A tap picks (the drawer shows it large, with Send); press and hold adds to (or takes from) favourites. The + opens the
  * pack list. Falls back to the phone's own favourites on a server without stickers.
  */
 @OptIn(ExperimentalFoundationApi::class)

@@ -459,6 +459,8 @@ export global ConvState {
     in-out property <float> grid-tile: 36;
     in-out property <string> grid-note;
     in-out property <[PickItem]> sticker-shelves;
+    // the sticker or GIF looked at before it is sent; no key when there is none
+    in-out property <PickItem> preview;
 }
 
 
@@ -548,6 +550,11 @@ export component ConversationWindow inherits Window {
     // the drawer rises from behind the message box and sinks back; drawer-face is what it shows on its way down
     property <int> drawer-face: 1;
     property <bool> sticker-searching: false;
+    property <bool> previewing: (root.drawer-face == 2 || root.drawer-face == 3) && ConvState.preview.key != "";
+    function send-preview() {
+        if (root.drawer == 2) { root.drawer = 0; root.pick-sticker(ConvState.preview.key); composer.focus(); }
+        else if (root.drawer == 3) { root.drawer = 0; root.pick-gif(ConvState.preview.key); composer.focus(); }
+    }
     property <float> drawer-up: drawer != 0 ? 1 : 0;
     animate drawer-up { duration: 190ms; easing: ease-out; }
     in-out property <bool> recording: false;
@@ -594,6 +601,7 @@ export component ConversationWindow inherits Window {
     callback voice-seek(int, int, float);
     callback voice-speed(int, int);
     callback save-attachment(int, int);
+    callback preview-pick(string);   // a sticker or GIF shown large in the drawer; "" goes back to the grid
     callback pick-sticker(string);
     callback pick-gif(string);
     callback emoji-picked(string, int);   // the emoji, and where the caret is
@@ -1328,11 +1336,13 @@ export component ConversationWindow inherits Window {
                     edited(t) => { root.drawer-search(t); grid.viewport-y = 0; }
                 }
                 if root.drawer-face == 2: SearchPill {
+                    visible: !root.previewing;
                     hint: "Search stickers";
                     edited(t) => { root.sticker-searching = t != ""; root.drawer-search(t); grid.viewport-y = 0; }
                     init => { root.sticker-searching = false; }
                 }
                 if root.drawer-face == 3: SearchPill {
+                    visible: !root.previewing;
                     hint: "Search GIFs";
                     edited(t) => { root.drawer-search(t); grid.viewport-y = 0; }
                 }
@@ -1354,6 +1364,7 @@ export component ConversationWindow inherits Window {
                 }
                 // the shelf strip: recent, favourites, then each installed pack's cover, as on Android
                 if root.drawer-face == 2 && !root.sticker-searching: HorizontalLayout {
+                    visible: !root.previewing;
                     spacing: 2px;
                     alignment: start;
                     for sh in ConvState.sticker-shelves: Rectangle {
@@ -1371,7 +1382,7 @@ export component ConversationWindow inherits Window {
                 }
                 grid := Flickable {
                     vertical-stretch: 1;
-                    visible: root.drawer-face <= 3;
+                    visible: root.drawer-face <= 3 && !root.previewing;
                     viewport-height: max(self.height, ConvState.grid-height * 1px);
                     function tell() { root.grid-moved(self.width / 1px, -self.viewport-y / 1px, self.height / 1px); }
                     init => { self.tell(); }
@@ -1399,14 +1410,46 @@ export component ConversationWindow inherits Window {
                             mouse-cursor: pointer;
                             enabled: it.key != "";
                             clicked => {
-                                if (root.drawer == 2) { root.drawer = 0; root.pick-sticker(it.key); }
-                                else if (root.drawer == 3) { root.drawer = 0; root.pick-gif(it.key); }
+                                if (root.drawer == 2 || root.drawer == 3) { root.preview-pick(it.key); }
                                 else if (root.react-index >= 0) { root.message-action(root.react-index, "react:" + it.label); root.react-index = -1; root.drawer = 0; }
                                 else if (root.drawer == 1) { root.emoji-picked(it.label, composer.cursor-position-byte-offset); }
                             }
                         }
                     }
                     if ConvState.grid-note != "": Text { y: 24px; width: grid.width; horizontal-alignment: center; text: ConvState.grid-note; color: H.text-soft; }
+                }
+            }
+            // the picked sticker or GIF, large, before it goes. The grid behind keeps its search and its place for Back.
+            if root.previewing: FocusScope {
+                y: 52px;
+                height: parent.height - self.y;
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) { root.preview-pick(""); return accept; }
+                    if (e.text == Key.Return) { root.send-preview(); return accept; }
+                    reject
+                }
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: 0;
+                    spacing: 8px;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        Picture {
+                            width: 100%;
+                            height: 100%;
+                            still: ConvState.preview.picture;
+                            frames: ConvState.preview.frames;
+                            frame-ms: ConvState.preview.frame-ms;
+                            image-fit: contain;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        PillButton { text: "Back"; clicked => { root.preview-pick(""); } }
+                        PillButton { text: "Send"; kind: PillKind.primary; clicked => { root.send-preview(); } }
+                    }
                 }
             }
         }
