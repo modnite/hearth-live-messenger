@@ -138,7 +138,7 @@ class SiteShotTest {
     }
 
     private fun list(name: String) = phone(name) {
-        Head("Search chats and messages", 0)
+        Head("Search chats", 0)
         ChatsList(chats, archived = 2, onOpen = {}, onMenu = {}, onArchived = {}, onNewChat = {}, modifier = Modifier.weight(1f))
     }
 

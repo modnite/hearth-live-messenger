@@ -4,7 +4,7 @@ import { EncryptionCard } from "group.slint";
 import { DialogCard, Picture, TextMenu } from "parts.slint";
 import { G, Glyph, NudgeGlyph, Label, Caret, PillButton, PillKind, WordButton, IconButton, BarWord, Row, SearchPill, SkyBand, Strip,
          PresenceSquare, NoticeStrip, FramedTile, HScroll, MenuCard, MenuItem, MenuLine, HearthSpinner, HearthProgress,
-         PillTab, HearthChip, SectionTitle, ScaleRepaint } from "parts.slint";
+         PillTab, DrawerTab, HearthChip, SectionTitle, ScaleRepaint } from "parts.slint";
 
 import { LinkInfo, LinkCard, LinkWatch } from "link-card.slint";
 
@@ -250,15 +250,23 @@ component AttachmentView inherits Rectangle {
     callback seek(float);
     callback speed();
     callback save();
+    // my message without words: its time and ticks sit in the bubble, as under words
+    in property <string> stamp;
+    in property <string> ticks;
     property <length> pic-w: min(max-w, 300px);
+    property <bool> card: a.kind == "file" || a.kind == "voice" || a.kind == "audio";
+    property <length> stamp-room: card && stamp != "" ? 12px : 0px;
     width: (a.kind == "image" || a.kind == "video" || a.kind == "gif") ? (a.aspect >= 1 ? pic-w : max(120px, pic-w * a.aspect))
         : a.kind == "sticker" ? 140px : (a.kind == "voice" || a.kind == "audio") ? min(max-w, 300px) : min(max-w, 260px);
     height: (a.kind == "image" || a.kind == "video" || a.kind == "gif") ? self.width / max(0.2, a.aspect)
-        : a.kind == "sticker" ? 140px : a.kind == "voice" ? 54px : a.kind == "audio" ? 70px : 50px;
-    border-radius: a.kind == "sticker" ? 0 : 12px;
+        : a.kind == "sticker" ? 140px : (a.kind == "voice" ? 54px : a.kind == "audio" ? 70px : 50px) + stamp-room;
+    border-top-left-radius: a.kind == "sticker" ? 0 : 16px;
+    border-top-right-radius: a.kind == "sticker" ? 0 : 16px;
+    border-bottom-left-radius: a.kind == "sticker" ? 0 : own ? 16px : 5px;
+    border-bottom-right-radius: a.kind == "sticker" ? 0 : own ? 5px : 16px;
     clip: true;
-    background: a.kind == "sticker" ? transparent : (a.kind == "file" || a.kind == "voice" || a.kind == "audio") ? (own ? H.out-top : H.bubble-in) : H.sky3;
-    border-width: (a.kind == "file" || a.kind == "voice" || a.kind == "audio") ? 1px : 0;
+    background: a.kind == "sticker" ? transparent : card ? (own ? T.out-bubble : H.bubble-in) : H.sky3;
+    border-width: card ? 1px : 0;
     border-color: own ? H.out-line : H.in-line;
     if a.has-picture: Picture {
         width: parent.width;
@@ -278,17 +286,18 @@ component AttachmentView inherits Rectangle {
     }
     if a.kind == "file": HorizontalLayout {
         padding: 9px;
+        padding-bottom: 9px + root.stamp-room;
         spacing: 9px;
         Rectangle {
             width: 32px;
             height: 32px;
             border-radius: 6px;
             background: H.chip-fill;
-            Glyph { data: G.share; size: 16px; colour: H.section; }
+            Glyph { data: G.file; size: 18px; colour: H.accent; }
         }
         VerticalLayout {
             alignment: center;
-            Text { text: a.name; font-size: T.body; color: own ? H.out-text : H.text; overflow: elide; }
+            Text { text: a.name; font-size: T.body; font-weight: 600; color: own ? H.out-text : H.text; overflow: elide; }
             Text { text: a.detail; font-size: T.tiny; color: own ? H.out-text : H.text-soft; }
             if a.progress >= 0: HearthProgress { progress: a.progress; }
         }
@@ -308,6 +317,7 @@ component AttachmentView inherits Rectangle {
         property <color> ink: own ? H.out-text : H.accent;
         property <color> on-ink: own ? H.out-bottom : H.on-bar;
         padding: 8px;
+        padding-bottom: 8px + root.stamp-room;
         spacing: 8px;
         VerticalLayout {
             alignment: center;
@@ -364,9 +374,25 @@ component AttachmentView inherits Rectangle {
             }
         }
     }
+    if root.stamp != "" && a.kind != "sticker": Rectangle {
+        x: parent.width - self.width - (root.card ? 9px : 8px);
+        y: parent.height - self.height - (root.card ? 4px : 8px);
+        width: when.preferred-width;
+        height: 18px;
+        border-radius: 9px;
+        background: root.card ? transparent : #00000073;
+        when := HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 3px;
+            Text { text: root.stamp; font-size: 10.5px; color: root.card ? H.out-text.with-alpha(0.7) : white; vertical-alignment: center; }
+            if root.ticks != "": VerticalLayout { alignment: center; Glyph { data: root.ticks == "✓✓" ? G.ticks : G.tick; size: 13px; colour: root.card ? H.out-text.with-alpha(0.7) : white; } }
+        }
+    }
 }
 
 component MessageView inherits VerticalLayout {
+    property <bool> wordless: m.kind == "msg" && m.own && m.body == "" && m.reply == "" && !m.forwarded && !m.deleted;
     in property <Msg> m;
     in property <length> list-width;
     in property <length> view-height;
@@ -422,6 +448,8 @@ component MessageView inherits VerticalLayout {
         AttachmentView {
             a: a;
             own: root.m.own;
+            stamp: root.wordless && i == m.attachments.length - 1 ? (m.edited ? "edited " : "") + m.time : "";
+            ticks: m.ticks;
             max-w: root.max-w;
             open => { root.open-attachment(i); }
             seek(f) => { root.voice-seek(i, f); }
@@ -430,8 +458,8 @@ component MessageView inherits VerticalLayout {
             menu(p) => { root.menu({ x: p.x + self.x, y: p.y }); }
         }
     }
-    // a picture or file with no words: the time and ticks go under it
-    if m.kind == "msg" && m.own && m.body == "" && m.reply == "" && !m.forwarded && !m.deleted && m.attachments.length > 0: HorizontalLayout {
+    // a sticker has no bubble: the time and ticks go under it
+    if root.wordless && m.attachments.length > 0 && m.attachments[m.attachments.length - 1].kind == "sticker": HorizontalLayout {
         alignment: end;
         padding-right: 6px;
         spacing: 3px;
@@ -1325,11 +1353,11 @@ export component ConversationWindow inherits Window {
                     }
                 }
                 if root.drawer-face <= 3: HorizontalLayout {
-                    spacing: 4px;
+                    spacing: 18px;
                     alignment: start;
-                    PillTab { text: "Emoji"; on: root.drawer-face == 1; clicked => { root.drawer = 1; } }
-                    if root.react-index < 0: PillTab { text: "Stickers"; on: root.drawer-face == 2; clicked => { root.drawer = 2; } }
-                    if root.react-index < 0: PillTab { text: "GIFs"; on: root.drawer-face == 3; clicked => { root.drawer = 3; } }
+                    DrawerTab { text: "Emoji"; on: root.drawer-face == 1; clicked => { root.drawer = 1; } }
+                    if root.react-index < 0: DrawerTab { text: "GIFs"; on: root.drawer-face == 3; clicked => { root.drawer = 3; } }
+                    if root.react-index < 0: DrawerTab { text: "Stickers"; on: root.drawer-face == 2; clicked => { root.drawer = 2; } }
                 }
                 if root.drawer-face == 1: SearchPill {
                     hint: "Search emoji";

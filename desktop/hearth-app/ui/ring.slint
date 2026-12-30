@@ -1,6 +1,6 @@
 // Someone is calling: Android's ringing screen (CallViews.kt, IncomingCallView) as a small window that stays above
 // everything else until it is answered, declined or over.
-import { T } from "theme.slint";
+import { H, T } from "theme.slint";
 import { G, FramedTile, RoundCallButton } from "parts.slint";
 
 export component RingWindow inherits Window {
@@ -49,7 +49,7 @@ export component RingWindow inherits Window {
         HorizontalLayout {
             alignment: center;
             spacing: 62px;
-            RoundCallButton { text: "Decline"; glyph: G.hang-up; fill: #c0392b; clicked => { root.decline(); } }
+            RoundCallButton { text: "Decline"; glyph: G.hang-up; fill: H.leave; clicked => { root.decline(); } }
             RoundCallButton { text: "Answer"; glyph: G.phone; fill: #2e9e4f; clicked => { root.answer(); } }
         }
     }

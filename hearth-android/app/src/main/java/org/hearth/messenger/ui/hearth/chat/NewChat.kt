@@ -31,7 +31,7 @@ fun NewChatView(
     Column(modifier.fillMaxSize().background(H.Surface)) {
         TitleBar(title, onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) { HearthField(search, onSearch, "Search your contacts") }
+            Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) { SearchPill(search, onSearch, "Search contacts") }
             contacts.forEach { c ->
                 PersonRow(c.name, c.status, c.picture, c.online, onClick = { onToggle(c) }) { HearthCheck(c.checked) }
             }

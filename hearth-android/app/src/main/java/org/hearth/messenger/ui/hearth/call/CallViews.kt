@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -64,7 +66,8 @@ import org.hearth.messenger.ui.hearth.home.PictureFill
 /* MobileC panel 4 (incoming call) and MobileB panels 7 and 8 (pre-call, in-call). Stateless. */
 
 private val GreenAnswer = Color(0xFF2E9E4F)
-private val RedDecline = Color(0xFFC0392B)
+private val NamePill = Color(0xCC0B1620)
+private val MutedMic = Color(0xFFE8A0A0)
 private val SpeakRing = Color(0xFF4CC04C)
 private val MicGreen = Color(0xFF3FB53F)
 private val PanelDark = Color(0xFF1A2736)
@@ -92,7 +95,7 @@ fun IncomingCallView(state: IncomingCallState, onDecline: () -> Unit, onAnswer: 
         Text(who, style = H.body.copy(color = Color.White.copy(alpha = 0.85f)), modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.weight(1f))
         Row(Modifier.padding(bottom = if (short) 20.dp else 90.dp), horizontalArrangement = Arrangement.spacedBy(70.dp)) {
-            RoundCallButton("Decline", Icons.Filled.CallEnd, RedDecline, 70.dp, onDecline)
+            RoundCallButton("Decline", Icons.Filled.CallEnd, H.Leave, 70.dp, onDecline)
             RoundCallButton("Answer", Icons.Filled.Call, GreenAnswer, 70.dp, onAnswer)
         }
     }
@@ -278,7 +281,7 @@ fun InCallView(
             else RoundCallButton("Camera", Icons.Filled.VideocamOff, PanelEdge, size, onCamera)
             RoundCallButton("Audio", Icons.AutoMirrored.Filled.VolumeUp, PanelEdge, size, onAudio)
             RoundCallButton("Settings", Icons.Filled.Tune, PanelEdge, size, onSettings)
-            RoundCallButton("Leave", Icons.Filled.CallEnd, RedDecline, size, onLeave)
+            RoundCallButton("Leave", Icons.Filled.CallEnd, H.Leave, size, onLeave)
         }
         if (!short) Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBar).padding(sideInsets())) {
             header(Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
@@ -387,17 +390,23 @@ private fun Tile(
     else Modifier.hearthClick(onClick = { onClick?.invoke(p) }, onLongClick = onLongClick?.let { { it(p) } })
     Box(modifier.clip(shape).background(fill).then(touch).then(if (p.speaking) Modifier.border(BorderStroke(3.dp, SpeakRing), shape) else Modifier)) {
         video(p)
-        val status = buildList {
+        // The name, with a crossed microphone when they can't be heard, as on the desktop app and the web: the green frame says who speaks and the
+        // picture tile says that the camera is off. A screen reader still gets it in words.
+        val spoken = buildList {
+            add(p.name)
             if (p.speaking) add("speaking")
             if (p.muted) add("muted")
             if (p.mutedForMe) add("muted for you")
             if (p.cameraOff) add("camera off")
+        }.joinToString(", ")
+        Row(
+            Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(13.dp)).background(NamePill).padding(horizontal = 10.dp, vertical = 3.dp)
+                .clearAndSetSemantics { contentDescription = spoken },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (p.muted || p.mutedForMe) Icon(Icons.Filled.MicOff, null, tint = MutedMic, modifier = Modifier.size(14.dp))
+            Text(p.name, style = H.body.copy(fontSize = 13.sp, color = H.DarkText), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        val label = (listOf(p.name) + status).joinToString(" · ")
-        Text(
-            label, style = H.body.copy(color = H.DarkText), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 6.dp, vertical = 2.dp),
-        )
         // The circle is 32 dp, what answers a touch is 48.
         if (p.canMuteForMe && onMuteForMe != null) Box(
             Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable { onMuteForMe(p) }, contentAlignment = Alignment.Center,

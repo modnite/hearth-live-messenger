@@ -855,7 +855,7 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
         MenuItem("Search") { searching = true },
         MenuItem("Pins") { pinsOpen = true },
         MenuItem("Details") { nav.navigate("room/$roomId") },
-        MenuItem("Shared media") { nav.navigate("media/$roomId") },
+        MenuItem("Shared") { nav.navigate("media/$roomId") },
         MenuItem("Mark as read") { app.repo.markReadIfViewing(roomId) },
         if (room?.isDm == false) MenuItem("Leave group", danger = true) {
             scope.launch { runCatching { app.api.leaveRoom(roomId) }.onSuccess { if (embedded) app.selectedRoom.value = null else nav.back() }.onFailure { notice = it.message } }

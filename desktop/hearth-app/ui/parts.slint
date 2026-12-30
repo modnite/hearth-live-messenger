@@ -81,6 +81,7 @@ export component PillButton inherits Rectangle {
     in property <string> text;
     in property <PillKind> kind: plain;
     in property <bool> enabled: true;
+    out property <length> label-width: label.preferred-width;
     callback clicked();
     min-height: 28px;
     min-width: label.preferred-width + 32px;
@@ -570,6 +571,19 @@ export component HeaderTab inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// A tab in a drawer: a word, underlined in the accent when chosen, like the title of the attach drawer.
+export component DrawerTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 24px;
+    width: l.preferred-width;
+    horizontal-stretch: 0;
+    l := Text { y: 0; height: 21px; text: root.text; font-family: T.font; font-size: T.body; font-weight: 600; color: H.section; vertical-alignment: center; }
+    if root.on || ta.has-hover: Rectangle { y: 22px; height: 2px; background: H.accent.with-alpha(root.on ? 1 : 0.35); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component HearthChip inherits Rectangle {
     in property <string> text;
     in property <bool> on;
@@ -953,7 +967,7 @@ export component ScaleRepaint inherits Rectangle {
 export component DialogCard inherits Rectangle {
     in property <string> title;
     background: H.menu;
-    border-radius: 10px;
+    border-radius: 14px;
     border-width: 1px;
     border-color: H.menu-line;
     drop-shadow-blur: 18px;

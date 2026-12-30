@@ -874,7 +874,7 @@ internal fun MiniCallCard(
 private fun MiniCallButton(icon: ImageVector, label: String, onClick: () -> Unit, selected: Boolean = false, danger: Boolean = false) {
     // The call screen's round buttons, smaller: panel navy, pale when the microphone is off, red to leave.
     Box(Modifier.size(42.dp).clip(CircleShape).background(
-        if (danger) Color(0xFFC0392B) else if (selected) Color(0xFFE8F1F7) else Color(0xFF2A3A48)).hearthClick(onClick), contentAlignment = Alignment.Center) {
+        if (danger) org.hearth.messenger.ui.hearth.H.Leave else if (selected) Color(0xFFE8F1F7) else Color(0xFF2A3A48)).hearthClick(onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = if (selected && !danger) org.hearth.messenger.ui.hearth.H.Dark else Color.White, modifier = Modifier.size(21.dp))
     }
 }

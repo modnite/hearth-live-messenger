@@ -1,6 +1,6 @@
 // Options, "Sticker packs": your packs with their order, and the server's other packs to add.
 import { H, T } from "theme.slint";
-import { PillButton, PillKind, SearchPill, HearthSpinner } from "parts.slint";
+import { PillButton, PillKind, SearchPill, HearthSpinner , CapsTitle } from "parts.slint";
 
 export struct PackRow { id: string, title: string, detail: string, picture: image, has-picture: bool }
 
@@ -70,7 +70,7 @@ component MoveWord inherits VerticalLayout {
 component Heading inherits Rectangle {
     in property <string> text;
     height: 34px;
-    Text { x: 0; y: 10px; text: root.text; font-size: T.section; color: H.section; }
+    CapsTitle { x: 0; y: 14px; text: root.text.to-uppercase(); }
 }
 
 export component PacksCard inherits Rectangle {

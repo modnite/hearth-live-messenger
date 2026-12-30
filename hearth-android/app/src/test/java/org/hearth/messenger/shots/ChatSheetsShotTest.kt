@@ -71,7 +71,7 @@ class ChatSheetsShotTest {
                     ),
                     "24 items", "Off · 1 hour · 8 hours · a week · until I turn it off", "All · only when someone names me · nothing", true,
                 ),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
             )
         }
     }
@@ -97,7 +97,7 @@ class ChatSheetsShotTest {
                     {}, {}, {}, Modifier.weight(1f),
                 )
                 EmojiPanel(
-                    listOf("Emoji", "Stickers", "GIFs"), 0, {}, "", {},
+                    listOf("Emoji", "GIFs", "Stickers"), 0, {}, "", {},
                     listOf("😀", "😂", "😍", "😉", "😎", "🥳", "😴", "🤔", "👍", "🙏", "🔥", "🎉", "❤️", "😢", "😮", "🙌"), {},
                     Modifier.height(270.dp),
                 )

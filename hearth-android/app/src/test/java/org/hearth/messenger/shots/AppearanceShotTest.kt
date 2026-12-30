@@ -71,7 +71,7 @@ class AppearanceShotTest {
     private fun list(name: String) = shot(name, 390, 844) {
         HearthTheme {
             Column(Modifier.fillMaxSize().background(H.Surface)) {
-                SkyHeader(me, "", {}, "Search chats and messages", {}, {}, {})
+                SkyHeader(me, "", {}, "Search chats", {}, {}, {})
                 ChatsList(SampleChats, archived = 2, onOpen = {}, onMenu = {}, onArchived = {}, onNewChat = {}, modifier = Modifier.weight(1f))
                 PillTabs(listOf("Chats", "Contacts", "Settings"), 0, {})
             }

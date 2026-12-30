@@ -175,7 +175,7 @@ fun HearthHome(nav: NavHostController) {
     @Composable
     fun ListPane(fit: Fit, modifier: Modifier) {
         val wide = false
-        val hint = if (tab == 1) "Search contacts" else "Search chats and messages"
+        val hint = if (tab == 1) "Search contacts" else "Search chats"
         Column(modifier.background(H.Surface)) {
             if (tab == 2 && fit != Fit.PhoneLandscape) {
                 SettingsTab(false)
