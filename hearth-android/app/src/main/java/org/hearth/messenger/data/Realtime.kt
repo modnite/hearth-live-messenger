@@ -82,6 +82,21 @@ class Realtime(
         open()
     }
 
+    @Volatile private var heardAt = 0L
+    private var checking: Job? = null
+
+    /** Is a connection that looks open still carrying anything? The server answers a ping at once; without an answer, connect again. */
+    fun check() {
+        if (!wanted || !_connected.value || checking?.isActive == true) return
+        val asked = socket ?: return
+        val before = heardAt
+        asked.send("{\"t\":\"ping\"}")
+        checking = scope.launch {
+            delay(ANSWER_MS)
+            if (socket === asked && heardAt == before) renew()
+        }
+    }
+
     /** Whether I mean to be in each call, and since when; replayed on every new connection so a join or leave lost in an outage still lands. */
     private val callIntent = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
 
@@ -129,6 +144,7 @@ class Realtime(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                heardAt = System.nanoTime()
                 val frame = runCatching { HearthJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 val ready = frame["t"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } == "ready"
                 if (ready) _connected.value = true
@@ -161,3 +177,6 @@ class Realtime(
         }
     }
 }
+
+/** How long the server may take to answer a ping before the connection counts as dead. */
+private const val ANSWER_MS = 4_000L

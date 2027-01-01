@@ -2,8 +2,8 @@
 //! RealtimeEvent.cs.
 //!
 //! Three server behaviours drive the design:
-//!  * the server sends protocol pings every 25 s. We also send `{"t":"ping"}` every 25 s; servers from 1.2.4
-//!    answer `{"t":"pong"}`, and only once a pong has been seen does 75 s of silence count as a dead channel
+//!  * the server sends protocol pings every 25 s. We also send `{"t":"ping"}` every 10 s; servers from 1.2.4
+//!    answer `{"t":"pong"}`, and only once a pong has been seen does 25 s of silence count as a dead channel
 //!    (with an older server a failed ping send ends the socket instead);
 //!  * nothing is queued while disconnected: callers must backfill on [`RealtimeEvent::Reopened`]
 //!    ([`crate::session::Session`] does);
@@ -369,8 +369,8 @@ pub struct RealtimeOptions {
 impl Default for RealtimeOptions {
     fn default() -> Self {
         RealtimeOptions {
-            idle_timeout: Duration::from_secs(75),
-            ping_interval: Duration::from_secs(25),
+            idle_timeout: Duration::from_secs(25),
+            ping_interval: Duration::from_secs(10),
             connect_timeout: Duration::from_secs(15),
             min_backoff: crate::backoff::DEFAULT_MIN,
             max_backoff: crate::backoff::DEFAULT_MAX,
@@ -758,7 +758,7 @@ impl Realtime {
                 return;
             }
             // In short steps, by the clock on the wall: a step that took far longer means the computer slept, and the server or a
-            // router has most likely dropped the connection meanwhile. Waiting for silence would take over a minute.
+            // router has most likely dropped the connection meanwhile. Waiting for silence would take longer.
             let mut left = self.inner.options.ping_interval;
             while !left.is_zero() {
                 let step = left.min(SLEEP_CHECK);

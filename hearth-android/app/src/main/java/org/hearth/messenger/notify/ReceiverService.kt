@@ -109,11 +109,12 @@ object NotifyPump {
             payload.roomId?.let { if (payload.tag?.startsWith("call-") == true) app.callNotifier.stop(it) else app.notifier.cancelRoom(it) }
             return
         }
+        val message = payload.tag?.startsWith("call-") != true && payload.tag?.startsWith("nudge-") != true
+        if (message && payload.roomId != null && event.createdAt > 0) app.repo.expectMessage(payload.roomId, event.createdAt)
         // That chat is on the screen right now.
         if (payload.roomId != null && app.repo.isOnScreen(payload.roomId)) return
         // The app is in front: it rings and buzzes for calls and nudges itself. A message in another chat still gets its notification,
         // because "in front" is also a call in its small floating window, or a chat window beside other apps.
-        val message = payload.tag?.startsWith("call-") != true && payload.tag?.startsWith("nudge-") != true
         if (app.repo.appVisible && !message) return
         if (payload.tag?.startsWith("call-") == true) {
             // Calls are announced by the realtime ring while the app is alive; the call screen (CallNotifier) handles the rest.
