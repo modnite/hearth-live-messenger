@@ -431,15 +431,30 @@ impl Session {
         Ok(rooms)
     }
 
-    /// Opens a chat for the UI: subscribes, brings the transcript up to date (the newest page the first time)
-    /// and marks it read. Returns the transcript.
+    /// What can be shown of a chat before the server has answered: the messages held here, and the newest one the
+    /// chat list knows (the one a notification was about).
+    pub fn held(&self, room_id: &str) -> Vec<Message> {
+        let mut held = self.messages(room_id);
+        if let Some(last) = self.find_room(room_id).and_then(|r| r.last_message) {
+            if last.id.is_some() && !held.iter().any(|m| m.id == last.id) {
+                held.push(*last);
+                held.sort_by_key(|m| m.created_at);
+            }
+        }
+        held
+    }
+
+    /// Opens a chat for the UI: subscribes and brings the transcript up to date (the newest page the first time).
+    /// Returns the transcript. Marking it read is up to the caller, who knows whether anyone is looking.
     pub async fn open_room(&self, room_id: &str) -> Result<Vec<Message>> {
         self.inner.state.lock().open_rooms.insert(room_id.to_string());
-        if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
-            let _ = rt.subscribe_room(room_id).await;
-        }
-        self.catch_up(room_id).await?;
-        let _ = self.inner.api.mark_read(room_id).await;
+        let subscribe = async {
+            if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
+                let _ = rt.subscribe_room(room_id).await;
+            }
+        };
+        let (_, caught_up) = tokio::join!(subscribe, self.catch_up(room_id));
+        caught_up?;
         Ok(self.messages(room_id))
     }
 
@@ -533,25 +548,30 @@ impl Session {
     /// chat up to date. The other chats follow when they are opened. One chat that fails does not hold up the
     /// rest; the first failure is returned at the end. Returns how many messages were merged.
     pub async fn resync(&self) -> Result<usize> {
-        self.refresh_rooms().await?;
+        // side by side: the chat someone is looking at must not wait for the list or for the other chats
         let open: Vec<String> = self.inner.state.lock().open_rooms.iter().cloned().collect();
+        let chats = futures::future::join_all(open.iter().map(|room_id| async move {
+            let caught_up = self.catch_up(room_id).await;
+            match &caught_up {
+                Ok(added) => self.emit(SessionEvent::HistoryLoaded { room_id: room_id.clone(), added: *added }),
+                Err(_) => return caught_up,
+            }
+            if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
+                let _ = rt.subscribe_room(room_id).await;
+            }
+            caught_up
+        }));
+        let (list, chats) = tokio::join!(self.refresh_rooms(), chats);
         let mut merged = 0;
-        let mut failed = None;
-        for room_id in open {
-            match self.catch_up(&room_id).await {
-                Ok(added) => {
-                    merged += added;
-                    self.emit(SessionEvent::HistoryLoaded { room_id: room_id.clone(), added });
-                }
+        let mut failed = list.err();
+        for caught_up in chats {
+            match caught_up {
+                Ok(added) => merged += added,
                 // I was removed from this chat, or it is gone: nothing to fetch, now or later.
                 Err(e) if e.api().is_some_and(|a| matches!(a.status, 403 | 404)) => log::info!("resync: a chat is no longer readable: {e}"),
                 Err(e) => {
                     failed.get_or_insert(e);
-                    continue;
                 }
-            }
-            if let Some(rt) = self.realtime().filter(|r| r.is_open()) {
-                let _ = rt.subscribe_room(&room_id).await;
             }
         }
         match failed {
@@ -1267,6 +1287,21 @@ mod tests {
         assert_eq!(numbers(&s), (51..=100).collect::<Vec<_>>());
         s.load_older("r1", 50).await.unwrap();
         assert_eq!(numbers(&s), (1..=100).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn a_chat_shows_the_notified_message_before_the_server_answers() {
+        let s = history_server(Arc::new(std::sync::atomic::AtomicI64::new(5))).await;
+        let held = |s: &Session| s.held("r1").iter().map(|m| m.created_at / 10).collect::<Vec<_>>();
+        assert!(held(&s).is_empty());
+        // only the chat list knows it
+        let last = Message { id: Some("m5".into()), created_at: 50, ..Default::default() };
+        s.inner.state.lock().rooms = vec![Room { id: Some("r1".into()), last_message: Some(Box::new(last)), ..Default::default() }];
+        assert_eq!(held(&s), [5]);
+        // and once it came in live it is not there twice
+        s.on_realtime_event(live(4)).await;
+        s.on_realtime_event(live(5)).await;
+        assert_eq!(held(&s), [4, 5]);
     }
 
     #[tokio::test]

@@ -948,12 +948,15 @@ export component ConversationWindow inherits Window {
                                 }
                                 // a link card that comes late above what is on screen must not push it down
                                 property <length> was: 0;
-                                init => { self.was = self.height; }
-                                changed height => {
+                                // only asked of messages with a link: Slint reads a watched height once for each row it builds,
+                                // and every time lays out the whole transcript for it (a chat of 1000 took seconds to open)
+                                property <length> tall: m.link.url != "" ? self.height : 0px;
+                                init => { self.was = self.tall; }
+                                changed tall => {
                                     if (m.link.late && !transcript.follow && self.was > 0 && self.y + self.was < 24px - transcript.viewport-y) {
-                                        transcript.viewport-y -= self.height - self.was;
+                                        transcript.viewport-y -= self.tall - self.was;
                                     }
-                                    self.was = self.height;
+                                    self.was = self.tall;
                                 }
                                 view-height: root.height;
                                 link-near(u) => { root.link-near(u); }

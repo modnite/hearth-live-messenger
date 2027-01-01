@@ -658,17 +658,26 @@ impl Conv {
         if !read {
             crate::attention::unread(app, &room);
         }
-        tokio::spawn(async move {
-            let r = s.open_room(&room).await;
-            if read {
-                let _ = s.api().mark_read(&room).await;
-                s.note_read(&room);
+        // what is already here is shown at once: the message a notification was about must not wait for the server
+        if self.messages.borrow().is_empty() {
+            let held = s.held(&room);
+            if !held.is_empty() {
+                *self.messages.borrow_mut() = held;
+                self.rebuild(app);
+                self.win.invoke_scroll_to_end();
             }
-            let all = s.messages(&room);
-            let err = r.err().map(|e| friendly(&e));
+        }
+        if read {
+            self.mark_read(app);
+        }
+        tokio::spawn(async move {
+            let err = s.open_room(&room).await.err().map(|e| friendly(&e));
             ui(move |app| {
                 if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                    *c.messages.borrow_mut() = all;
+                    let all = s.messages(&room);
+                    if err.is_none() || !all.is_empty() {
+                        *c.messages.borrow_mut() = all;
+                    }
                     c.win.set_notice(err.unwrap_or_default().into());
                     c.rebuild(app);
                     c.win.invoke_scroll_to_end();
@@ -789,6 +798,8 @@ impl Conv {
         let mut last_sender: Option<String> = None;
         let mut last_at: i64 = 0;
         let mut extra_i = 0;
+        // how far the one furthest along has read
+        let read_to = room.as_ref().and_then(|r| r.reads.as_ref()).and_then(|r| r.iter().filter(|r| r.user_id.as_deref() != Some(me.as_str())).map(|r| r.last_read_at).max());
         let pinned: Vec<String> = self.pinned.borrow().iter().filter_map(|m| m.id.clone()).collect();
         for m in msgs.iter() {
             while extra_i < extra.len() && extra[extra_i].0 <= m.created_at {
@@ -851,12 +862,7 @@ impl Conv {
             let ticks = if !own || deleted {
                 ""
             } else {
-                let read = room
-                    .as_ref()
-                    .and_then(|r| r.reads.clone())
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|r| r.user_id.as_deref() != Some(me.as_str()) && r.last_read_at >= m.created_at);
+                let read = read_to.is_some_and(|at| at >= m.created_at);
                 if read { "✓✓" } else { "✓" }
             };
             let mut reactions: Vec<Reaction> = vec![];

@@ -331,3 +331,55 @@ pub fn demo_options(page: &str) -> anyhow::Result<OptionsWindow> {
     w.set_items(slint::ModelRc::new(slint::VecModel::from(items)));
     Ok(w)
 }
+
+/// `--demo-speed=N`: how long a new message takes to get on screen in a chat that holds N of them.
+pub fn demo_speed(n: usize) -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+    const WORDS: &str = "so I was thinking we could take the early train and have breakfast there, unless you would rather sleep in and meet us at the lake after lunch ";
+    let one = |i: usize| {
+        let len = [12, 35, 90, 140, 20, 60][i % 6];
+        let body = if i % 9 == 0 { format!("*Plan {i}*: {}", &WORDS[..len]) } else { format!("{i} {}", &WORDS[..len]) };
+        let blocks = crate::convo::blocks_of(&body, &[]);
+        let mut m = msg(i % 3 == 0, if i % 4 == 0 { "Mira says:" } else { "" }, &body);
+        m.time = "13:50".into();
+        m.formatted = !blocks.is_empty();
+        m.blocks = ModelRc::new(VecModel::from(blocks));
+        if i % 7 == 0 { m.reactions = ModelRc::new(VecModel::from(vec![Reaction { emoji: "👍".into(), count: 1, mine: false }])); }
+        m
+    };
+    let c = demo_conv(false)?;
+    let rows = Rc::new(VecModel::from((0..n).map(one).collect::<Vec<_>>()));
+    c.set_messages(ModelRc::from(rows.clone()));
+    c.window().set_size(slint::LogicalSize::new(560.0, 640.0));
+    let t = Instant::now();
+    c.show()?;
+    slint::spawn_local(async move {
+        let wait = |ms| async move {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            slint::Timer::single_shot(Duration::from_millis(ms), move || { let _ = tx.send(()); });
+            let _ = rx.await;
+        };
+        wait(0).await;
+        let _ = c.window().take_snapshot();
+        println!("{n} messages: first picture {:?}", t.elapsed());
+        wait(500).await;
+        let time = |what: &str, f: &dyn Fn()| {
+            let t = Instant::now();
+            f();
+            let set = t.elapsed();
+            let _ = c.window().take_snapshot();
+            println!("{n} messages: {what}: set {set:?}, then drawn after {:?}", t.elapsed());
+        };
+        for i in 0..3 {
+            time("nothing new", &|| {});
+            wait(200).await;
+            time("new message", &|| rows.push(one(n + i)));
+            wait(200).await;
+            time("one older message changed", &|| rows.set_row_data(rows.row_count() / 2, one(i + 1)));
+            wait(200).await;
+        }
+        let _ = slint::quit_event_loop();
+    })?;
+    slint::run_event_loop_until_quit()?;
+    Ok(())
+}
