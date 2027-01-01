@@ -2,6 +2,11 @@
 
 One entry per release. All dates are 2026.
 
+## 1.28.2 (1 Jan)
+- Messages show up sooner after their notification. When the live connection has died (after sleep or a change of network), Hearth notices, fetches the message and connects again.
+- Opening a chat always brings its newest messages.
+- The voice note is no longer in the attach drawer: it is the round button in the message box.
+
 ## 1.28.1 (30 Dec)
 - The nudge is no longer in the attach drawer while its button is in the message box. If you turned that button off, the nudge stays in the drawer.
 
