@@ -198,12 +198,20 @@ class Repository(
     suspend fun refreshAll() {
         runCatching { e2ee.init() }
         runCatching {
+            val before = _rooms.value.associate { it.id to it.lastMessage?.id }
             val rooms = api.rooms()
-            _rooms.value = sorted(rooms)
+            _rooms.update { now -> sorted(rooms.map { fresh -> keepNews(fresh, now.firstOrNull { it.id == fresh.id }, before[fresh.id]) }) }
             absorbUsers(rooms.flatMap { it.members })
             _loaded.value = true
         }.onFailure { if (_rooms.value.isEmpty()) _loaded.value = true }
         refreshPeople()
+    }
+
+    /** A message that came in live while the list was on its way is not in it yet: it stays the chat's newest. [before] was the newest when the list was asked for. */
+    private fun keepNews(fresh: Room, mine: Room?, before: String?): Room {
+        val last = mine?.lastMessage ?: return fresh
+        if (last.id == before || last.createdAt <= (fresh.lastMessage?.createdAt ?: 0)) return fresh
+        return fresh.copy(lastMessage = last, unread = mine.unread)
     }
 
     suspend fun refreshPeople() {
@@ -299,7 +307,8 @@ class Repository(
     fun enterRoom(roomId: String) {
         viewingRoom = roomId
         scope.launch {
-            if (flowFor(roomId).value.isEmpty()) loadLatest(roomId)
+            // Also when it was open before: what came while the live connection was down is not in it.
+            loadLatest(roomId)
             markRead(roomId)
         }
     }
@@ -319,11 +328,37 @@ class Repository(
         if (viewingRoom == roomId) viewingRoom = null
     }
 
+    private val lookingFor = HashSet<String>()
+
+    /**
+     * A notification, which has a connection of its own, told of a message sent at [at]. When the live connection doesn't bring it, that one is
+     * most likely dead without knowing it (the phone slept): fetch the message and connect again. Called from any thread.
+     */
+    fun expectMessage(roomId: String, at: Long) {
+        scope.launch {
+            if (!lookingFor.add(roomId)) return@launch
+            try {
+                if (connected.value) delay(NEWS_GRACE_MS)
+                if (hasMessageFrom(roomId, at)) return@launch
+                if (connected.value) realtime.renew() else realtime.nudge()
+                loadLatest(roomId)
+                markReadIfViewing(roomId)
+            } finally {
+                lookingFor.remove(roomId)
+            }
+        }
+    }
+
+    private fun hasMessageFrom(roomId: String, at: Long): Boolean {
+        val newest = maxOf(flowFor(roomId).value.lastOrNull()?.createdAt ?: 0, room(roomId)?.lastMessage?.createdAt ?: 0)
+        return newest >= at - SAME_MOMENT_MS
+    }
+
     private suspend fun loadLatest(roomId: String) {
         runCatching { api.messages(roomId) }
             .onSuccess { list ->
                 absorbUsers(list.mapNotNull { it.user })
-                flowFor(roomId).value = merge(flowFor(roomId).value, list)
+                flowFor(roomId).update { merge(it, list) }
                 if (list.size < 50) exhausted.add(roomId)
                 android.util.Log.d("Repo", "loaded ${list.size} messages for $roomId, now ${flowFor(roomId).value.size}")
             }
@@ -599,8 +634,8 @@ class Repository(
                 // A new connection starts out "in use" on the server: tell it straight away if nobody is.
                 reportedIdle = null
                 reportIdle()
-                // Anything that happened while the socket was down.
-                refreshAll()
+                // Anything that happened while the socket was down. On the side: a slow answer must not hold up the live messages behind this frame.
+                scope.launch { refreshAll() }
                 viewingRoom?.let { id -> scope.launch { runCatching { api.messages(id) }.onSuccess { l -> flowFor(id).update { merge(it, l) } } } }
             }
             "presence" -> frame["user"]?.let { runCatching { HearthJson.decodeFromJsonElement(User.serializer(), it) }.getOrNull() }?.let {
@@ -748,6 +783,7 @@ class Repository(
         onUserActivity()
         appVisible = true
         realtime.nudge()
+        realtime.check()
         realtime.presence(true)
     }
 
@@ -793,6 +829,10 @@ class Repository(
     }
 }
 
+/** How long a message may take on the live connection after its notification. */
+private const val NEWS_GRACE_MS = 1_500L
+/** A notification is made this much later than its message at most (both by the server's clock). */
+private const val SAME_MOMENT_MS = 500L
 private const val IDLE_AFTER_MS = 20 * 60 * 1000L
 private val AUTO_STATUSES = setOf("online", "away")
 const val SESSION_ENDED = "The server signed this device out. Sign in again."
