@@ -125,6 +125,8 @@ fn main() -> anyhow::Result<()> {
         group::demo(show.trim_start_matches('='))?.run()?;
     } else if let Some(state) = args.iter().find_map(|a| a.strip_prefix("--demo-encryption=")) {
         demo::demo_encryption(state == "waiting")?.run()?;
+    } else if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--demo-speed=")) {
+        demo::demo_speed(n.parse()?)?;
     } else if has("--demo-conv") || has("--demo-group") {
         demo::demo_conv(has("--demo-group"))?.run()?;
     } else if has("--demo-list") || has("--demo-signin") {
