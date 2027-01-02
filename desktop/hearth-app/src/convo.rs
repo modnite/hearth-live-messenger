@@ -4,6 +4,7 @@ use crate::pictures::{letter, name_colour};
 use crate::*;
 use chrono::{Local, TimeZone};
 use hearth_core::models::{Attachment as CoreAttachment, MediaItem, Message, Room};
+use hearth_core::reading::{CHUNK, KEEP};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -104,7 +105,8 @@ pub struct Conv {
     search: RefCell<String>,
     pinned: RefCell<Vec<Message>>,
     list_targets: RefCell<Vec<String>>,
-    no_more_older: Cell<bool>,
+    /// Counts the searches, so a slow one that was typed over does not show up late.
+    searches: Cell<u64>,
     /// voice notes and sound files in this chat: attachment id -> (size, mime), for their length before they play
     voice_info: RefCell<HashMap<String, (i64, String)>>,
     voice_seen: RefCell<crate::voice::PlayState>,
@@ -218,7 +220,7 @@ impl Conv {
             search: RefCell::new(String::new()),
             pinned: RefCell::new(vec![]),
             list_targets: RefCell::new(vec![]),
-            no_more_older: Cell::new(false),
+            searches: Cell::new(0),
             voice_info: RefCell::new(HashMap::new()),
             voice_seen: RefCell::new(Default::default()),
             recorder: RefCell::new(None),
@@ -464,7 +466,9 @@ impl Conv {
             c.win.set_reply_line(SharedString::new());
             c.win.set_editing(false);
         });
-        on!(on_load_older, |c, app| c.load_older(&app));
+        on!(on_load_older, |c, app| c.load_more(&app, false));
+        on!(on_load_newer, |c, app| c.load_more(&app, true));
+        on!(on_to_newest, |c, app| c.to_newest(&app));
         on!(on_asked, |c, app, key| c.asked(&app, &key));
         on!(on_list_picked, |c, app, key, i| c.list_picked(&app, &key, i as usize));
         {
@@ -674,10 +678,7 @@ impl Conv {
             let err = s.open_room(&room).await.err().map(|e| friendly(&e));
             ui(move |app| {
                 if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                    let all = s.messages(&room);
-                    if err.is_none() || !all.is_empty() {
-                        *c.messages.borrow_mut() = all;
-                    }
+                    c.take_held(&s);
                     c.win.set_notice(err.unwrap_or_default().into());
                     c.rebuild(app);
                     c.win.invoke_scroll_to_end();
@@ -690,7 +691,11 @@ impl Conv {
     /// The transcript was brought up to date after a dropped connection. Where the reader is stays put.
     pub fn history_loaded(self: &Rc<Self>, app: &Rc<App>, added: usize) {
         let Some(s) = app.session() else { return };
-        *self.messages.borrow_mut() = s.messages(&self.room_id);
+        // after a long gap the messages held so far are the past; someone at the end of them wants the new end
+        if self.win.invoke_at_end() {
+            s.to_newest(&self.room_id);
+        }
+        self.take_held(&s);
         self.rebuild(app);
         if added > 0 {
             if crate::attention::in_front(self.win.window()) {
@@ -701,35 +706,71 @@ impl Conv {
         }
     }
 
-    fn load_older(self: &Rc<Self>, app: &Rc<App>) {
-        if self.no_more_older.get() || self.win.get_loading_older() {
+    /// Shows what the session holds of this chat: at most a few pages, wherever the reader is.
+    fn take_held(&self, s: &hearth_core::session::Session) {
+        let held = s.messages(&self.room_id);
+        if !held.is_empty() {
+            *self.messages.borrow_mut() = held;
+        }
+        self.win.set_in_past(s.in_past(&self.room_id));
+    }
+
+    /// The reader gets near the top or the bottom of what is shown: the next page comes in, and the far end goes.
+    fn load_more(self: &Rc<Self>, app: &Rc<App>, newer: bool) {
+        let Some(s) = app.session() else { return };
+        if self.win.get_loading_older() || (!newer && s.from_start(&self.room_id)) {
             return;
         }
-        let Some(s) = app.session() else { return };
         self.win.set_loading_older(true);
+        // this message stays whichever way it goes: the view is held to it while rows above it come and go
+        let stays = { let held = self.messages.borrow(); if newer { held.last() } else { held.first() }.and_then(|m| m.id.clone()) };
+        self.win.set_anchor_id(stays.unwrap_or_default().into());
         let room = self.room_id.clone();
         tokio::spawn(async move {
-            let page = s.load_older(&room, 50).await.unwrap_or_default();
-            let all = s.messages(&room);
+            // where that message is has to be known before anything moves
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let got = if newer { s.load_newer(&room).await } else { s.load_older(&room).await };
+            if let Err(e) = got {
+                log::warn!("reading on in a chat: {e}");
+                // a connection that is gone must not be asked again with every turn of the wheel
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
             ui(move |app| {
                 if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                    c.win.set_loading_older(false);
-                    if page.is_empty() {
-                        c.no_more_older.set(true);
-                    }
-                    *c.messages.borrow_mut() = all;
+                    c.take_held(&s);
                     c.rebuild(app);
+                    // the new rows get their heights when they are drawn
+                    let c = Rc::downgrade(&c);
+                    slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
+                        if let Some(c) = c.upgrade() {
+                            c.win.set_anchor_id(SharedString::new());
+                            c.win.set_loading_older(false);
+                        }
+                    });
                 }
             });
         });
     }
 
+    /// Back down to the newest messages, which are held all along.
+    fn to_newest(self: &Rc<Self>, app: &Rc<App>) {
+        if let Some(s) = app.session().filter(|s| s.in_past(&self.room_id)) {
+            s.to_newest(&self.room_id);
+            self.take_held(&s);
+            self.win.set_in_past(false);
+            self.rebuild(app);
+        }
+        self.win.invoke_scroll_to_end();
+    }
+
     pub fn message_added(self: &Rc<Self>, app: &Rc<App>, m: Message) {
+        // far back in the chat it waits at the end, where the arrow and scrolling down lead
+        let past = app.session().is_some_and(|s| s.in_past(&self.room_id));
         {
             let mut list = self.messages.borrow_mut();
             if let Some(pos) = list.iter().position(|x| x.id == m.id) {
                 list[pos] = m.clone();
-            } else {
+            } else if !past {
                 list.push(m.clone());
                 list.sort_by_key(|x| x.created_at);
             }
@@ -737,6 +778,13 @@ impl Conv {
         if let Some(uid) = m.user_id.as_deref() {
             self.typers.borrow_mut().remove(uid);
             self.update_typing_line(app);
+        }
+        // a chat that stays open for days does not pile up either
+        if !past && self.messages.borrow().len() >= KEEP + 2 * CHUNK && self.win.invoke_at_end() {
+            if let Some(s) = app.session() {
+                s.trim(&self.room_id);
+                self.take_held(&s);
+            }
         }
         self.rebuild(app);
         if crate::attention::in_front(self.win.window()) {
@@ -797,7 +845,12 @@ impl Conv {
         let mut last_day = String::new();
         let mut last_sender: Option<String> = None;
         let mut last_at: i64 = 0;
-        let mut extra_i = 0;
+        // lines without a message (nudges) from outside the stretch that is shown belong to what is not shown
+        let whole = session.as_ref().map(|s| (s.from_start(&self.room_id), !s.in_past(&self.room_id))).unwrap_or((true, true));
+        let mut extra_i = match msgs.first() {
+            Some(first) if !whole.0 => extra.iter().take_while(|e| e.0 < first.created_at).count(),
+            _ => 0,
+        };
         // how far the one furthest along has read
         let read_to = room.as_ref().and_then(|r| r.reads.as_ref()).and_then(|r| r.iter().filter(|r| r.user_id.as_deref() != Some(me.as_str())).map(|r| r.last_read_at).max());
         let pinned: Vec<String> = self.pinned.borrow().iter().filter_map(|m| m.id.clone()).collect();
@@ -949,7 +1002,7 @@ impl Conv {
             });
             ids.push(m.id.clone());
         }
-        while extra_i < extra.len() {
+        while extra_i < extra.len() && whole.1 {
             rows.push(Msg { kind: "system".into(), body: extra[extra_i].1.clone().into(), ..Default::default() });
             ids.push(None);
             extra_i += 1;
@@ -957,6 +1010,19 @@ impl Conv {
         drop(msgs);
         drop(extra);
         // update the rows in place: replacing the whole list makes every bubble be built again
+        // what was added or went above the first row that stays goes in or out there, so the rows that stay are the same ones (see anchor-id in conversation.slint)
+        let first_kept = {
+            let was = self.row_ids.borrow();
+            was.iter().enumerate().filter_map(|(i, id)| id.as_ref().map(|id| (i, id))).find_map(|(i, id)| ids.iter().position(|n| n.as_ref() == Some(id)).map(|j| (i, j)))
+        };
+        if let Some((i, j)) = first_kept.filter(|(i, j)| i != j) {
+            for _ in 0..i {
+                self.model.remove(0);
+            }
+            for (k, r) in rows[..j].iter().enumerate() {
+                self.model.insert(k, r.clone());
+            }
+        }
         let old = self.model.row_count();
         let common = old.min(rows.len());
         let mut rows = rows.into_iter();
@@ -1127,7 +1193,9 @@ impl Conv {
         let reply = self.reply_to.borrow_mut().take();
         let edit = self.editing.borrow_mut().take();
         let room = self.room_id.clone();
-        self.win.invoke_scroll_to_end();
+        if edit.is_none() {
+            self.to_newest(app);
+        }
         tokio::spawn(async move {
             let _ = s.set_typing(&room, false).await;
             let new = edit.is_none();
@@ -1311,32 +1379,55 @@ impl Conv {
         }
     }
 
-    /// Search this chat: the hits are listed (newest first); picking one jumps to it in the transcript.
-    fn find(&self, app: &App) {
+    /// Search this chat: the hits are listed (newest first); picking one jumps to it in the transcript. What is held here is searched at
+    /// once, the rest of the chat on the server's side of the line after a short pause in typing.
+    fn find(self: &Rc<Self>, app: &Rc<App>) {
         let q = self.search.borrow().trim().to_lowercase();
+        let turn = self.searches.get() + 1;
+        self.searches.set(turn);
+        let held: Vec<Message> = if q.is_empty() { vec![] } else { self.messages.borrow().iter().rev().cloned().collect() };
+        self.show_hits(app, held.into_iter().filter(|m| self.hit(app, m, &q)).take(100).collect());
+        let Some(s) = app.session().filter(|_| q.chars().count() >= 2) else { return };
+        let room = self.room_id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let r = room.clone();
+            ui(move |app| {
+                let _ = tx.send(app.convs.borrow().get(&r).is_some_and(|c| c.searches.get() == turn));
+            });
+            if !rx.await.unwrap_or(false) {
+                return;
+            }
+            let hits = s
+                .search(&room, 100, |m| m.deleted_at.is_none() && s.readable(&room, m.body.as_deref()).is_some_and(|t| t.to_lowercase().contains(&q)))
+                .await;
+            ui(move |app| {
+                let c = app.convs.borrow().get(&room).cloned();
+                if let (Some(c), Ok(hits)) = (c.filter(|c| c.searches.get() == turn), hits) {
+                    c.show_hits(app, hits);
+                }
+            });
+        });
+    }
+
+    fn hit(&self, app: &App, m: &Message, q: &str) -> bool {
+        m.deleted_at.is_none() && app.session().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).is_some_and(|t| t.to_lowercase().contains(q))
+    }
+
+    fn show_hits(&self, app: &App, hits: Vec<Message>) {
         let me = app.me_id();
         let s = app.session();
-        let mut ids = vec![];
-        let mut items: Vec<SharedString> = vec![];
-        if !q.is_empty() {
-            for m in self.messages.borrow().iter().rev() {
-                if m.deleted_at.is_some() {
-                    continue;
-                }
+        let items: Vec<SharedString> = hits
+            .iter()
+            .map(|m| {
                 let text = s.as_ref().and_then(|s| s.readable(&self.room_id, m.body.as_deref())).unwrap_or_default();
-                if !text.to_lowercase().contains(&q) {
-                    continue;
-                }
                 let uid = m.user_id.clone().unwrap_or_default();
                 let who = if uid == me { "You".to_string() } else { app.user_name(&uid) };
-                items.push(format!("{who} · {}: {}", day_line(m.created_at), text.replace('\n', " ")).into());
-                ids.push(m.id.clone().unwrap_or_default());
-                if ids.len() >= 100 {
-                    break;
-                }
-            }
-        }
-        *self.search_hit_ids.borrow_mut() = ids;
+                format!("{who} · {}: {}", day_line(m.created_at), text.replace('\n', " ")).into()
+            })
+            .collect();
+        *self.search_hit_ids.borrow_mut() = hits.into_iter().map(|m| m.id.unwrap_or_default()).collect();
         self.win.set_search_hits(ModelRc::new(VecModel::from(items)));
     }
 
@@ -1344,38 +1435,32 @@ impl Conv {
     pub fn jump(self: &Rc<Self>, app: &Rc<App>, id: &str) {
         let here = self.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id));
         if !here {
-            if !self.no_more_older.get() {
-                // load older pages until it turns up (or there is no more)
-                let Some(s) = app.session() else { return };
-                let room = self.room_id.clone();
-                let id = id.to_string();
-                tokio::spawn(async move {
-                    // up to 60 pages, as Android does
-                    let mut ended = false;
-                    for _ in 0..60 {
-                        let page = s.load_older(&room, 50).await.unwrap_or_default();
-                        if page.is_empty() {
-                            ended = true;
-                            break;
-                        }
-                        if s.messages(&room).iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
-                            break;
+            let Some(s) = app.session() else { return };
+            let room = self.room_id.clone();
+            let id = id.to_string();
+            tokio::spawn(async move {
+                let found = s.go_to(&room, &id).await.unwrap_or_else(|e| {
+                    log::warn!("going to a message: {e}");
+                    false
+                });
+                ui(move |app| {
+                    if let Some(c) = app.convs.borrow().get(&room).cloned() {
+                        c.take_held(&s);
+                        c.rebuild(app);
+                        if found {
+                            // the new rows have to be there before one of them can say where it is
+                            let (w, a) = (Rc::downgrade(&c), Rc::downgrade(app));
+                            slint::Timer::single_shot(std::time::Duration::from_millis(40), move || {
+                                if let (Some(c), Some(app)) = (w.upgrade(), a.upgrade()) {
+                                    if c.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
+                                        c.jump(&app, &id);
+                                    }
+                                }
+                            });
                         }
                     }
-                    let all = s.messages(&room);
-                    ui(move |app| {
-                        if let Some(c) = app.convs.borrow().get(&room).cloned() {
-                            *c.messages.borrow_mut() = all;
-                            if c.messages.borrow().iter().any(|m| m.id.as_deref() == Some(id.as_str())) {
-                                c.jump(app, &id);
-                            } else {
-                                c.no_more_older.set(ended);
-                                c.rebuild(app);
-                            }
-                        }
-                    });
                 });
-            }
+            });
             return;
         }
         *self.jump_to.borrow_mut() = Some(id.to_string());
@@ -1541,7 +1626,9 @@ impl Conv {
             self.messages.borrow_mut().clear();
             self.extra_lines.borrow_mut().clear();
             self.nudges.borrow_mut().clear();
+            s.to_newest(&self.room_id);
             s.with_store(&self.room_id, |st| st.clear());
+            self.win.set_in_past(false);
             self.rebuild(app);
         }
     }

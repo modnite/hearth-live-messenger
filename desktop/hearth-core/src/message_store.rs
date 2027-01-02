@@ -89,6 +89,32 @@ impl MessageStore {
         self.reindex();
     }
 
+    /// Forgets everything from this time on.
+    pub fn keep_before(&mut self, created_at: i64) {
+        self.ordered.retain(|m| m.created_at < created_at);
+        self.reindex();
+    }
+
+    /// Forgets all but the newest `n`. Returns whether anything went.
+    pub fn keep_newest(&mut self, n: usize) -> bool {
+        if self.ordered.len() <= n {
+            return false;
+        }
+        self.ordered.drain(..self.ordered.len() - n);
+        self.reindex();
+        true
+    }
+
+    /// Forgets all but the oldest `n`. Returns whether anything went.
+    pub fn keep_oldest(&mut self, n: usize) -> bool {
+        if self.ordered.len() <= n {
+            return false;
+        }
+        self.ordered.truncate(n);
+        self.reindex();
+        true
+    }
+
     pub fn remove(&mut self, message_id: &str) -> bool {
         if message_id.is_empty() {
             return false;

@@ -176,7 +176,12 @@ data class SkippedMember(val id: String, val reason: String)
 data class AddMembersResponse(val room: Room, val added: List<String> = emptyList(), val skipped: List<SkippedMember> = emptyList())
 
 @Serializable
-data class MessagesResponse(val messages: List<Message> = emptyList())
+data class MessagesResponse(
+    val messages: List<Message> = emptyList(),
+    /** Whether there is more on either side of this page. Servers before 1.14.0 don't say. */
+    val older: Boolean? = null,
+    val newer: Boolean? = null,
+)
 
 /** One thing shared in a room, from the room's media list. */
 @Serializable

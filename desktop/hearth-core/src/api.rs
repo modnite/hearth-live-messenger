@@ -21,6 +21,7 @@ use tokio::io::AsyncWriteExt;
 use url::Url;
 
 use crate::error::{ApiError, Error, Result};
+use crate::reading::{MessagePage, PageAt};
 use crate::models::*;
 
 pub const JSON_TIMEOUT: Duration = Duration::from_secs(100);
@@ -627,6 +628,17 @@ impl ApiClient {
         }
         let env: MessagesEnvelope = self.get(&path).await?;
         Ok(env.messages.unwrap_or_default())
+    }
+
+    /// A page before, after or around a point in the chat, and whether there is more on either side.
+    pub async fn message_page(&self, room_id: &str, at: PageAt<'_>, limit: usize) -> Result<MessagePage> {
+        let at = match at {
+            PageAt::Before(t) => format!("before={t}"),
+            PageAt::After(t) => format!("after={t}"),
+            PageAt::Around(id) => format!("around={}", escape(id)),
+        };
+        let env: MessagesEnvelope = self.get(&format!("api/rooms/{}/messages?limit={limit}&{at}", escape(room_id))).await?;
+        Ok(MessagePage { messages: env.messages.unwrap_or_default(), older: env.older, newer: env.newer })
     }
 
     /// Post a message body as it goes on the wire (see [`crate::session::Session::send_message`] for encryption).

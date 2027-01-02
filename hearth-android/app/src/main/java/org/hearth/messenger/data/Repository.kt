@@ -131,16 +131,16 @@ class Repository(
         private set
     @Volatile var appVisible = false
 
-    private val messageFlows = HashMap<String, MutableStateFlow<List<Message>>>()
-    private val exhausted = HashSet<String>()
+    private val heldFlows = HashMap<String, MutableStateFlow<Held>>()
     private val typingJobs = HashMap<String, Job>()
     private val sendingJobs = HashMap<String, Job>()
     /** What this phone is sending or recording, told to the others in the chat. */
     val onItsWay = OnItsWay(scope) { roomId, what -> realtime.sending(roomId, what) }
 
-    fun messagesFlow(roomId: String): StateFlow<List<Message>> = flowFor(roomId).asStateFlow()
+    /** What is held of a chat: the part on screen, and the newest messages. */
+    fun heldFlow(roomId: String): StateFlow<Held> = flowFor(roomId).asStateFlow()
 
-    private fun flowFor(roomId: String) = synchronized(messageFlows) { messageFlows.getOrPut(roomId) { MutableStateFlow(emptyList()) } }
+    private fun flowFor(roomId: String) = synchronized(heldFlows) { heldFlows.getOrPut(roomId) { MutableStateFlow(Held()) } }
 
     /** Moves to a mirror when the server stops answering, and back when the main server is serving again. */
     private val failover = Failover(store, client, scope) {
@@ -245,8 +245,7 @@ class Repository(
         _calls.value = emptyMap()
         _ring.value = null
         _loaded.value = false
-        synchronized(messageFlows) { messageFlows.clear() }
-        exhausted.clear()
+        synchronized(heldFlows) { heldFlows.clear() }
         _signedIn.value = false
     }
 
@@ -326,7 +325,14 @@ class Repository(
 
     fun leaveRoomView(roomId: String) {
         if (viewingRoom == roomId) viewingRoom = null
+        // Not at once: coming back from the chat's details or a picture finds it where it was.
+        scope.launch {
+            delay(PUT_AWAY_MS)
+            if (!isOpen(roomId)) flowFor(roomId).update { it.closed() }
+        }
     }
+
+    private fun isOpen(roomId: String) = viewingRoom == roomId || isOnScreen(roomId)
 
     private val lookingFor = HashSet<String>()
 
@@ -350,7 +356,7 @@ class Repository(
     }
 
     private fun hasMessageFrom(roomId: String, at: Long): Boolean {
-        val newest = maxOf(flowFor(roomId).value.lastOrNull()?.createdAt ?: 0, room(roomId)?.lastMessage?.createdAt ?: 0)
+        val newest = maxOf(flowFor(roomId).value.newest.lastOrNull()?.createdAt ?: 0, room(roomId)?.lastMessage?.createdAt ?: 0)
         return newest >= at - SAME_MOMENT_MS
     }
 
@@ -358,26 +364,89 @@ class Repository(
         runCatching { api.messages(roomId) }
             .onSuccess { list ->
                 absorbUsers(list.mapNotNull { it.user })
-                flowFor(roomId).update { merge(it, list) }
-                if (list.size < 50) exhausted.add(roomId)
-                android.util.Log.d("Repo", "loaded ${list.size} messages for $roomId, now ${flowFor(roomId).value.size}")
+                flowFor(roomId).update { it.withNewest(list, more = list.size >= Held.CHUNK, onScreen = isOpen(roomId)) }
             }
             .onFailure { _error.value = it.message; android.util.Log.w("Repo", "history failed for $roomId", it) }
     }
 
-    /** Older messages, when the person scrolls to the top. Returns false when there is nothing more. */
-    suspend fun loadOlder(roomId: String): Boolean {
-        if (roomId in exhausted) return false
-        val oldest = flowFor(roomId).value.firstOrNull()?.createdAt ?: return false
-        val older = runCatching { api.messages(roomId, oldest) }.getOrNull() ?: return false
-        if (older.size < 50) exhausted.add(roomId)
-        absorbUsers(older.mapNotNull { it.user })
-        flowFor(roomId).value = merge(flowFor(roomId).value, older)
-        return older.isNotEmpty()
+    /** One page older than what is on screen. The newest ones on screen go when there are too many. */
+    suspend fun loadOlder(roomId: String) {
+        val flow = flowFor(roomId)
+        val held = flow.value
+        val oldest = held.shown.firstOrNull()?.createdAt ?: return
+        if (held.fromStart) return
+        runCatching {
+            // times can collide, so the oldest millisecond is asked for again, unless it fills a whole page
+            var page = api.messagePage(roomId, "before=${oldest + 1}")
+            if (page.messages.size > Held.CHUNK && page.messages.all { it.createdAt >= oldest }) page = api.messagePage(roomId, "before=$oldest")
+            page
+        }.onSuccess { page ->
+            absorbUsers(page.messages.mapNotNull { it.user })
+            // unless the reader went elsewhere meanwhile
+            flow.update { if (it.shown.firstOrNull()?.createdAt == oldest) it.withOlder(page.messages, page.older ?: (page.messages.size > Held.CHUNK)) else it }
+        }
     }
 
-    private fun merge(a: List<Message>, b: List<Message>): List<Message> =
-        (a + b).associateBy { it.id }.values.sortedBy { it.createdAt }
+    /** One page newer than what is on screen, when the reader comes back down from the past. */
+    suspend fun loadNewer(roomId: String) {
+        val flow = flowFor(roomId)
+        val newest = flow.value.takeIf { it.inPast }?.shown?.lastOrNull()?.createdAt ?: return
+        runCatching {
+            var page = api.messagePage(roomId, "after=${newest - 1}")
+            if (page.newer == true && page.messages.all { it.createdAt <= newest }) page = api.messagePage(roomId, "after=$newest")
+            page
+        }.onSuccess { page ->
+            absorbUsers(page.messages.mapNotNull { it.user })
+            flow.update {
+                if (!it.inPast || it.shown.lastOrNull()?.createdAt != newest) it
+                // an older server can't read forwards: on to the newest messages
+                else if (page.newer == null) it.toNewest()
+                else it.withNewer(page.messages, page.newer)
+            }
+        }
+    }
+
+    /** Back to the newest messages, which are held all along. */
+    fun toNewest(roomId: String) = flowFor(roomId).update { it.toNewest() }
+
+    /** The reader is at the newest message: what piled up above goes. */
+    fun trim(roomId: String) = flowFor(roomId).update { it.trimmed(Held.KEEP) }
+
+    /** Brings the part of the chat around a message on screen. Returns whether it is there now. */
+    suspend fun goTo(roomId: String, id: String): Boolean {
+        val flow = flowFor(roomId)
+        fun here() = flow.value.shown.any { it.id == id }
+        if (here()) return true
+        if (flow.value.newest.any { it.id == id }) { toNewest(roomId); return true }
+        val page = runCatching { api.messagePage(roomId, "around=" + java.net.URLEncoder.encode(id, "UTF-8")) }.getOrNull() ?: return false
+        absorbUsers(page.messages.mapNotNull { it.user })
+        if (page.older != null && page.newer != null) {
+            flow.update { it.at(page.messages, page.older, page.newer) }
+            return here()
+        }
+        // an older server: back page by page
+        var pages = 0
+        while (!here() && !flow.value.fromStart && pages++ < 60) {
+            val before = flow.value.shown.firstOrNull()?.id
+            loadOlder(roomId)
+            if (flow.value.shown.firstOrNull()?.id == before) break
+        }
+        return here()
+    }
+
+    /** Looks through the chat from the newest message back, also where it is not held: up to [most] hits, newest first, within 10,000 messages. */
+    suspend fun search(roomId: String, most: Int, matches: (Message) -> Boolean): List<Message> {
+        val hits = LinkedHashMap<String, Message>()
+        var before: Long? = null
+        for (n in 0 until 50) {
+            val page = api.messages(roomId, before, SEARCH_PAGE)
+            for (m in page.asReversed()) if (hits.size < most && matches(m)) hits.putIfAbsent(m.id, m)
+            val oldest = page.firstOrNull()?.createdAt
+            if (hits.size >= most || page.size < SEARCH_PAGE || oldest == null || oldest == before) break
+            before = if (before == oldest + 1) oldest else oldest + 1
+        }
+        return hits.values.toList()
+    }
 
     private fun markRead(roomId: String) {
         _rooms.update { list -> list.map { if (it.id == roomId) it.copy(unread = 0) else it } }
@@ -598,8 +667,8 @@ class Repository(
     private fun JsonObject.str(key: String) = this[key]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
 
     private fun applyMessage(message: Message, mine: Boolean) {
-        val flow = flowFor(message.roomId)
-        flow.update { merge(it, listOf(message)) }
+        // a chat nobody has open does not pile up
+        flowFor(message.roomId).update { held -> held.added(message).let { if (isOpen(message.roomId)) it else it.trimmed(Held.CHUNK) } }
         message.user?.let { absorbUsers(listOf(it)) }
         _rooms.update { list ->
             sorted(
@@ -618,7 +687,7 @@ class Repository(
     }
 
     private fun applyUpdate(message: Message) {
-        flowFor(message.roomId).update { list -> list.map { if (it.id == message.id) message else it } }
+        flowFor(message.roomId).update { held -> held.changed(message.id) { message } }
         _rooms.update { list -> list.map { if (it.lastMessage?.id == message.id) it.copy(lastMessage = message) else it } }
     }
 
@@ -636,7 +705,11 @@ class Repository(
                 reportIdle()
                 // Anything that happened while the socket was down. On the side: a slow answer must not hold up the live messages behind this frame.
                 scope.launch { refreshAll() }
-                viewingRoom?.let { id -> scope.launch { runCatching { api.messages(id) }.onSuccess { l -> flowFor(id).update { merge(it, l) } } } }
+                viewingRoom?.let { id ->
+                    scope.launch {
+                        runCatching { api.messages(id) }.onSuccess { l -> flowFor(id).update { it.withNewest(l, more = l.size >= Held.CHUNK, onScreen = isOpen(id)) } }
+                    }
+                }
             }
             "presence" -> frame["user"]?.let { runCatching { HearthJson.decodeFromJsonElement(User.serializer(), it) }.getOrNull() }?.let {
                 // Switched on another device of mine.
@@ -660,9 +733,9 @@ class Repository(
                 val room = frame.str("roomId") ?: return
                 val id = frame.str("id") ?: return
                 val flow = flowFor(room)
-                flow.value = flow.value.filterNot { it.id == id }
+                flow.update { it.without(id) }
                 _rooms.value = _rooms.value.map { r ->
-                    if (r.id != room) r else r.copy(lastMessage = if (r.lastMessage?.id == id) flow.value.lastOrNull() else r.lastMessage, pinned = r.pinned.filterNot { it.id == id })
+                    if (r.id != room) r else r.copy(lastMessage = if (r.lastMessage?.id == id) flow.value.newest.lastOrNull() else r.lastMessage, pinned = r.pinned.filterNot { it.id == id })
                 }
             }
             "message.updated" -> frame["message"]?.let { runCatching { HearthJson.decodeFromJsonElement(Message.serializer(), it) }.getOrNull() }?.let { applyUpdate(it) }
@@ -831,6 +904,9 @@ class Repository(
 
 /** How long a message may take on the live connection after its notification. */
 private const val NEWS_GRACE_MS = 1_500L
+/** How long a chat that was left keeps the place the reader was at. */
+private const val PUT_AWAY_MS = 120_000L
+private const val SEARCH_PAGE = 200
 /** A notification is made this much later than its message at most (both by the server's clock). */
 private const val SAME_MOMENT_MS = 500L
 private const val IDLE_AFTER_MS = 20 * 60 * 1000L

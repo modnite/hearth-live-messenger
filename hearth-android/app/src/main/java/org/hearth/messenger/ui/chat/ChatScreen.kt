@@ -146,7 +146,8 @@ fun ChatScreen(nav: NavHostController, roomId: String, embedded: Boolean = false
     val rooms by app.repo.rooms.collectAsState()
     val room = rooms.firstOrNull { it.id == roomId }
     val me by app.repo.me.collectAsState()
-    val messages by app.repo.messagesFlow(roomId).collectAsState()
+    val held by app.repo.heldFlow(roomId).collectAsState()
+    val messages = held.shown
     val typing by app.repo.typing.collectAsState()
 
     // Small sounds in the open chat: a message from someone else arriving, and someone starting to type.
