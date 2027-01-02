@@ -294,7 +294,7 @@ private fun ChatsTab(nav: NavHostController, connected: Boolean) {
         if (q.length < 3) { hits = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(350)
         val found = LinkedHashMap<String, Pair<Room, Message>>()
-        for (room in rooms) for (m in app.repo.messagesFlow(room.id).value) {
+        for (room in rooms) for (m in app.repo.heldFlow(room.id).value.newest) {
             val text = app.repo.textOf(room.id, m.body)
             if (text != null && text.contains(q, true)) found[m.id] = room to m
         }

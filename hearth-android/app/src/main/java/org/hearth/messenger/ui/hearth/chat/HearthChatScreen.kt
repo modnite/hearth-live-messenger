@@ -134,6 +134,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.hearth.messenger.data.Attachment
 import org.hearth.messenger.data.MediaKind
+import org.hearth.messenger.data.Held
 import org.hearth.messenger.data.Message
 import org.hearth.messenger.data.NudgeNote
 import org.hearth.messenger.data.Captures
@@ -203,7 +204,9 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val rooms by app.repo.rooms.collectAsState()
     val room = rooms.firstOrNull { it.id == roomId }
     val me by app.repo.me.collectAsState()
-    val messages by app.repo.messagesFlow(roomId).collectAsState()
+    val held by app.repo.heldFlow(roomId).collectAsState()
+    // the part of the chat on screen; what just came in is in held.newest, also while the reader is far back
+    val messages = held.shown
     val typing by app.repo.typing.collectAsState()
     val senders by app.repo.sending.collectAsState()
     val calls by app.repo.calls.collectAsState()
@@ -220,8 +223,8 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
 
     // Small sounds in the open chat: something from someone else arriving (not the history filling in), and someone starting to type.
     var heardUpTo by remember(roomId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(roomId, messages.lastOrNull()?.id) {
-        val last = messages.lastOrNull()
+    LaunchedEffect(roomId, held.newest.lastOrNull()?.id) {
+        val last = held.newest.lastOrNull()
         val opening = heardUpTo == null
         heardUpTo = last?.id ?: ""
         if (!opening && last != null && last.userId != (app.repo.me.value?.id ?: "") && System.currentTimeMillis() - last.createdAt < 15_000) {
@@ -317,15 +320,15 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val reader = remember { org.hearth.messenger.ui.Reader(context) }
     DisposableEffect(Unit) { onDispose { reader.close() } }
     val spokenTo = remember(roomId) { arrayOfNulls<String>(1) }
-    LaunchedEffect(messages, readAloud, roomId) {
+    LaunchedEffect(held.newest, readAloud, roomId) {
         if (!readAloud) { reader.hush(); spokenTo[0] = null; return@LaunchedEffect }
         val current = room
-        if (current == null || messages.isEmpty()) return@LaunchedEffect
-        val newest = messages.last().id
+        if (current == null || held.newest.isEmpty()) return@LaunchedEffect
+        val newest = held.newest.last().id
         val mark = spokenTo[0]
         if (mark == null) { spokenTo[0] = newest; return@LaunchedEffect }
-        val at = messages.indexOfFirst { it.id == mark }
-        val fresh = if (at < 0) emptyList() else messages.subList(at + 1, messages.size)
+        val at = held.newest.indexOfFirst { it.id == mark }
+        val fresh = if (at < 0) emptyList() else held.newest.subList(at + 1, held.newest.size)
         spokenTo[0] = newest
         for (m in fresh) {
             if (m.userId == meId || m.deletedAt != null || m.body.isBlank()) continue
@@ -337,7 +340,11 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     }
     val reactWith: suspend (Message, String) -> Unit = { m, e -> app.prefs.useEmoji(e); app.repo.react(m, e) }
 
+    // Opened anew it starts at the newest messages; back from the details or a picture it is where it was.
+    var opened by rememberSaveable(roomId) { mutableStateOf(false) }
     DisposableEffect(roomId) {
+        if (!opened) app.repo.toNewest(roomId)
+        opened = true
         app.repo.enterRoom(roomId)
         onDispose { app.repo.leaveRoomView(roomId) }
     }
@@ -368,9 +375,12 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     val myself by app.repo.me.collectAsState()
     val voiceNotes = myself?.voiceNotesOff != true
     val bodies = remember(roomId) { BodyCache() }
-    val lines: List<Line> = remember(messages, roomNotes, room, meId, picked, highlight, revision, users, myself?.voiceNotesOffSince) {
+    val lines: List<Line> = remember(held, roomNotes, room, meId, picked, highlight, revision, users, myself?.voiceNotesOffSince) {
         val r = room ?: return@remember emptyList()
-        val notes = roomNotes.sortedBy { it.at }
+        // Nudges from outside the stretch that is shown belong to what is not shown.
+        val from = if (held.fromStart) 0 else messages.firstOrNull()?.createdAt ?: 0
+        val to = if (held.inPast) messages.lastOrNull()?.createdAt ?: 0 else Long.MAX_VALUE
+        val notes = roomNotes.filter { it.at in from..to }.sortedBy { it.at }
         val out = ArrayList<Line>(messages.size + notes.size + 8)
         bodies.begin(if (r.isDm) emptyList() else r.members.map { users[it.id] ?: it }, meId)
         var n = 0
@@ -399,33 +409,44 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
     // line, so the bottom stays anchored when the keyboard opens, the screen turns, or the chat comes back from its details.
     var following by remember(roomId) { mutableStateOf(true) }
     val atBottom by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
-    LaunchedEffect(listState.isScrollInProgress) { if (!listState.isScrollInProgress) following = atBottom }
+    LaunchedEffect(listState.isScrollInProgress) { if (!listState.isScrollInProgress) following = atBottom && !held.inPast }
     val newestKey = lines.lastOrNull()?.key
     LaunchedEffect(newestKey, uploading, following) {
         if (following && !listState.isScrollInProgress && lines.isNotEmpty()) listState.scrollToItem(0)
     }
-    LaunchedEffect(listState, lines.size) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { oldestShown ->
-            if (messages.isNotEmpty() && oldestShown >= lines.size - 5) app.repo.loadOlder(roomId)
+    // At the bottom: what piled up above goes, and after a long gap (the old messages are the past then) the new end is shown.
+    LaunchedEffect(following, held.inPast, messages.size) {
+        if (!following) return@LaunchedEffect
+        if (held.inPast) app.repo.toNewest(roomId)
+        else if (messages.size >= Held.KEEP + 2 * Held.CHUNK) app.repo.trim(roomId)
+    }
+    // Near either end of what is held the next page comes in, and the far end goes. Places and count come from the same layout: between a
+    // new list and its layout the two would not fit together.
+    LaunchedEffect(listState, roomId) {
+        snapshotFlow {
+            val at = listState.layoutInfo
+            Triple(at.visibleItemsInfo.firstOrNull()?.index ?: 0, at.visibleItemsInfo.lastOrNull()?.index ?: 0, at.totalItemsCount)
+        }.collect { (newestShown, oldestShown, count) ->
+            if (count == 0) return@collect
+            if (oldestShown >= count - 12) app.repo.loadOlder(roomId)
+            if (newestShown <= 12) app.repo.loadNewer(roomId)
         }
     }
     val currentLines by rememberUpdatedState(lines)
-    // Scroll to a message and light it up: a pinned one, a quoted original, a search hit. One that is further back than what is loaded
-    // is fetched first, page by page (che, Dec 20: Show on a pinned message did nothing when it was older than the loaded history).
+    // Scroll to a message and light it up: a pinned one, a quoted original, a search hit. One that is further back than what is held comes in
+    // with the messages around it (che, Dec 20: Show on a pinned message did nothing when it was older than the loaded history).
     fun jumpTo(id: String) {
         scope.launch {
             fun index() = currentLines.indexOfFirst { it is Line.Msg && it.key == id }
-            var pages = 0
-            while (index() < 0 && pages < 60) {
-                if (messages.none { it.id == id } && !app.repo.loadOlder(roomId)) break
-                pages++
+            following = false
+            if (index() < 0) {
+                if (!app.repo.goTo(roomId, id)) { following = atBottom && !held.inPast; return@launch }
                 // let the transcript take in what arrived
                 var waited = 0
-                while (index() < 0 && waited < 20) { delay(25); waited++ }
+                while (index() < 0 && waited < 40) { delay(25); waited++ }
             }
             val target = index()
             if (target < 0) return@launch
-            following = false
             listState.animateScrollToItem(currentLines.lastIndex - target)
             highlight = id; delay(1200); highlight = null
         }
@@ -630,10 +651,10 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
                     },
                 )
                 if (uploading) UploadStrip(uploadDone, uploadTotal, Modifier.align(Alignment.TopCenter))
-                if (!atBottom && lines.isNotEmpty()) Box(
+                if ((!atBottom || held.inPast) && lines.isNotEmpty()) Box(
                     Modifier.align(Alignment.BottomEnd).padding(end = 14.dp + sideEdges().second, bottom = 12.dp).size(38.dp).clip(CircleShape)
                         .background(H.Surface).border(1.dp, H.InLine, CircleShape)
-                        .clickable { following = true; scope.launch { listState.animateScrollToItem(0) } },
+                        .clickable { app.repo.toNewest(roomId); following = true; scope.launch { listState.animateScrollToItem(0) } },
                     contentAlignment = Alignment.Center,
                 ) { Text("↓", style = H.bold.copy(color = H.Section, fontSize = 18.sp)) }
             }
@@ -641,14 +662,23 @@ fun HearthChatScreen(nav: NavHostController, roomId: String, embedded: Boolean =
 
         if (searching) {
             val q = searchQuery.trim()
-            val hits = remember(q, messages, revision) {
-                if (q.isEmpty()) emptyList() else messages.asReversed().mapNotNull { m ->
-                    if (m.deletedAt != null) return@mapNotNull null
-                    val text = app.repo.textOf(roomId, m.body) ?: return@mapNotNull null
-                    if (!text.contains(q, ignoreCase = true)) null
-                    else MessageHit(m.id, if (m.userId == meId) "You" else m.user?.displayName ?: app.repo.userName(m.userId), text.replace('\n', ' '), dayLabel(m.createdAt))
-                }.take(100)
+            fun hit(m: Message): MessageHit? {
+                if (m.deletedAt != null) return null
+                val text = app.repo.textOf(roomId, m.body) ?: return null
+                if (!text.contains(q, ignoreCase = true)) return null
+                return MessageHit(m.id, if (m.userId == meId) "You" else m.user?.displayName ?: app.repo.userName(m.userId), text.replace('\n', ' '), dayLabel(m.createdAt))
             }
+            // What is held is searched at once, the rest of the chat after a short pause in typing.
+            val near = remember(q, messages, revision) { if (q.isEmpty()) emptyList() else messages.asReversed().mapNotNull(::hit).take(100) }
+            val all by produceState<List<MessageHit>?>(null, q, revision) {
+                value = null
+                if (q.length < 2) return@produceState
+                delay(350)
+                value = runCatching {
+                    withContext(Dispatchers.Default) { app.repo.search(roomId, 100) { hit(it) != null }.mapNotNull(::hit) }
+                }.getOrNull()
+            }
+            val hits = all ?: near
             SearchResultsView(
                 searchQuery, { searchQuery = it }, emptyList(), hits,
                 onBack = { searching = false; searchQuery = "" }, onChat = {},

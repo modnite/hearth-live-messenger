@@ -74,8 +74,8 @@
 //! let history = session.open_room("room-id").await?;            // first page, decrypted, and subscribes to the room
 //! let sent = session.send_message("room-id", "hello", None).await?; // encrypted automatically in encrypted rooms
 //! session.send_file("room-id", std::path::PathBuf::from("/tmp/a.png"), "a.png", "image/png", Some("look")).await?;
-//! let older = session.load_older("room-id", 50).await?;
-//! # let _ = (history, sent, older); Ok(()) }
+//! session.load_older("room-id").await?;                     // the messages before those, then read session.messages("room-id")
+//! # let _ = (history, sent); Ok(()) }
 //! ```
 //!
 //! ## Starting a call
@@ -108,6 +108,7 @@ pub mod error;
 pub mod history;
 pub mod message_store;
 pub mod models;
+pub mod reading;
 pub mod realtime;
 pub mod sending;
 pub mod session;

@@ -84,7 +84,7 @@ class LateMessagesTest {
         }
     }
 
-    private fun shown() = app.repo.messagesFlow("a").value.map { it.id }
+    private fun shown() = app.repo.heldFlow("a").value.shown.map { it.id }
     private fun notified(at: Long) =
         NotifyPump.handle(app, NativeEvent(at, createdAt = at, payload = PushPayload(title = "Mira", body = "hi", roomId = "a", tag = "a")))
 

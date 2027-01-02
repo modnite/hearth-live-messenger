@@ -643,6 +643,13 @@ export component ConversationWindow inherits Window {
     callback member-clicked(int);
     callback cancel-reply();
     callback load-older();
+    // the newest messages are not among those shown: the reader is far back
+    in property <bool> in-past: false;
+    callback load-newer();
+    // while a page comes in: a message that stays, which the view is held to
+    in property <string> anchor-id;
+    changed anchor-id => { transcript.reader-y = transcript.viewport-y; }
+    callback to-newest();
     callback dropped-files();
     callback closed();
     // popups inside this window: a confirm and a pick list (pins, shared files, forward to)
@@ -679,7 +686,12 @@ export component ConversationWindow inherits Window {
     icon: @image-url("icons/hearth.png");
 
     public function focus-composer() { composer.focus(); }
-    public function scroll-to-end() { transcript.follow = true; transcript.viewport-y = min(0, transcript.visible-height - transcript.content-height); }
+    public function scroll-to-end() {
+        if (root.in-past) { root.to-newest(); return; }
+        transcript.follow = true;
+        transcript.viewport-y = min(0, transcript.visible-height - transcript.content-height);
+    }
+    public pure function at-end() -> bool { transcript.follow }
 
     // the nudge where a window can't move itself (Wayland): what is in it moves instead (shake.rs)
     in property <length> shake-x;
@@ -929,7 +941,9 @@ export component ConversationWindow inherits Window {
                         height: parent.height;
                         follow: true;
                         content-height: tl.preferred-height;
+                        more-below: root.in-past;
                         reached-top => { if (!root.loading-older) { root.load-older(); } }
+                        reached-bottom => { if (!root.loading-older) { root.load-newer(); } }
                         tl := VerticalLayout {
                             alignment: start;
                             padding-left: 12px;
@@ -937,7 +951,6 @@ export component ConversationWindow inherits Window {
                             padding-top: 8px;
                             padding-bottom: 10px;
                             spacing: 3px;
-                            if root.loading-older: HorizontalLayout { alignment: center; HearthSpinner { size: 18px; } }
                             for m[i] in root.messages: MessageView {
                                 m: m;
                                 changed m => {
@@ -945,6 +958,17 @@ export component ConversationWindow inherits Window {
                                         transcript.follow = false;
                                         transcript.viewport-y = -max(0px, min(self.y - 60px, tl.preferred-height - transcript.visible-height));
                                     }
+                                }
+                                // rows that come or go above this one must not move what is on screen. Only the one row that is asked
+                                // reads its place: each reading lays out the whole transcript
+                                property <length> stood: -1px;
+                                property <length> stands: root.anchor-id != "" && m.id == root.anchor-id ? self.y : -1px;
+                                changed stands => {
+                                    if (self.stood >= 0px && self.stands >= 0px && !transcript.follow) {
+                                        transcript.reader-y = min(0px, transcript.reader-y - (self.stands - self.stood));
+                                        transcript.viewport-y = transcript.reader-y;
+                                    }
+                                    self.stood = self.stands;
                                 }
                                 // a link card that comes late above what is on screen must not push it down
                                 property <length> was: 0;
@@ -982,6 +1006,8 @@ export component ConversationWindow inherits Window {
                             }
                         }
                     }
+                    // over the messages, so it does not push them about
+                    if root.loading-older && transcript.viewport-y > -40px: HearthSpinner { size: 18px; x: (parent.width - self.width) / 2; y: 8px; }
                     if root.search-open && root.search-hits.length > 0: Rectangle {
                         background: H.surface;
                         HScroll {
@@ -998,7 +1024,7 @@ export component ConversationWindow inherits Window {
                         }
                     }
                     // ↓: back to the newest message when scrolled up
-                    if !transcript.follow && root.messages.length > 0: Rectangle {
+                    if (!transcript.follow || root.in-past) && root.messages.length > 0: Rectangle {
                         x: parent.width - self.width - 16px;
                         y: parent.height - self.height - 10px;
                         width: 36px;

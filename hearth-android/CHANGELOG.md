@@ -2,6 +2,11 @@
 
 One entry per release. All dates are 2026.
 
+## 1.29.0 (2 Jan)
+- A chat loads its newest messages only, and more as you scroll up. Messages far from where you are reading are put away again, so a long chat opens as fast as a short one.
+- Jumping to an old message or a search result goes straight there. The arrow brings you back to the newest message.
+- Search in a chat looks through up to 10,000 messages, loaded or not.
+
 ## 1.28.2 (1 Jan)
 - Messages show up sooner after their notification. When the live connection has died (after sleep or a change of network), Hearth notices, fetches the message and connects again.
 - Opening a chat always brings its newest messages.

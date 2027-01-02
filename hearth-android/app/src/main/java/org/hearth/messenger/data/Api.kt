@@ -243,6 +243,10 @@ class Api(private val store: SessionStore, val client: OkHttpClient) {
     suspend fun messages(roomId: String, before: Long? = null, limit: Int? = null): List<Message> =
         get<MessagesResponse>("/api/rooms/$roomId/messages" + listOfNotNull(before?.let { "before=$it" }, limit?.let { "limit=$it" }).joinToString("&").let { if (it.isEmpty()) "" else "?$it" }).messages
 
+    /** The page `before` or `after` a time, or the one `around` a message. Servers before 1.14.0 can only go back.
+     *  One more than a page, as the message it is read from comes along again. */
+    suspend fun messagePage(roomId: String, at: String): MessagesResponse = get("/api/rooms/$roomId/messages?limit=${Held.CHUNK + 1}&$at")
+
     /** Everything shared in a room, newest first, a page at a time. */
     suspend fun roomMedia(roomId: String, before: Long? = null): List<RoomMediaItem> =
         get<RoomMediaResponse>("/api/rooms/$roomId/media" + (before?.let { "?before=$it" } ?: "")).media

@@ -16,6 +16,7 @@ use crate::e2ee::{E2ee, E2eeKeyStore};
 use crate::error::{Error, Result};
 use crate::history;
 use crate::message_store::MessageStore;
+use crate::reading::{self, MessagePage, PageAt, Reading};
 use crate::models::{presence, Attachment, CallState, HearthUser, Message, ReadState, RememberedDevice, Room};
 use crate::realtime::{ConnectionState, Realtime, RealtimeEvent, RealtimeOptions};
 use crate::sending::{Busy, Change, SendingNotice};
@@ -83,7 +84,7 @@ pub enum SessionEvent {
 
 #[derive(Default)]
 struct State {
-    stores: HashMap<String, MessageStore>,
+    held: Reading,
     open_rooms: HashSet<String>,
     history_loaded: HashSet<String>,
     /// Per chat: nothing sent up to this time is missing from its store. Only the socket and the history move
@@ -326,13 +327,13 @@ impl Session {
 
     /// The transcript of a chat as this session holds it, oldest first.
     pub fn messages(&self, room_id: &str) -> Vec<Message> {
-        self.inner.state.lock().stores.get(room_id).map(|s| s.messages().to_vec()).unwrap_or_default()
+        self.inner.state.lock().held.shown(room_id).to_vec()
     }
 
     /// Run something against a chat's transcript (made empty if new).
     pub fn with_store<R>(&self, room_id: &str, f: impl FnOnce(&mut MessageStore) -> R) -> R {
         let mut st = self.inner.state.lock();
-        f(st.stores.entry(room_id.to_string()).or_default())
+        f(st.held.newest(room_id))
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -453,42 +454,163 @@ impl Session {
                 let _ = rt.subscribe_room(room_id).await;
             }
         };
-        let (_, caught_up) = tokio::join!(subscribe, self.catch_up(room_id));
+        // someone who was away for long wants the newest messages, not everything in between
+        let (_, caught_up) = tokio::join!(subscribe, self.catch_up(room_id, 2));
         caught_up?;
+        self.to_newest(room_id);
         Ok(self.messages(room_id))
     }
 
     pub fn close_room(&self, room_id: &str) {
-        self.inner.state.lock().open_rooms.remove(room_id);
+        let mut st = self.inner.state.lock();
+        st.open_rooms.remove(room_id);
+        st.held.closed(room_id);
     }
 
-    /// One page older than what the transcript holds (scroll-up paging). Returns that page.
-    pub async fn load_older(&self, room_id: &str, page_size: usize) -> Result<Vec<Message>> {
-        let oldest = self.with_store(room_id, |s| s.oldest_at());
-        let mut page = self.inner.api.messages(room_id, oldest, page_size).await?;
-        for m in page.iter_mut() {
+    /// The reader is further back than the newest messages: live ones are kept, but not among those on screen.
+    pub fn in_past(&self, room_id: &str) -> bool {
+        self.inner.state.lock().held.in_past(room_id)
+    }
+
+    /// What is on screen goes back to the first message of the chat.
+    pub fn from_start(&self, room_id: &str) -> bool {
+        self.inner.state.lock().held.from_start(room_id)
+    }
+
+    /// Back to the newest messages, which are held all along.
+    pub fn to_newest(&self, room_id: &str) {
+        self.inner.state.lock().held.to_newest(room_id);
+    }
+
+    /// The reader is at the newest message: what piled up above goes.
+    pub fn trim(&self, room_id: &str) {
+        self.inner.state.lock().held.trim(room_id, reading::KEEP);
+    }
+
+    /// One more than a page: the message it is read from comes along again.
+    async fn page(&self, room_id: &str, at: PageAt<'_>) -> Result<MessagePage> {
+        let mut page = self.inner.api.message_page(room_id, at, reading::CHUNK + 1).await?;
+        for m in page.messages.iter_mut() {
             self.unseal(m);
         }
-        self.with_store(room_id, |s| {
-            for m in &page {
-                s.add_or_update(m.clone());
-            }
-        });
         Ok(page)
+    }
+
+    /// One page older than what is on screen. The newest ones on screen go when there are too many.
+    pub async fn load_older(&self, room_id: &str) -> Result<()> {
+        let (oldest, from_start) = {
+            let st = self.inner.state.lock();
+            (st.held.shown(room_id).first().map(|m| m.created_at), st.held.from_start(room_id))
+        };
+        let Some(oldest) = oldest.filter(|_| !from_start) else { return Ok(()) };
+        // times can collide, so the oldest millisecond is asked for again, unless it fills a whole page
+        let mut page = self.page(room_id, PageAt::Before(oldest + 1)).await?;
+        if page.messages.len() > reading::CHUNK && page.messages.iter().all(|m| m.created_at >= oldest) {
+            page = self.page(room_id, PageAt::Before(oldest)).await?;
+        }
+        let mut st = self.inner.state.lock();
+        // the reader went elsewhere meanwhile
+        if st.held.shown(room_id).first().map(|m| m.created_at) == Some(oldest) {
+            let more = page.older.unwrap_or(page.messages.len() > reading::CHUNK);
+            st.held.add_older(room_id, page.messages, more);
+        }
+        Ok(())
+    }
+
+    /// One page newer than what is on screen, when the reader comes back down from the past.
+    pub async fn load_newer(&self, room_id: &str) -> Result<()> {
+        let newest = {
+            let st = self.inner.state.lock();
+            st.held.in_past(room_id).then(|| st.held.shown(room_id).last().map(|m| m.created_at)).flatten()
+        };
+        let Some(newest) = newest else { return Ok(()) };
+        let mut page = self.page(room_id, PageAt::After(newest - 1)).await?;
+        if page.newer == Some(true) && page.messages.iter().all(|m| m.created_at <= newest) {
+            page = self.page(room_id, PageAt::After(newest)).await?;
+        }
+        let mut st = self.inner.state.lock();
+        if st.held.in_past(room_id) && st.held.shown(room_id).last().map(|m| m.created_at) == Some(newest) {
+            match page.newer {
+                Some(more) => st.held.add_newer(room_id, page.messages, more),
+                // an older server can't read forwards: on to the newest messages
+                None => st.held.to_newest(room_id),
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings the part of the chat around a message on screen. Returns whether it is there now.
+    pub async fn go_to(&self, room_id: &str, message_id: &str) -> Result<bool> {
+        let here = |s: &Self| s.inner.state.lock().held.shown(room_id).iter().any(|m| m.id_str() == message_id);
+        if here(self) {
+            return Ok(true);
+        }
+        if self.with_store(room_id, |s| s.contains(message_id)) {
+            self.to_newest(room_id);
+            return Ok(true);
+        }
+        let page = match self.page(room_id, PageAt::Around(message_id)).await {
+            Ok(page) => page,
+            Err(e) if e.api().is_some_and(|a| a.status == 404) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if let (Some(older), Some(newer)) = (page.older, page.newer) {
+            self.inner.state.lock().held.go_to(room_id, page.messages, older, newer);
+            return Ok(here(self));
+        }
+        // an older server: back page by page
+        for _ in 0..60 {
+            if self.from_start(room_id) {
+                break;
+            }
+            self.load_older(room_id).await?;
+            if here(self) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Looks through the chat from the newest message back, also where it is not held. `matches` gets each message with its text
+    /// readable. Stops at `most` hits or after 10,000 messages.
+    pub async fn search(&self, room_id: &str, most: usize, matches: impl Fn(&Message) -> bool) -> Result<Vec<Message>> {
+        let mut hits: Vec<Message> = vec![];
+        let mut before = None;
+        for _ in 0..50 {
+            let page = self.inner.api.messages(room_id, before, history::SERVER_PAGE_CAP).await?;
+            let short = page.len() < history::SERVER_PAGE_CAP;
+            let oldest = page.first().map(|m| m.created_at);
+            for mut m in page.into_iter().rev() {
+                self.unseal(&mut m);
+                if matches(&m) && !hits.iter().any(|h| h.id == m.id) {
+                    hits.push(m);
+                    if hits.len() >= most {
+                        return Ok(hits);
+                    }
+                }
+            }
+            if short || oldest == before {
+                break;
+            }
+            before = oldest.map(|o| if before == Some(o + 1) { o } else { o + 1 });
+        }
+        Ok(hits)
     }
 
     /// Reads the messages of a chat again that could not be opened when they came in, now that there may be a key for them.
     /// Returns whether there were any.
     pub async fn reopen_locked(&self, room_id: &str) -> Result<bool> {
-        let oldest = self.messages(room_id).iter().filter(|m| m.locked).map(|m| m.created_at).min();
-        let Some(oldest) = oldest else { return Ok(false) };
-        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before, limit), Some(oldest - 1), 50, 200).await?;
+        let mut locked: Vec<i64> = self.with_store(room_id, |s| s.messages().iter().filter(|m| m.locked).map(|m| m.created_at).collect());
+        locked.extend(self.messages(room_id).iter().filter(|m| m.locked).map(|m| m.created_at));
+        let (Some(oldest), Some(newest)) = (locked.iter().min().copied(), locked.iter().max().copied()) else { return Ok(false) };
+        let from = newest + 1;
+        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before.or(Some(from)), limit), Some(oldest - 1), 50, 200).await?;
         for mut m in got.messages {
             self.unseal(&mut m);
             // only the ones still locked: anything else here may be newer than what was just fetched
-            self.with_store(room_id, |s| {
-                if s.find(m.id_str()).is_some_and(|held| held.locked) {
-                    s.add_or_update(m);
+            self.inner.state.lock().held.change(room_id, m.id_str(), |held| {
+                if held.locked {
+                    *held = m.clone();
                 }
             });
         }
@@ -504,26 +626,27 @@ impl Session {
 
     /// Reads the server's history back to the point where nothing was missing, and merges it. Returns how many
     /// messages were new here.
-    async fn catch_up(&self, room_id: &str) -> Result<usize> {
+    async fn catch_up(&self, room_id: &str, pages: usize) -> Result<usize> {
         let (known, drops) = {
             let st = self.inner.state.lock();
             let known = st.history_loaded.contains(room_id).then(|| st.complete_to.get(room_id).copied()).flatten();
             (known, st.drops)
         };
-        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before, limit), known, 50, 200).await?;
+        let got = history::catch_up(|before, limit| self.inner.api.messages(room_id, before, limit), known, reading::CHUNK, pages).await?;
         let mut messages = got.messages;
         for m in messages.iter_mut() {
             self.unseal(m);
         }
         let mut st = self.inner.state.lock();
-        let store = st.stores.entry(room_id.to_string()).or_default();
         if !got.joined {
             // What is held is older than these pages, with a possible hole in between. Scrolling up reads on
             // from the oldest message held, so keeping the older ones would hide the hole for good.
             if let Some(first) = messages.first().map(|m| m.created_at) {
-                store.remove_before(first);
+                let on_screen = known.is_some() && st.open_rooms.contains(room_id);
+                st.held.broke_off(room_id, first, on_screen);
             }
         }
+        let store = st.held.newest(room_id);
         let newest = messages.last().map(|m| m.created_at);
         let mut added = 0;
         for m in messages {
@@ -551,7 +674,7 @@ impl Session {
         // side by side: the chat someone is looking at must not wait for the list or for the other chats
         let open: Vec<String> = self.inner.state.lock().open_rooms.iter().cloned().collect();
         let chats = futures::future::join_all(open.iter().map(|room_id| async move {
-            let caught_up = self.catch_up(room_id).await;
+            let caught_up = self.catch_up(room_id, 5).await;
             match &caught_up {
                 Ok(added) => self.emit(SessionEvent::HistoryLoaded { room_id: room_id.clone(), added: *added }),
                 Err(_) => return caught_up,
@@ -661,7 +784,7 @@ impl Session {
         };
         let mut message = self.inner.api.edit_message(message_id, &wire).await?;
         self.unseal(&mut message);
-        self.with_store(room_id, |s| s.add_or_update(message.clone()));
+        self.inner.state.lock().held.change(room_id, message_id, |held| *held = message.clone());
         Ok(message)
     }
 
@@ -908,7 +1031,16 @@ impl Session {
                         }
                     }
                 }
-                if self.with_store(&room, |s| s.add_or_update(m.clone())) {
+                let added = {
+                    let mut st = self.inner.state.lock();
+                    let added = st.held.newest(&room).add_or_update(m.clone());
+                    // a chat nobody has open does not pile up
+                    if !st.open_rooms.contains(&room) {
+                        st.held.trim(&room, reading::CHUNK);
+                    }
+                    added
+                };
+                if added {
                     self.note_last_message(&m);
                     self.emit(SessionEvent::MessageAdded(m));
                 }
@@ -916,7 +1048,8 @@ impl Session {
             RealtimeEvent::MessageUpdated(Some(mut m)) => {
                 self.unseal(&mut m);
                 let room = opt(&m.room_id);
-                self.with_store(&room, |s| s.add_or_update(m.clone()));
+                // one that is not held is not added: it would sit alone, with a hole between it and the rest
+                self.inner.state.lock().held.change(&room, m.id_str(), |held| *held = m.clone());
                 {
                     // the chat list shows the newest message: an edit changes that line too
                     let mut st = self.inner.state.lock();
@@ -931,14 +1064,11 @@ impl Session {
             RealtimeEvent::MessageDeleted { room_id: Some(room_id), id: Some(id) } if !room_id.is_empty() && !id.is_empty() => {
                 // Deleted messages stay in the transcript as "This message was deleted." (as on Android).
                 let now = chrono::Utc::now().timestamp_millis();
-                let kept = self.with_store(&room_id, |s| {
-                    s.find_mut(&id).map(|m| {
-                        m.deleted_at = Some(now);
-                        m.body = None;
-                        m.attachments = None;
-                        m.reactions = None;
-                        m.clone()
-                    })
+                let kept = self.inner.state.lock().held.change(&room_id, &id, |m| {
+                    m.deleted_at = Some(now);
+                    m.body = None;
+                    m.attachments = None;
+                    m.reactions = None;
                 });
                 {
                     let mut st = self.inner.state.lock();
@@ -1022,7 +1152,7 @@ impl Session {
                 {
                     let mut st = self.inner.state.lock();
                     st.rooms.retain(|r| r.id.as_deref() != Some(room_id.as_str()));
-                    st.stores.remove(&room_id);
+                    st.held.forget(&room_id);
                     st.open_rooms.remove(&room_id);
                     st.history_loaded.remove(&room_id);
                     st.complete_to.remove(&room_id);
@@ -1210,10 +1340,20 @@ mod tests {
                     let (status, body) = if path.contains("/rooms/gone/messages") {
                         ("403 Forbidden", r#"{"error":"not a member"}"#.to_string())
                     } else if path.contains("/messages") {
-                        let last = total.load(Ordering::SeqCst).min(query("before").map_or(i64::MAX, |b| (b - 1) / 10));
-                        let first = (last - query("limit").unwrap_or(50) + 1).max(1);
+                        let (all, limit) = (total.load(Ordering::SeqCst), query("limit").unwrap_or(50));
+                        let around = path.split("around=m").nth(1).and_then(|v| v.parse::<i64>().ok());
+                        let (first, last) = if let Some(a) = query("after") {
+                            (a / 10 + 1, (a / 10 + limit).min(all))
+                        } else if let Some(m) = around {
+                            ((m - 24).max(1), (m + 25).min(all))
+                        } else {
+                            let last = all.min(query("before").map_or(i64::MAX, |b| (b - 1) / 10));
+                            ((last - limit + 1).max(1), last)
+                        };
+                        // an older server only knows the way back
+                        let sides = if query("after").is_some() || around.is_some() { format!(r#","older":{},"newer":{}"#, first > 1, last < all) } else { String::new() };
                         let list: Vec<String> = (first..=last).map(|i| format!(r#"{{"id":"m{i}","roomId":"r1","userId":"u1","body":"{i}","createdAt":{}}}"#, i * 10)).collect();
-                        ("200 OK", format!(r#"{{"messages":[{}]}}"#, list.join(",")))
+                        ("200 OK", format!(r#"{{"messages":[{}]{sides}}}"#, list.join(",")))
                     } else {
                         ("200 OK", r#"{"rooms":[]}"#.to_string())
                     };
@@ -1274,7 +1414,8 @@ mod tests {
         s.on_realtime_event(live(150)).await;
         s.resync().await.unwrap();
         s.open_room("r1").await.unwrap();
-        assert_eq!(numbers(&s), (11..=150).collect::<Vec<_>>());
+        // 11 went when 150 came: a closed chat keeps its newest few
+        assert_eq!(numbers(&s), (12..=150).collect::<Vec<_>>());
     }
 
     #[tokio::test]
@@ -1285,8 +1426,49 @@ mod tests {
         total.store(100, Ordering::SeqCst);
         s.open_room("r1").await.unwrap();
         assert_eq!(numbers(&s), (51..=100).collect::<Vec<_>>());
-        s.load_older("r1", 50).await.unwrap();
+        s.load_older("r1").await.unwrap();
         assert_eq!(numbers(&s), (1..=100).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn a_long_chat_is_held_in_part_and_read_in_both_directions() {
+        let total = Arc::new(std::sync::atomic::AtomicI64::new(1000));
+        let s = history_server(total.clone()).await;
+        s.open_room("r1").await.unwrap();
+        for _ in 0..30 {
+            s.load_older("r1").await.unwrap();
+            assert!(s.messages("r1").len() <= reading::KEEP);
+        }
+        assert_eq!(numbers(&s), (1..=200).collect::<Vec<_>>());
+        assert!(s.in_past("r1") && s.from_start("r1"));
+        // one that comes now waits at the end
+        total.store(1001, Ordering::SeqCst);
+        s.on_realtime_event(live(1001)).await;
+        assert_eq!(numbers(&s), (1..=200).collect::<Vec<_>>());
+        for _ in 0..30 {
+            s.load_newer("r1").await.unwrap();
+        }
+        assert!(!s.in_past("r1"));
+        assert_eq!(numbers(&s), (802..=1001).collect::<Vec<_>>());
+
+        assert!(s.go_to("r1", "m300").await.unwrap());
+        assert_eq!(numbers(&s), (276..=325).collect::<Vec<_>>());
+        s.to_newest("r1");
+        assert_eq!(numbers(&s).last(), Some(&1001));
+        assert!(s.go_to("r1", "m300").await.unwrap());
+        s.close_room("r1");
+        assert_eq!(numbers(&s), (952..=1001).collect::<Vec<_>>());
+
+        let hits = s.search("r1", 100, |m| m.body.as_deref().is_some_and(|b| b.ends_with("77"))).await.unwrap();
+        assert_eq!(hits.iter().map(|m| m.created_at / 10).collect::<Vec<_>>(), [977, 877, 777, 677, 577, 477, 377, 277, 177, 77]);
+    }
+
+    #[tokio::test]
+    async fn a_reaction_to_an_old_message_leaves_no_hole() {
+        let s = history_server(Arc::new(std::sync::atomic::AtomicI64::new(1000))).await;
+        s.open_room("r1").await.unwrap();
+        s.on_realtime_event(frame(r#"{"t":"message.updated","message":{"id":"m3","roomId":"r1","userId":"u1","body":"3","createdAt":30}}"#)).await;
+        assert_eq!(numbers(&s), (951..=1000).collect::<Vec<_>>());
     }
 
     #[tokio::test]

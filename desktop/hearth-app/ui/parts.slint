@@ -907,8 +907,19 @@ export component HScroll inherits Rectangle {
     out property <length> visible-height: fl.height;
     in-out property <bool> follow: false;   // keep the end in view as content grows (transcripts)
     in property <bool> drag: true;          // false where dragging selects text
-    callback reached-top();
+    in property <bool> more-below: false;   // the end is not the end: there is more to load, so it is not followed
+    in-out property <length> reader-y;      // where the reader left it; taking rows out can push the Flickable elsewhere for a moment
+    callback reached-top();                 // within reach of either end, so more can be there before the reader is
+    callback reached-bottom();
     clip: true;
+    function scrolled() {
+        root.reader-y = fl.viewport-y;
+        root.follow = !root.more-below && fl.viewport-y <= fl.height - root.content-height + 12px;
+        if (root.content-height > fl.height) {
+            if (fl.viewport-y >= -fl.height) { root.reached-top(); }
+            if (root.more-below && fl.viewport-y <= 2 * fl.height - root.content-height) { root.reached-bottom(); }
+        }
+    }
     changed content-height => {
         if (root.follow) { fl.viewport-y = min(0, fl.height - root.content-height); }
     }
@@ -927,8 +938,7 @@ export component HScroll inherits Rectangle {
             if (mod(self.viewport-y / 1phx, 1) != 0) { self.viewport-y = round(self.viewport-y / 1phx) * 1phx; }
         }
         flicked => {
-            root.follow = fl.viewport-y <= fl.height - root.content-height + 12px;
-            if (fl.viewport-y >= -2px && root.content-height > fl.height) { root.reached-top(); }
+            root.scrolled();
         }
         @children
     }
@@ -942,14 +952,12 @@ export component HScroll inherits Rectangle {
         thumb-ta := TouchArea {
             width: 12px;
             x: -4px;
-            property <length> start;
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) { self.start = fl.viewport-y; }
-            }
             moved => {
                 if (self.pressed) {
-                    fl.viewport-y = max(fl.height - root.content-height, min(0, self.start - (self.mouse-y - self.pressed-y) * root.content-height / fl.height));
-                    root.follow = fl.viewport-y <= fl.height - root.content-height + 12px;
+                    // from where it is now, not from where the drag began: more may have been loaded meanwhile. The thumb moves along
+                    // with the pointer, so the distance is always the one since the last move
+                    fl.viewport-y = max(fl.height - root.content-height, min(0, fl.viewport-y - (self.mouse-y - self.pressed-y) * (root.content-height - fl.height) / max(1px, fl.height - parent.height)));
+                    root.scrolled();
                 }
             }
         }

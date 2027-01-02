@@ -464,6 +464,8 @@ pub(crate) struct RoomEnvelope {
 #[serde(default)]
 pub(crate) struct MessagesEnvelope {
     pub messages: Option<Vec<Message>>,
+    pub older: Option<bool>,
+    pub newer: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
